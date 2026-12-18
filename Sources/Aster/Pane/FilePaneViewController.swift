@@ -2177,18 +2177,24 @@ final class PaneEmptyStateView: NSView {
         iconView.contentTintColor = .tertiaryLabelColor
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         titleLabel.alignment = .center
         titleLabel.textColor = .labelColor
+        titleLabel.maximumNumberOfLines = 2
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.cell?.wraps = true
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = .systemFont(ofSize: 12)
         subtitleLabel.alignment = .center
         subtitleLabel.textColor = .secondaryLabelColor
-        subtitleLabel.maximumNumberOfLines = 4
+        subtitleLabel.maximumNumberOfLines = 3
         subtitleLabel.lineBreakMode = .byWordWrapping
         subtitleLabel.cell?.wraps = true
-        subtitleLabel.preferredMaxLayoutWidth = 340
+        subtitleLabel.preferredMaxLayoutWidth = 300
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
         actionButton.translatesAutoresizingMaskIntoConstraints = false
         actionButton.bezelStyle = .rounded
@@ -2198,18 +2204,20 @@ final class PaneEmptyStateView: NSView {
         let stack = NSStackView(views: [spinner, iconView, titleLabel, subtitleLabel, actionButton])
         stack.orientation = .vertical
         stack.alignment = .centerX
-        stack.spacing = 10
+        stack.spacing = 8
+        stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -12),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -8),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
-            iconView.widthAnchor.constraint(equalToConstant: 46),
-            iconView.heightAnchor.constraint(equalToConstant: 46),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
+            iconView.widthAnchor.constraint(equalToConstant: 40),
+            iconView.heightAnchor.constraint(equalToConstant: 40),
             spinner.widthAnchor.constraint(equalToConstant: 24),
             spinner.heightAnchor.constraint(equalToConstant: 24)
         ])
