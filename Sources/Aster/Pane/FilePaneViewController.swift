@@ -74,9 +74,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let overlayView = PaneEmptyStateView()
     private let renameField = NSTextField()
     private let statusBar = NSView()
-    private let statusSeparator = NSBox()
+    private let statusSeparator = NSView()
     private let statusLabel = NSTextField(labelWithString: "")
-    private let sortButton = NSButton()
 
     // Header layout constraints are swapped when the pane is narrow.
     private var rightLeadingToTitle: NSLayoutConstraint!
@@ -327,18 +326,16 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             statusBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
-            statusBar.heightAnchor.constraint(equalToConstant: 30),
+            statusBar.heightAnchor.constraint(equalToConstant: 28),
 
             statusSeparator.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor),
             statusSeparator.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor),
             statusSeparator.topAnchor.constraint(equalTo: statusBar.topAnchor),
+            statusSeparator.heightAnchor.constraint(equalToConstant: 1),
 
-            statusLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 14),
+            statusLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
             statusLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: sortButton.leadingAnchor, constant: -8),
-
-            sortButton.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
-            sortButton.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: statusBar.trailingAnchor, constant: -8)
         ])
 
         rootView.onMouseDown = { [weak self] in self?.activate() }
@@ -512,30 +509,19 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         statusBar.translatesAutoresizingMaskIntoConstraints = false
 
         statusSeparator.translatesAutoresizingMaskIntoConstraints = false
-        statusSeparator.boxType = .separator
+        statusSeparator.wantsLayer = true
+        statusSeparator.layer?.backgroundColor = NSColor.separatorColor.cgColor
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        sortButton.translatesAutoresizingMaskIntoConstraints = false
-        sortButton.isBordered = false
-        sortButton.bezelStyle = .inline
-        sortButton.font = .systemFont(ofSize: 11)
-        sortButton.imagePosition = .imageLeading
-        sortButton.contentTintColor = .secondaryLabelColor
-        sortButton.target = self
-        sortButton.action = #selector(showSortMenu(_:))
-        sortButton.setButtonType(.momentaryChange)
-        sortButton.toolTip = "Sort items"
-        sortButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        sortButton.setContentHuggingPriority(.required, for: .horizontal)
+        statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        statusLabel.setAccessibilityLabel("\(paneTitle) status")
 
         statusBar.addSubview(statusSeparator)
         statusBar.addSubview(statusLabel)
-        statusBar.addSubview(sortButton)
         rootView.addSubview(statusBar)
     }
 
@@ -582,7 +568,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         model.$sortOrder
             .dropFirst()
             .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.updateSortUI(); self?.updateStatus() }
+                DispatchQueue.main.async { [weak self] in self?.updateStatus() }
             }
             .store(in: &cancellables)
 
@@ -663,7 +649,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         syncSelectionToViews()
         updateOverlay()
         updateStatus()
-        updateSortUI()
         updateHeader()
 
         if let pending = pendingRenameID, model.items.contains(where: { $0.id == pending }) {
@@ -718,7 +703,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         freeSpacePath = ""
         cancelRename()
         updateHeader()
-        updateSortUI()
         updateStatus()
         onPathChanged?(model.currentURL)
         onVirtualTitleChanged?(model.virtualTitle)
@@ -780,14 +764,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                 searchSummaryLabel.isHidden = true
             }
         }
-    }
-
-    private func updateSortUI() {
-        let order = model.sortOrder
-        let arrow = order.ascending ? "↑" : "↓"
-        sortButton.title = "Sort: \(order.field.title) \(arrow)"
-        sortButton.image = SystemSymbol.image("arrow.up.arrow.down", pointSize: 10, weight: .medium)
-        sortButton.toolTip = "Sort by \(order.field.title), \(order.ascending ? "ascending" : "descending"). Folders on top: \(order.foldersFirst ? "on" : "off")."
     }
 
     private func updateTransferProgress() {
@@ -915,6 +891,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private func updateStatus() {
         if let dropText = dropStatusText {
             statusLabel.stringValue = dropText
+            statusLabel.toolTip = dropText
             statusLabel.textColor = .controlAccentColor
             return
         }
@@ -1577,21 +1554,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     @objc func sortUseAsDefaultChosen(_ sender: Any?) {
         context.settings.setDefaultSortOrder(model.sortOrder)
-    }
-
-    @objc private func showSortMenu(_ sender: NSButton) {
-        activate()
-        let menu = SortMenuBuilder.build(
-            order: model.sortOrder,
-            target: self,
-            fieldAction: #selector(sortFieldChosen(_:)),
-            ascendingAction: #selector(sortAscendingChosen(_:)),
-            descendingAction: #selector(sortDescendingChosen(_:)),
-            foldersFirstAction: #selector(sortFoldersFirstToggled(_:)),
-            defaultAction: #selector(sortUseAsDefaultChosen(_:)),
-            viewOptionsAction: #selector(showViewOptionsAction(_:))
-        )
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
     }
 
     @objc private func showViewOptionsAction(_ sender: Any?) {
