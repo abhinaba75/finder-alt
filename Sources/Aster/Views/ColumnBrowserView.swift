@@ -127,6 +127,7 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
             column.onMouseDown = { [weak self] in self?.onInteract?() }
             columns.append(column)
             stack.addArrangedSubview(scroll)
+            scroll.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
         }
     }
 
@@ -191,7 +192,6 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         scroll.drawsBackground = false
         scroll.documentView = column
         scroll.widthAnchor.constraint(equalToConstant: 210).isActive = true
-        scroll.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
         return (column, scroll)
     }
 
