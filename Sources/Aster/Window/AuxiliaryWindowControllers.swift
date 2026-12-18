@@ -173,10 +173,20 @@ final class InfoPanelController: NSWindowController {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.isRestorable = false
-        panel.minSize = NSSize(width: 360, height: 420)
+        panel.minSize = NSSize(width: 340, height: 320)
 
         let root = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 480))
         panel.contentView = root
+        let scrollView = NSScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        let documentView = FlippedDocumentView()
+        documentView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.documentView = documentView
+        root.addSubview(scrollView)
 
         let first = items.first
         let single = items.count == 1
@@ -199,18 +209,20 @@ final class InfoPanelController: NSWindowController {
         title.lineBreakMode = .byTruncatingMiddle
         title.maximumNumberOfLines = 2
         title.cell?.wraps = true
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let subtitle = NSTextField(labelWithString: subtitleText())
         subtitle.font = .systemFont(ofSize: 12)
         subtitle.textColor = .secondaryLabelColor
+        subtitle.lineBreakMode = .byTruncatingTail
+        subtitle.maximumNumberOfLines = 1
+        subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let headerStack = NSStackView(views: [icon, {
-            let stack = NSStackView(views: [title, subtitle])
-            stack.orientation = .vertical
-            stack.alignment = .leading
-            stack.spacing = 3
-            return stack
-        }()])
+        let titleStack = NSStackView(views: [title, subtitle])
+        titleStack.orientation = .vertical
+        titleStack.alignment = .leading
+        titleStack.spacing = 3
+        let headerStack = NSStackView(views: [icon, titleStack])
         headerStack.orientation = .horizontal
         headerStack.alignment = .centerY
         headerStack.spacing = 14
@@ -249,25 +261,32 @@ final class InfoPanelController: NSWindowController {
         copyPathButton.translatesAutoresizingMaskIntoConstraints = false
         if !single { copyPathButton.title = "Copy Paths" }
 
-        root.addSubview(headerStack)
-        root.addSubview(grid)
-        root.addSubview(copyPathButton)
+        let contentStack = NSStackView(views: [headerStack, grid, copyPathButton])
+        contentStack.orientation = .vertical
+        contentStack.alignment = .leading
+        contentStack.spacing = 18
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        documentView.addSubview(contentStack)
 
         for row in grid.arrangedSubviews {
             row.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true
         }
 
         NSLayoutConstraint.activate([
-            headerStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            headerStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            headerStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
+            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: root.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
-            grid.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            grid.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            grid.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 20),
+            contentStack.leadingAnchor.constraint(equalTo: documentView.leadingAnchor, constant: 20),
+            contentStack.trailingAnchor.constraint(equalTo: documentView.trailingAnchor, constant: -20),
+            contentStack.topAnchor.constraint(equalTo: documentView.topAnchor, constant: 20),
+            contentStack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor, constant: -20),
+            documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
 
-            copyPathButton.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            copyPathButton.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: 16)
+            headerStack.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
+            grid.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
+            copyPathButton.trailingAnchor.constraint(lessThanOrEqualTo: contentStack.trailingAnchor)
         ])
 
         window = panel
@@ -279,8 +298,10 @@ final class InfoPanelController: NSWindowController {
         label.font = .systemFont(ofSize: 12)
         label.isSelectable = true
         label.lineBreakMode = .byWordWrapping
-        label.maximumNumberOfLines = 4
+        label.maximumNumberOfLines = 6
         label.cell?.wraps = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
     }
 
     private func infoRow(_ title: String, value: String) -> NSView {
@@ -302,6 +323,7 @@ final class InfoPanelController: NSWindowController {
         stack.orientation = .horizontal
         stack.alignment = .firstBaseline
         stack.spacing = 10
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         return stack
     }
 
@@ -390,4 +412,8 @@ final class InfoPanelController: NSWindowController {
         pasteboard.clearContents()
         pasteboard.setString(paths, forType: .string)
     }
+}
+
+private final class FlippedDocumentView: NSView {
+    override var isFlipped: Bool { true }
 }
