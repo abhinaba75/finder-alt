@@ -103,4 +103,27 @@ final class LayoutMathTests: XCTestCase {
         XCTAssertFalse(LayoutMath.showsSearchScope(paneWidth: 289))
         XCTAssertTrue(LayoutMath.showsSearchScope(paneWidth: 300))
     }
+
+    func testBreadcrumbsFitAndCollapseIntoEllipsis() {
+        let segments = [40.0, 60.0, 80.0, 100.0]
+        let plan = LayoutMath.breadcrumbPlan(segmentWidths: segments, availableWidth: 1000)
+        XCTAssertEqual(plan.visibleStartIndex, 0)
+        XCTAssertFalse(plan.showsEllipsis)
+        XCTAssertEqual(plan.lastWidth, 100)
+
+        let constrained = LayoutMath.breadcrumbPlan(segmentWidths: segments, availableWidth: 200)
+        XCTAssertTrue(constrained.showsEllipsis)
+        XCTAssertGreaterThan(constrained.visibleStartIndex, 0)
+        XCTAssertLessThanOrEqual(constrained.lastWidth, 100)
+
+        let tiny = LayoutMath.breadcrumbPlan(segmentWidths: [240.0, 320.0], availableWidth: 90)
+        XCTAssertTrue(tiny.showsEllipsis)
+        XCTAssertEqual(tiny.visibleStartIndex, 1)
+        let fixed = 26.0 + 8.0 + 2 * 2.0
+        XCTAssertEqual(tiny.lastWidth, 90 - fixed, accuracy: 0.001)
+
+        let single = LayoutMath.breadcrumbPlan(segmentWidths: [400.0], availableWidth: 120)
+        XCTAssertFalse(single.showsEllipsis)
+        XCTAssertEqual(single.lastWidth, 120)
+    }
 }
