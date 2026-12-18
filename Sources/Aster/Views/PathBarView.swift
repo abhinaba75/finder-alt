@@ -2,15 +2,16 @@ import AppKit
 import AsterCore
 
 /// Clean editable address bar. It shows the real Mac path as clickable
-/// breadcrumb segments, never a drive letter or backslash. Clicking the bar,
-/// the Edit Path button or pressing Command-L switches to a text field that
-/// accepts real paths and `~`.
+/// breadcrumb segments, never a drive letter or backslash. Long paths keep the
+/// current folder visible and collapse leading folders into an ellipsis menu.
+/// Clicking the bar, the Edit Path button or pressing Command-L switches to a
+/// text field that accepts real paths and `~`.
 final class PathBarView: NSView, NSTextFieldDelegate {
     var onNavigate: ((URL) -> Void)?
     var onInvalidInput: ((String) -> Void)?
 
-    private let scrollView = PathBreadcrumbScrollView()
-    private let stackView = PathBreadcrumbStackView()
+    private let crumbClip = NSView()
+    private let crumbStack = NSStackView()
     private let addressField = NSTextField()
     private let editButton = NSButton()
 
@@ -21,6 +22,8 @@ final class PathBarView: NSView, NSTextFieldDelegate {
     private var segmentURLs: [URL] = []
     private var isEditingAddress = false
     private var finishedEditing = false
+    private var lastLayoutWidth: CGFloat = 0
+    private var currentPlan: BreadcrumbPlan?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -31,24 +34,11 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         setContentHuggingPriority(.defaultLow, for: .horizontal)
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        stackView.orientation = .horizontal
-        stackView.alignment = .centerY
-        stackView.spacing = 2
-        stackView.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
-        stackView.onBackgroundClick = { [weak self] in self?.beginEditing() }
-        stackView.translatesAutoresizingMaskIntoConstraints = false
-
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.drawsBackground = false
-        scrollView.hasHorizontalScroller = false
-        scrollView.hasVerticalScroller = false
-        scrollView.autohidesScrollers = true
-        let documentView = PathBreadcrumbDocumentView()
-        documentView.translatesAutoresizingMaskIntoConstraints = false
-        documentView.onBackgroundClick = { [weak self] in self?.beginEditing() }
-        documentView.addSubview(stackView)
-        scrollView.documentView = documentView
-        scrollView.onBackgroundClick = { [weak self] in self?.beginEditing() }
+        crumbStack.orientation = .horizontal
+        crumbStack.alignment = .centerY
+        crumbStack.spacing = 2
+        crumbStack.distribution = .fill
+        crumbStack.translatesAutoresizingMaskIntoConstraints = false
 
         addressField.translatesAutoresizingMaskIntoConstraints = false
         addressField.isBordered = false
@@ -63,6 +53,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         addressField.cell?.usesSingleLineMode = true
         addressField.cell?.isScrollable = true
         addressField.cell?.wraps = false
+        addressField.setAccessibilityLabel("Path")
 
         editButton.translatesAutoresizingMaskIntoConstraints = false
         editButton.isBordered = false
@@ -74,34 +65,37 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         editButton.target = self
         editButton.action = #selector(editButtonClicked)
         editButton.setButtonType(.momentaryChange)
+        editButton.setAccessibilityLabel("Edit Path")
 
-        addSubview(scrollView)
+        // The crumb strip sits in a clipping container whose width is tied to
+        // the available titlebar space. Its intrinsic width never propagates
+        // out to the titlebar accessory, so a long path can never stop the
+        // window from resizing narrower.
+        crumbClip.translatesAutoresizingMaskIntoConstraints = false
+        crumbClip.wantsLayer = true
+        crumbClip.layer?.masksToBounds = true
+        addSubview(crumbClip)
+        crumbClip.addSubview(crumbStack)
         addSubview(addressField)
         addSubview(editButton)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 30),
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 1),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
-            scrollView.trailingAnchor.constraint(equalTo: editButton.leadingAnchor, constant: -2),
+            crumbClip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            crumbClip.trailingAnchor.constraint(equalTo: editButton.leadingAnchor, constant: -4),
+            crumbClip.topAnchor.constraint(equalTo: topAnchor),
+            crumbClip.bottomAnchor.constraint(equalTo: bottomAnchor),
+            crumbStack.leadingAnchor.constraint(equalTo: crumbClip.leadingAnchor),
+            crumbStack.centerYAnchor.constraint(equalTo: crumbClip.centerYAnchor),
+            crumbStack.heightAnchor.constraint(lessThanOrEqualTo: crumbClip.heightAnchor),
 
             editButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             editButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             editButton.widthAnchor.constraint(equalToConstant: 22),
-            editButton.heightAnchor.constraint(equalToConstant: 22),
+            editButton.heightAnchor.constraint(equalToConstant: 18),
 
             addressField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             addressField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            addressField.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            documentView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
-            documentView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
-            documentView.heightAnchor.constraint(equalTo: scrollView.contentView.heightAnchor),
-            stackView.leadingAnchor.constraint(equalTo: documentView.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: documentView.trailingAnchor),
-            stackView.centerYAnchor.constraint(equalTo: documentView.centerYAnchor),
-            stackView.heightAnchor.constraint(equalToConstant: 26)
+            addressField.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
         updateColors()
     }
@@ -111,12 +105,18 @@ final class PathBarView: NSView, NSTextFieldDelegate {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 30)
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateColors()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if !isEditingAddress {
+            beginEditing()
+        }
     }
 
     private func updateColors() {
@@ -129,66 +129,130 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         currentURL = url
         lastBreadcrumbs = breadcrumbs
         guard !isEditingAddress else { return }
-        rebuildBreadcrumbs(breadcrumbs)
+        rebuildBreadcrumbs()
         editButton.isHidden = false
-        scrollView.isHidden = false
+        crumbClip.isHidden = false
+        crumbStack.isHidden = false
         addressField.isHidden = true
-        scrollToEnd()
-    }
-
-    private func rebuildBreadcrumbs(_ segments: [PathSegment]) {
-        for view in stackView.arrangedSubviews {
-            stackView.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        segmentURLs = segments.map(\.url)
-
-        let chevronConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
-        let chevron = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
-            .withSymbolConfiguration(chevronConfiguration)
-
-        for (index, segment) in segments.enumerated() {
-            if index > 0 {
-                let separator = NSImageView()
-                separator.image = chevron
-                separator.contentTintColor = .tertiaryLabelColor
-                separator.translatesAutoresizingMaskIntoConstraints = false
-                separator.widthAnchor.constraint(equalToConstant: 10).isActive = true
-                separator.heightAnchor.constraint(equalToConstant: 14).isActive = true
-                stackView.addArrangedSubview(separator)
-            }
-            let button = NSButton(title: segment.title, target: self, action: #selector(segmentClicked(_:)))
-            button.isBordered = false
-            button.bezelStyle = .inline
-            button.font = .systemFont(ofSize: 13, weight: index == segments.count - 1 ? .semibold : .regular)
-            button.contentTintColor = index == segments.count - 1 ? .labelColor : .secondaryLabelColor
-            button.tag = index
-            button.toolTip = segment.url.path
-            button.setButtonType(.momentaryChange)
-            button.setContentCompressionResistancePriority(.required, for: .horizontal)
-            stackView.addArrangedSubview(button)
-        }
-        stackView.layoutSubtreeIfNeeded()
-        scrollView.layoutSubtreeIfNeeded()
-        scrollToEnd()
-    }
-
-    private func scrollToEnd() {
-        guard let documentView = scrollView.documentView else { return }
-        stackView.layoutSubtreeIfNeeded()
-        documentView.layoutSubtreeIfNeeded()
-        let documentWidth = max(documentView.frame.width, stackView.fittingSize.width)
-        let clipWidth = scrollView.contentView.bounds.width
-        let maxX = max(0, documentWidth - clipWidth)
-        scrollView.contentView.scroll(to: NSPoint(x: maxX, y: 0))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     override func layout() {
         super.layout()
-        if !isEditingAddress {
-            scrollToEnd()
+        guard !isEditingAddress else { return }
+        if abs(bounds.width - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = bounds.width
+            rebuildBreadcrumbs()
         }
+    }
+
+    private func makeSegmentButton(title: String, index: Int) -> NSButton {
+        let isCurrent = index == lastBreadcrumbs.count - 1
+        let button = NSButton(title: title, target: self, action: #selector(segmentClicked(_:)))
+        button.isBordered = false
+        button.bezelStyle = .inline
+        button.font = .systemFont(ofSize: 13, weight: isCurrent ? .semibold : .regular)
+        button.contentTintColor = isCurrent ? .labelColor : .secondaryLabelColor
+        button.tag = index
+        button.toolTip = index < lastBreadcrumbs.count ? lastBreadcrumbs[index].url.path : title
+        button.setButtonType(.momentaryChange)
+        button.cell?.lineBreakMode = .byTruncatingTail
+        button.cell?.wraps = false
+        button.cell?.isScrollable = false
+        button.cell?.truncatesLastVisibleLine = true
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        button.sizeToFit()
+        return button
+    }
+
+    private func rebuildBreadcrumbs() {
+        for view in crumbStack.arrangedSubviews {
+            crumbStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        segmentURLs = lastBreadcrumbs.map(\.url)
+        guard !lastBreadcrumbs.isEmpty else {
+            currentPlan = nil
+            return
+        }
+
+        let available = max(40, bounds.width - 40)
+        let buttons = lastBreadcrumbs.enumerated().map { index, segment in
+            makeSegmentButton(title: segment.title, index: index)
+        }
+        let naturalWidths = buttons.map { Double(ceil($0.fittingSize.width)) }
+        let plan = LayoutMath.breadcrumbPlan(segmentWidths: naturalWidths, availableWidth: Double(available))
+        currentPlan = plan
+        let ellipsisWidth: CGFloat = 26
+        let chevronWidth: CGFloat = 8
+
+        let chevron = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
+
+        func addSeparator() {
+            let separator = NSImageView()
+            separator.image = chevron
+            separator.contentTintColor = .tertiaryLabelColor
+            separator.translatesAutoresizingMaskIntoConstraints = false
+            separator.widthAnchor.constraint(equalToConstant: chevronWidth).isActive = true
+            separator.heightAnchor.constraint(equalToConstant: 14).isActive = true
+            crumbStack.addArrangedSubview(separator)
+        }
+
+        if plan.showsEllipsis {
+            if !crumbStack.arrangedSubviews.isEmpty {
+                addSeparator()
+            }
+            let hiddenCount = plan.visibleStartIndex
+            let ellipsis = NSButton(title: "…", target: self, action: #selector(ellipsisClicked(_:)))
+            ellipsis.isBordered = false
+            ellipsis.bezelStyle = .inline
+            ellipsis.font = .systemFont(ofSize: 13, weight: .semibold)
+            ellipsis.contentTintColor = .secondaryLabelColor
+            ellipsis.setButtonType(.momentaryChange)
+            ellipsis.toolTip = hiddenCount == 1 ? "Show 1 hidden folder" : "Show \(hiddenCount) hidden folders"
+            ellipsis.setAccessibilityLabel(ellipsis.toolTip ?? "Hidden path folders")
+            ellipsis.translatesAutoresizingMaskIntoConstraints = false
+            ellipsis.widthAnchor.constraint(equalToConstant: ellipsisWidth).isActive = true
+            crumbStack.addArrangedSubview(ellipsis)
+        }
+
+        for index in plan.visibleStartIndex..<lastBreadcrumbs.count {
+            if !crumbStack.arrangedSubviews.isEmpty {
+                addSeparator()
+            }
+            let button = buttons[index]
+            let isLast = index == lastBreadcrumbs.count - 1
+            let width = isLast ? plan.lastWidth : naturalWidths[index]
+            button.widthAnchor.constraint(equalToConstant: CGFloat(max(24, width))).isActive = true
+            crumbStack.addArrangedSubview(button)
+        }
+        crumbStack.layoutSubtreeIfNeeded()
+    }
+
+    @objc private func ellipsisClicked(_ sender: NSButton) {
+        guard let plan = currentPlan, plan.visibleStartIndex > 0 else { return }
+        let menu = NSMenu(title: "Hidden Folders")
+        menu.autoenablesItems = false
+        for index in 0..<plan.visibleStartIndex where index < lastBreadcrumbs.count {
+            let item = NSMenuItem(
+                title: lastBreadcrumbs[index].title,
+                action: #selector(hiddenSegmentChosen(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = index
+            item.toolTip = lastBreadcrumbs[index].url.path
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 2), in: sender)
+    }
+
+    @objc private func hiddenSegmentChosen(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int,
+              index >= 0, index < segmentURLs.count else { return }
+        onNavigate?(segmentURLs[index])
     }
 
     @objc private func segmentClicked(_ sender: NSButton) {
@@ -206,7 +270,8 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         isEditingAddress = true
         finishedEditing = false
         addressField.stringValue = currentURL.path
-        scrollView.isHidden = true
+        crumbClip.isHidden = true
+        crumbStack.isHidden = true
         editButton.isHidden = true
         addressField.isHidden = false
         window?.makeFirstResponder(addressField)
@@ -248,7 +313,8 @@ final class PathBarView: NSView, NSTextFieldDelegate {
             finishedEditing = true
             addressField.isHidden = true
             isEditingAddress = false
-            scrollView.isHidden = false
+            crumbClip.isHidden = false
+            crumbStack.isHidden = false
             editButton.isHidden = false
             window?.makeFirstResponder(nil)
             onNavigate?(url)
@@ -264,18 +330,14 @@ final class PathBarView: NSView, NSTextFieldDelegate {
     private func endEditing() {
         isEditingAddress = false
         addressField.isHidden = true
-        scrollView.isHidden = false
+        crumbClip.isHidden = false
+        crumbStack.isHidden = false
         editButton.isHidden = false
         if window?.firstResponder === addressField.currentEditor() || window?.firstResponder === addressField {
             window?.makeFirstResponder(nil)
         }
-        if !lastBreadcrumbs.isEmpty {
-            rebuildBreadcrumbs(lastBreadcrumbs)
-        } else if let currentURL {
-            rebuildBreadcrumbs(PathBreadcrumb.segments(for: currentURL) { root in
-                Self.volumeName(for: root)
-            })
-        }
+        lastLayoutWidth = bounds.width
+        rebuildBreadcrumbs()
     }
 
     static func volumeName(for url: URL) -> String {
@@ -283,31 +345,5 @@ final class PathBarView: NSView, NSTextFieldDelegate {
             return name
         }
         return "Macintosh HD"
-    }
-}
-
-private final class PathBreadcrumbScrollView: NSScrollView {
-    var onBackgroundClick: (() -> Void)?
-
-    override var acceptsFirstResponder: Bool { false }
-
-    override func mouseDown(with event: NSEvent) {
-        onBackgroundClick?()
-    }
-}
-
-private final class PathBreadcrumbStackView: NSStackView {
-    var onBackgroundClick: (() -> Void)?
-
-    override func mouseDown(with event: NSEvent) {
-        onBackgroundClick?()
-    }
-}
-
-private final class PathBreadcrumbDocumentView: NSView {
-    var onBackgroundClick: (() -> Void)?
-
-    override func mouseDown(with event: NSEvent) {
-        onBackgroundClick?()
     }
 }

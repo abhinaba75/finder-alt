@@ -127,14 +127,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     private func installPathBar() {
         guard let window else { return }
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 42))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 36))
         container.autoresizingMask = [.width]
         container.addSubview(pathBar)
         NSLayoutConstraint.activate([
-            pathBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            pathBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            pathBar.topAnchor.constraint(equalTo: container.topAnchor, constant: 4),
-            pathBar.heightAnchor.constraint(equalToConstant: 30)
+            pathBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            pathBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+            pathBar.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
+            pathBar.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -2)
         ])
         let accessory = NSTitlebarAccessoryViewController()
         accessory.view = container
