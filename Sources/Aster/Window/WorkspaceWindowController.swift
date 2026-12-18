@@ -22,7 +22,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var sidebarItem: NSToolbarItem?
     private var backItem: NSToolbarItem?
     private var forwardItem: NSToolbarItem?
-    private var viewModeControl: NSSegmentedControl?
+    private var viewModeItem: NSMenuToolbarItem?
     private var sortItem: NSMenuToolbarItem?
     private var searchItem: NSSearchToolbarItem?
     private let pathBar = PathBarView(frame: .zero)
@@ -198,11 +198,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         backItem?.isEnabled = model.canGoBack
         forwardItem?.isEnabled = model.canGoForward
 
-        let modes: [PaneViewMode] = [.icons, .list, .columns, .gallery]
-        if let control = viewModeControl, let index = modes.firstIndex(of: model.viewMode), control.selectedSegment != index {
-            control.selectedSegment = index
-        }
-
+        updateViewModeToolbarItem(model.viewMode)
         sortItem?.menu = makeSortMenu(order: model.sortOrder)
 
         if let field = searchItem?.searchField {
@@ -252,6 +248,44 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             defaultAction: #selector(sortUseAsDefaultChosen(_:)),
             viewOptionsAction: #selector(showViewOptions(_:))
         )
+    }
+
+    private func makeViewModeMenu() -> NSMenu {
+        let menu = NSMenu(title: "View")
+        let entries: [(String, Selector, String)] = [
+            ("as Icons", #selector(viewAsIcons(_:)), "1"),
+            ("as List", #selector(viewAsList(_:)), "2"),
+            ("as Columns", #selector(viewAsColumns(_:)), "3"),
+            ("as Gallery", #selector(viewAsGallery(_:)), "4")
+        ]
+        for (title, action, key) in entries {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = self
+            item.keyEquivalentModifierMask = [.command]
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func updateViewModeToolbarItem(_ mode: PaneViewMode) {
+        let symbol: String
+        let name: String
+        switch mode {
+        case .icons:
+            symbol = "square.grid.2x2"
+            name = "Icons"
+        case .list:
+            symbol = "list.bullet"
+            name = "List"
+        case .columns:
+            symbol = "rectangle.split.3x1"
+            name = "Columns"
+        case .gallery:
+            symbol = "photo.on.rectangle"
+            name = "Gallery"
+        }
+        viewModeItem?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "View: \(name)")
+        viewModeItem?.toolTip = "View: \(name)"
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -310,23 +344,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return item
 
         case .asterViewMode:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "View"
             item.paletteLabel = "View"
             item.toolTip = "View Mode"
-            let names = ["square.grid.2x2", "list.bullet", "rectangle.split.3x1", "photo.on.rectangle"]
-            let tips = ["as Icons (⌘1)", "as List (⌘2)", "as Columns (⌘3)", "as Gallery (⌘4)"]
-            let images = names.compactMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-            let control = NSSegmentedControl(images: images, trackingMode: .selectOne, target: self, action: #selector(viewModeChanged(_:)))
-            control.segmentStyle = .automatic
-            control.controlSize = .regular
-            control.selectedSegment = 1
-            for index in 0..<images.count {
-                control.setWidth(34, forSegment: index)
-                control.setToolTip(tips[index], forSegment: index)
-            }
-            item.view = control
-            viewModeControl = control
+            item.image = NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "View Mode")
+            item.isBordered = true
+            item.showsIndicator = true
+            item.menu = makeViewModeMenu()
+            viewModeItem = item
             return item
 
         case .asterSort:
