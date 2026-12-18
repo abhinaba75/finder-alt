@@ -1574,12 +1574,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             NSSound.beep()
             return
         }
-        guard let frame = renameFrame(for: item) else {
+        guard let rawFrame = renameFrame(for: item) else {
             NSSound.beep()
             return
         }
         renamingItem = item
-        renameField.frame = frame
+        renameField.frame = clampedRenameFrame(rawFrame)
         renameField.stringValue = item.name
         renameField.isHidden = false
         view.window?.makeFirstResponder(renameField)
@@ -1591,6 +1591,17 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         } else {
             renameField.selectText(nil)
         }
+    }
+
+    private func clampedRenameFrame(_ rect: NSRect) -> NSRect {
+        let container = contentView.frame
+        guard container.width > 1, container.height > 1 else { return rect }
+        let inset = container.insetBy(dx: 4, dy: 4)
+        let width = min(max(rect.width, 80), max(40, inset.width))
+        let height = min(max(rect.height, 22), max(18, inset.height))
+        let x = min(max(rect.minX, inset.minX), max(inset.minX, inset.maxX - width))
+        let y = min(max(rect.minY, inset.minY), max(inset.minY, inset.maxY - height))
+        return NSRect(x: x, y: y, width: width, height: height)
     }
 
     private func renameFrame(for item: FileItem) -> NSRect? {
