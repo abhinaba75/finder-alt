@@ -20,7 +20,7 @@ final class TransfersWindowController: NSWindowController {
             defer: false
         )
         panel.title = "Transfers"
-        panel.minSize = NSSize(width: 430, height: 260)
+        panel.minSize = NSSize(width: 460, height: 320)
         panel.isFloatingPanel = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
