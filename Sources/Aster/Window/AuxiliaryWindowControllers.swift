@@ -41,12 +41,13 @@ final class SettingsWindowController: NSWindowController {
         let view = SettingsView(settings: settings, thumbnails: thumbnails)
         let hosting = NSHostingController(rootView: view)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 340),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 360),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Aster Settings"
+        window.minSize = NSSize(width: 480, height: 320)
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.contentViewController = hosting
@@ -90,17 +91,17 @@ struct ViewOptionsView: View {
                 Button("Use Sort as Default") { onSetAsDefault() }
                     .disabled(currentOrder == nil)
                 Button("Reset Folder Sort Memory") { onResetSortMemory() }
-                Spacer()
+                Spacer(minLength: 0)
             }
 
             Text("Each folder remembers its sort field and direction. Folders on Top and hidden files are shared across windows.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer()
+            Spacer(minLength: 0)
         }
         .padding(22)
-        .frame(width: 410, height: 300, alignment: .topLeading)
+        .frame(minWidth: 400, idealWidth: 410, minHeight: 270, idealHeight: 300, alignment: .topLeading)
     }
 }
 
@@ -121,11 +122,12 @@ final class ViewOptionsWindowController: NSWindowController {
         let hosting = NSHostingController(rootView: view)
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 410, height: 300),
-            styleMask: [.titled, .closable, .utilityWindow],
+            styleMask: [.titled, .closable, .resizable, .utilityWindow],
             backing: .buffered,
             defer: false
         )
         panel.title = "View Options"
+        panel.minSize = NSSize(width: 400, height: 270)
         panel.isFloatingPanel = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
