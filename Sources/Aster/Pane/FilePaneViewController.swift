@@ -1318,6 +1318,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             }
             model.refresh()
             onSelectionChanged?([])
+            NotificationCenter.default.post(name: .asterFileSystemDidChange, object: nil)
         }
         if let firstError {
             presentError(title: "Couldn’t Move to Trash", message: firstError.localizedDescription)
