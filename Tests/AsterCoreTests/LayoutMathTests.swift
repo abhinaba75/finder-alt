@@ -78,6 +78,25 @@ final class LayoutMathTests: XCTestCase {
         XCTAssertEqual(standard.height, 114)
     }
 
+    func testGalleryCollapsesMetadataAndBoundsFilmstrip() {
+        let narrow = LayoutMath.galleryLayout(width: 200, height: 335)
+        XCTAssertFalse(narrow.showsMetadata)
+        XCTAssertEqual(narrow.filmstripHeight, 106)
+
+        let medium = LayoutMath.galleryLayout(width: 289, height: 455)
+        XCTAssertTrue(medium.showsMetadata)
+        XCTAssertEqual(medium.metadataWidth, 109.82, accuracy: 0.01)
+        XCTAssertEqual(medium.filmstripHeight, 120)
+
+        let wide = LayoutMath.galleryLayout(width: 650, height: 900)
+        XCTAssertTrue(wide.showsMetadata)
+        XCTAssertEqual(wide.metadataWidth, 190)
+        XCTAssertEqual(wide.filmstripHeight, 120)
+
+        let shortHeight = LayoutMath.galleryLayout(width: 400, height: 330)
+        XCTAssertEqual(shortHeight.filmstripHeight, 106)
+    }
+
     func testHeaderDropsTitleAndScopeOnCompactPanes() {
         XCTAssertFalse(LayoutMath.showsHeaderTitle(paneWidth: 209))
         XCTAssertTrue(LayoutMath.showsHeaderTitle(paneWidth: 230))

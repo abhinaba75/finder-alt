@@ -16,6 +16,13 @@ public struct IconItemLayout: Equatable, Sendable {
     public let spacing: Double
 }
 
+/// Responsive measurements for the gallery view.
+public struct GalleryLayout: Equatable, Sendable {
+    public let showsMetadata: Bool
+    public let metadataWidth: Double
+    public let filmstripHeight: Double
+}
+
 /// Pure layout calculations shared by the AppKit views and unit tests.
 /// All values are in points.
 public enum LayoutMath {
@@ -80,6 +87,23 @@ public enum LayoutMath {
         let spacing = width < 92 ? 6.0 : 10.0
         _ = availableHeight
         return IconItemLayout(width: width, height: 114, horizontalInset: inset, verticalInset: 14, spacing: spacing)
+    }
+
+    /// Selects the split or image-only gallery layout and bounds the filmstrip.
+    public static func galleryLayout(width: Double, height: Double) -> GalleryLayout {
+        let showsMetadata = width >= 250
+        let metadataWidth = min(190, max(90, width * 0.38))
+        let filmstripHeight: Double
+        if height > 0 {
+            filmstripHeight = min(120, max(106, height * 0.29))
+        } else {
+            filmstripHeight = 112
+        }
+        return GalleryLayout(
+            showsMetadata: showsMetadata,
+            metadataWidth: metadataWidth,
+            filmstripHeight: filmstripHeight
+        )
     }
 
     public static func showsHeaderTitle(paneWidth: Double) -> Bool {
