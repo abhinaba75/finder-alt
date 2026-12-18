@@ -2,6 +2,34 @@ import XCTest
 @testable import AsterCore
 
 final class LayoutMathTests: XCTestCase {
+    func testSidebarCollapsesInCompactWindowsAndRestoresPreference() {
+        XCTAssertEqual(LayoutMath.sidebarWidth(windowWidth: 390, preferred: 320), 180)
+        XCTAssertEqual(LayoutMath.sidebarWidth(windowWidth: 600, preferred: 320), 180)
+        XCTAssertEqual(LayoutMath.sidebarWidth(windowWidth: 900, preferred: 320), 320)
+        XCTAssertEqual(LayoutMath.sidebarWidth(windowWidth: 1600, preferred: 320), 320)
+        XCTAssertEqual(LayoutMath.sidebarWidth(windowWidth: 390, preferred: 200), 180)
+        XCTAssertEqual(LayoutMath.sidebarWidth(windowWidth: 390, preferred: 150), 150)
+        // The browser always keeps its minimum width.
+        XCTAssertEqual(LayoutMath.sidebarWidth(windowWidth: 390, preferred: 320, minimum: 140, maximum: 320, browserMinimum: 200), 180)
+        XCTAssertLessThanOrEqual(
+            LayoutMath.sidebarWidth(windowWidth: 390, preferred: 320) + 1 + 200,
+            390
+        )
+    }
+
+    func testPreviewPaneOnlyAppearsWhenBothPanesStillFit() {
+        XCTAssertNil(LayoutMath.previewWidth(browserWidth: 579, preferred: 300))
+        XCTAssertNil(LayoutMath.previewWidth(browserWidth: 599, preferred: 300))
+        XCTAssertEqual(LayoutMath.previewWidth(browserWidth: 600, preferred: 300), 300)
+        XCTAssertEqual(LayoutMath.previewWidth(browserWidth: 959, preferred: 300), 300)
+        XCTAssertEqual(LayoutMath.previewWidth(browserWidth: 620, preferred: 500), 400)
+        XCTAssertEqual(LayoutMath.previewWidth(browserWidth: 600, preferred: 120), 200)
+        if let width = LayoutMath.previewWidth(browserWidth: 620, preferred: 300) {
+            let remaining = 620 - width - 2
+            XCTAssertGreaterThanOrEqual(remaining / 2, 80)
+        }
+    }
+
     func testListColumnsHideLowValueColumnsOnNarrowPanes() {
         let tiny = LayoutMath.listColumns(availableWidth: 103)
         XCTAssertFalse(tiny.showsDate)

@@ -19,6 +19,38 @@ public struct IconItemLayout: Equatable, Sendable {
 /// Pure layout calculations shared by the AppKit views and unit tests.
 /// All values are in points.
 public enum LayoutMath {
+    /// Collapses the sidebar toward a compact width when the window is narrow
+    /// while preserving the user's preferred width for larger windows. The
+    /// returned width never leaves less than `browserMinimum` for the browser.
+    public static func sidebarWidth(
+        windowWidth: Double,
+        preferred: Double,
+        minimum: Double = 140,
+        maximum: Double = 320,
+        browserMinimum: Double = 200
+    ) -> Double {
+        let clampedPreferred = min(maximum, max(minimum, preferred))
+        let compactPreferred = windowWidth < 720 ? min(clampedPreferred, 180) : clampedPreferred
+        let roomForSidebar = max(minimum, windowWidth - browserMinimum - 1)
+        return max(minimum, min(maximum, min(compactPreferred, roomForSidebar)))
+    }
+
+    /// Width for the preview pane, or nil when the browser is too narrow.
+    /// Two file panes always keep at least `minimumPaneWidth` each.
+    public static func previewWidth(
+        browserWidth: Double,
+        preferred: Double,
+        minimumPaneWidth: Double = 80,
+        minimumPreviewWidth: Double = 200,
+        maximumPreviewWidth: Double = 400
+    ) -> Double? {
+        guard browserWidth >= 600 else { return nil }
+        let dividers = 2.0
+        let available = browserWidth - 2 * minimumPaneWidth - dividers
+        guard available >= minimumPreviewWidth else { return nil }
+        return min(maximumPreviewWidth, max(minimumPreviewWidth, min(preferred, available)))
+    }
+
     /// Shows only the columns that fit. Name always stays visible and keeps
     /// enough width to stay readable before lower-value columns appear.
     public static func listColumns(availableWidth: Double) -> ListColumnVisibility {
