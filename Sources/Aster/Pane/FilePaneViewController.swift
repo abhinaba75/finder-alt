@@ -28,7 +28,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let headerView = NSView()
     private let paneTitleLabel = NSTextField(labelWithString: "")
     private let searchSummaryLabel = NSTextField(labelWithString: "")
-    private let scopeControl = NSSegmentedControl(labels: ["Folder", "Subfolders", "This Mac"], trackingMode: .selectOne, target: nil, action: nil)
+    private let scopePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let loadingIndicator = NSProgressIndicator()
     private let transferIndicator = NSProgressIndicator()
     private let contentView = NSView()
@@ -78,6 +78,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let statusLabel = NSTextField(labelWithString: "")
     private let sortButton = NSButton()
 
+    // Header layout constraints are swapped when the pane is narrow.
+    private var rightLeadingToTitle: NSLayoutConstraint!
+    private var rightLeadingToHeader: NSLayoutConstraint!
+    private var headerScopeIsRequested = false
+    private var lastHeaderWidth: CGFloat = 0
+
     private var cancellables = Set<AnyCancellable>()
     private var isSyncingSelection = false
     private var iconThumbnails: [String: NSImage] = [:]
@@ -126,6 +132,10 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         scheduleListColumnFit()
         if model.viewMode == .icons {
             updateCollectionFrame()
+        }
+        if abs(view.bounds.width - lastHeaderWidth) > 0.5 {
+            lastHeaderWidth = view.bounds.width
+            updateHeaderVisibility()
         }
     }
 
@@ -199,8 +209,11 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         paneTitleLabel.stringValue = paneTitle
         paneTitleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         paneTitleLabel.textColor = .secondaryLabelColor
-        paneTitleLabel.setContentHuggingPriority(.required, for: .horizontal)
-        paneTitleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        paneTitleLabel.lineBreakMode = .byTruncatingTail
+        paneTitleLabel.maximumNumberOfLines = 1
+        paneTitleLabel.cell?.usesSingleLineMode = true
+        paneTitleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        paneTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerView.addSubview(paneTitleLabel)
 
         searchSummaryLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -226,32 +239,38 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         transferIndicator.isHidden = true
         transferIndicator.setContentHuggingPriority(.required, for: .horizontal)
 
-        scopeControl.translatesAutoresizingMaskIntoConstraints = false
-        scopeControl.controlSize = .small
-        scopeControl.font = .systemFont(ofSize: 11)
-        scopeControl.selectedSegment = 0
-        scopeControl.target = self
-        scopeControl.action = #selector(scopeControlChanged(_:))
-        scopeControl.setToolTip("Filter items in this folder", forSegment: 0)
-        scopeControl.setToolTip("Search this folder and all subfolders", forSegment: 1)
-        scopeControl.setToolTip("Spotlight search across this Mac", forSegment: 2)
-        scopeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
-        scopeControl.widthAnchor.constraint(equalToConstant: 186).isActive = true
+        scopePopup.translatesAutoresizingMaskIntoConstraints = false
+        scopePopup.controlSize = .small
+        scopePopup.font = .systemFont(ofSize: 11)
+        scopePopup.bezelStyle = .rounded
+        scopePopup.addItems(withTitles: ["Folder", "Subfolders", "This Mac"])
+        scopePopup.selectItem(at: 0)
+        scopePopup.target = self
+        scopePopup.action = #selector(scopeControlChanged(_:))
+        scopePopup.toolTip = "Choose where to search: this folder, its subfolders, or this Mac"
+        scopePopup.isHidden = true
+        scopePopup.setAccessibilityLabel("Search Scope")
+        scopePopup.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        scopePopup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        scopePopup.widthAnchor.constraint(equalToConstant: 104).isActive = true
 
-        let rightStack = NSStackView(views: [transferIndicator, loadingIndicator, searchSummaryLabel, scopeControl])
+        let rightStack = NSStackView(views: [transferIndicator, loadingIndicator, searchSummaryLabel, scopePopup])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
-        rightStack.spacing = 8
+        rightStack.spacing = 6
+        rightStack.detachesHiddenViews = true
         rightStack.translatesAutoresizingMaskIntoConstraints = false
-        rightStack.setHuggingPriority(.required, for: .horizontal)
+        rightStack.setHuggingPriority(.defaultLow, for: .horizontal)
         headerView.addSubview(rightStack)
 
+        rightLeadingToTitle = rightStack.leadingAnchor.constraint(greaterThanOrEqualTo: paneTitleLabel.trailingAnchor, constant: 6)
+        rightLeadingToHeader = rightStack.leadingAnchor.constraint(greaterThanOrEqualTo: headerView.leadingAnchor, constant: 8)
         NSLayoutConstraint.activate([
-            paneTitleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 14),
+            paneTitleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
             paneTitleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-            rightStack.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -10),
+            rightStack.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -8),
             rightStack.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-            rightStack.leadingAnchor.constraint(greaterThanOrEqualTo: paneTitleLabel.trailingAnchor, constant: 8),
+            rightLeadingToTitle,
             loadingIndicator.widthAnchor.constraint(equalToConstant: 14),
             loadingIndicator.heightAnchor.constraint(equalToConstant: 14),
             transferIndicator.widthAnchor.constraint(equalToConstant: 68),
@@ -717,15 +736,29 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         paneTitleLabel.font = .systemFont(ofSize: 12, weight: isActivePane ? .bold : .medium)
     }
 
+    private func updateHeaderVisibility() {
+        guard isViewLoaded else { return }
+        let width = Double(view.bounds.width)
+        let showTitle = LayoutMath.showsHeaderTitle(paneWidth: width)
+        if paneTitleLabel.isHidden != !showTitle {
+            paneTitleLabel.isHidden = !showTitle
+            rightLeadingToTitle.isActive = showTitle
+            rightLeadingToHeader.isActive = !showTitle
+        }
+        let showScope = headerScopeIsRequested && LayoutMath.showsSearchScope(paneWidth: width)
+        if scopePopup.isHidden != !showScope {
+            scopePopup.isHidden = !showScope
+        }
+    }
+
     private func updateHeader() {
         let scopeIndex = PaneSearchScope.allCases.firstIndex(of: model.searchScope) ?? 0
-        if scopeControl.selectedSegment != scopeIndex {
-            scopeControl.selectedSegment = scopeIndex
+        if scopePopup.indexOfSelectedItem != scopeIndex {
+            scopePopup.selectItem(at: scopeIndex)
         }
-        scopeControl.isEnabled = !model.isVirtual
-        scopeControl.alphaValue = model.isVirtual ? 0.45 : 1
-        // Search scope pills only make sense while a query is active.
-        scopeControl.isHidden = model.searchQuery.isEmpty && !model.isSearching && !model.isRecursiveSearch
+        scopePopup.isEnabled = !model.isVirtual
+        headerScopeIsRequested = !model.searchQuery.isEmpty || model.isSearching || model.isRecursiveSearch
+        updateHeaderVisibility()
 
         if model.isSearching {
             searchSummaryLabel.stringValue = model.searchSummary ?? "Searching…"
@@ -1565,9 +1598,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         (view.window?.windowController as? WorkspaceWindowController)?.showViewOptions(sender)
     }
 
-    @objc private func scopeControlChanged(_ sender: NSSegmentedControl) {
+    @objc private func scopeControlChanged(_ sender: NSPopUpButton) {
         let scopes = PaneSearchScope.allCases
-        let index = min(max(sender.selectedSegment, 0), scopes.count - 1)
+        let index = min(max(sender.indexOfSelectedItem, 0), scopes.count - 1)
         activate()
         model.setSearchScope(scopes[index])
     }
