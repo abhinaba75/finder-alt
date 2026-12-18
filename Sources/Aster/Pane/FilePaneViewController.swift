@@ -34,12 +34,37 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let contentView = NSView()
     private let listScroll = NSScrollView()
     private let listTable = PaneTableView()
+    private let nameColumn: NSTableColumn = {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+        column.title = "Name"
+        column.width = 200
+        column.minWidth = 60
+        column.maxWidth = 2000
+        column.resizingMask = []
+        return column
+    }()
+    private let dateColumn: NSTableColumn = {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("date"))
+        column.title = "Date Modified"
+        column.width = 142
+        column.minWidth = 120
+        column.resizingMask = []
+        return column
+    }()
+    private let sizeColumn: NSTableColumn = {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("size"))
+        column.title = "Size"
+        column.width = 68
+        column.minWidth = 56
+        column.resizingMask = []
+        return column
+    }()
     private let kindColumn: NSTableColumn = {
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("kind"))
         column.title = "Kind"
-        column.width = 84
-        column.minWidth = 72
-        column.resizingMask = .userResizingMask
+        column.width = 78
+        column.minWidth = 64
+        column.resizingMask = []
         return column
     }()
     private let iconScroll = NSScrollView()
@@ -98,36 +123,56 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     override func viewDidLayout() {
         super.viewDidLayout()
         fitListColumns()
+        scheduleListColumnFit()
         if model.viewMode == .icons {
             updateCollectionFrame()
         }
     }
 
-    /// Let the Name column absorb whatever width the pane has left after the
-    /// fixed columns. On narrow panes (for example a 1024-wide display or when
-    /// the preview pane is open) the Kind column yields so names stay readable
-    /// and no horizontal scrollbar appears.
+    private var listFitScheduled = false
+
+    /// Re-fits after AppKit finishes updating scroller reservation so the last
+    /// column never remains a few points wider than the clip view.
+    private func scheduleListColumnFit() {
+        guard !listFitScheduled else { return }
+        listFitScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.listFitScheduled = false
+            self.fitListColumns()
+        }
+    }
+
+    /// Fits list columns to the pane. Low-value columns yield as the pane gets
+    /// narrower and Name always uses the remaining width, so there is no
+    /// horizontal scrolling or spill outside the pane.
     private func fitListColumns() {
         let available = listScroll.contentSize.width
-        guard available > 0 else { return }
-        let shouldShowKind = available >= 470
-        let hasKind = listTable.tableColumns.contains(kindColumn)
-        if shouldShowKind && !hasKind {
-            listTable.addTableColumn(kindColumn)
-        } else if !shouldShowKind && hasKind {
-            // Removing the column (rather than hiding it) lets AppKit shrink
-            // the table width, so no horizontal scrollbar is left behind.
-            listTable.removeTableColumn(kindColumn)
+        guard available > 1 else { return }
+        let visibility = LayoutMath.listColumns(availableWidth: Double(available))
+        var desired: [NSTableColumn] = [nameColumn]
+        if visibility.showsDate { desired.append(dateColumn) }
+        if visibility.showsSize { desired.append(sizeColumn) }
+        if visibility.showsKind { desired.append(kindColumn) }
+        let currentIDs = listTable.tableColumns.map(\.identifier)
+        let desiredIDs = desired.map(\.identifier)
+        if currentIDs != desiredIDs {
+            for column in listTable.tableColumns {
+                listTable.removeTableColumn(column)
+            }
+            desired.forEach { listTable.addTableColumn($0) }
         }
-        let visibleColumns = listTable.tableColumns
-        guard let nameColumn = visibleColumns.first else { return }
-        let fixedWidth = visibleColumns.dropFirst().reduce(CGFloat(0)) { $0 + $1.width }
+        dateColumn.width = 142
+        sizeColumn.width = 68
+        kindColumn.width = 78
+        let fixedWidth = desired.dropFirst().reduce(CGFloat(0)) { $0 + $1.width }
         let target = max(nameColumn.minWidth, available - fixedWidth)
         if abs(nameColumn.width - target) > 0.5 {
             nameColumn.width = target
         }
         let totalWidth = target + fixedWidth
-        if abs(listTable.frame.width - totalWidth) > 0.5 {
+        let before = listTable.frame.width
+        if abs(before - totalWidth) > 0.5 {
             var frame = listTable.frame
             frame.size.width = totalWidth
             listTable.frame = frame
@@ -290,40 +335,21 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         listTable.delegate = self
         listTable.allowsMultipleSelection = true
         listTable.allowsColumnReordering = false
-        listTable.allowsColumnResizing = true
-        listTable.style = .fullWidth
+        listTable.allowsColumnResizing = false
+        listTable.style = .plain
         listTable.rowHeight = 28
         listTable.intercellSpacing = NSSize(width: 0, height: 2)
         listTable.gridStyleMask = []
         listTable.usesAlternatingRowBackgroundColors = false
         listTable.backgroundColor = .clear
         listTable.selectionHighlightStyle = .regular
-        listTable.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        listTable.columnAutoresizingStyle = .noColumnAutoresizing
         listTable.headerView = NSTableHeaderView()
         listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
         listTable.setAccessibilityLabel("\(paneTitle) list")
         listTable.target = self
         listTable.doubleAction = #selector(tableDoubleClicked(_:))
-
-        let nameColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
-        nameColumn.title = "Name"
-        nameColumn.width = 200
-        nameColumn.minWidth = 96
-        nameColumn.maxWidth = 900
-        nameColumn.resizingMask = .autoresizingMask
-
-        let dateColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("date"))
-        dateColumn.title = "Date Modified"
-        dateColumn.width = 150
-        dateColumn.minWidth = 140
-        dateColumn.resizingMask = .userResizingMask
-
-        let sizeColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("size"))
-        sizeColumn.title = "Size"
-        sizeColumn.width = 60
-        sizeColumn.minWidth = 56
-        sizeColumn.resizingMask = .userResizingMask
 
         // Tags appear as coloured dots inside the name cell; a separate Tags
         // column would push Size and Kind out of the pane in a two-pane layout.
@@ -350,7 +376,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
         listScroll.translatesAutoresizingMaskIntoConstraints = false
         listScroll.hasVerticalScroller = true
-        listScroll.hasHorizontalScroller = true
+        listScroll.hasHorizontalScroller = false
         listScroll.autohidesScrollers = true
         listScroll.drawsBackground = false
         listScroll.borderType = .noBorder
@@ -605,6 +631,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         switch model.viewMode {
         case .list:
             listTable.reloadData()
+            scheduleListColumnFit()
         case .icons:
             iconCollection.reloadData()
             updateCollectionFrameSoon()
@@ -633,6 +660,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     private func updateVisibleView(reload: Bool) {
         guard isViewLoaded else { return }
+        if model.viewMode == .list { scheduleListColumnFit() }
         listScroll.isHidden = model.viewMode != .list
         iconScroll.isHidden = model.viewMode != .icons
         columnBrowser.isHidden = model.viewMode != .columns
