@@ -42,7 +42,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             defer: false
         )
         window.title = "Aster"
-        window.minSize = NSSize(width: 940, height: 600)
+        window.minSize = NSSize(width: 390, height: 480)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .automatic
         window.tabbingIdentifier = "Aster.Workspace"
@@ -94,8 +94,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private func fitWindowToScreen(_ window: NSWindow) {
         let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first
         guard let visible = screen?.visibleFrame else { return }
-        let width = min(1280, max(940, visible.width - 16))
-        let height = min(800, max(600, visible.height - 8))
+        let width = min(1280, max(390, visible.width - 16))
+        let height = min(800, max(480, visible.height - 8))
         let frame = NSRect(
             x: visible.midX - width / 2,
             y: visible.midY - height / 2,
