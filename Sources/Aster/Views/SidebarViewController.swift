@@ -154,7 +154,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.delegate = self
         outlineView.setAccessibilityLabel("Sidebar")
         outlineView.autoresizingMask = [.width]
-        outlineView.registerForDraggedTypes([.fileURL])
+        outlineView.registerForDraggedTypes(DraggedFileURLs.registeredTypes)
         outlineView.draggingDestinationFeedbackStyle = .sourceList
 
         outlineView.onDragEntered = { [weak self] info in self?.handleDrag(info, entered: true) ?? [] }
@@ -403,6 +403,19 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return cell
     }
 
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard let node = item as? SidebarNode else { return nil }
+        switch node.kind {
+        case .favorite, .volume, .iCloud:
+            guard let url = node.url,
+                  url.pathExtension.lowercased() != "app",
+                  FileManager.default.fileExists(atPath: url.path) else { return nil }
+            return url as NSURL
+        case .trash, .recents, .tag, .section:
+            return nil
+        }
+    }
+
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !isProgrammaticSelection else { return }
         let row = outlineView.selectedRow
@@ -446,9 +459,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private func draggedURLs(from info: NSDraggingInfo) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        let objects = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
-        return (objects ?? []).map(\.standardizedFileURL)
+        DraggedFileURLs.read(from: info.draggingPasteboard)
     }
 
     private func currentDropModifier() -> DropModifier {
