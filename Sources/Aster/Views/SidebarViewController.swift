@@ -134,7 +134,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("sidebar"))
         column.width = 200
-        column.minWidth = 140
+        column.minWidth = 120
         column.resizingMask = .autoresizingMask
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
@@ -393,8 +393,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         label.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(label)
         cell.textField = label
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 10),
             label.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -6),
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])

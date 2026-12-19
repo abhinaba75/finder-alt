@@ -431,7 +431,9 @@ final class SidebarCellView: NSTableCellView {
             icon.heightAnchor.constraint(equalToConstant: 18),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
             label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 2),
+            icon.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -2)
         ])
     }
 
