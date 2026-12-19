@@ -31,6 +31,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let scopePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let loadingIndicator = NSProgressIndicator()
     private let transferIndicator = NSProgressIndicator()
+    private let cancelTransferButton = NSButton()
     private let contentView = NSView()
     private let listScroll = NSScrollView()
     private let listTable = PaneTableView()
@@ -262,7 +263,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         scopePopup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         scopePopup.widthAnchor.constraint(equalToConstant: 104).isActive = true
 
-        let rightStack = NSStackView(views: [transferIndicator, loadingIndicator, searchSummaryLabel, scopePopup])
+        let rightStack = NSStackView(views: [loadingIndicator, searchSummaryLabel, scopePopup])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 6
@@ -280,9 +281,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             rightStack.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
             rightLeadingToTitle,
             loadingIndicator.widthAnchor.constraint(equalToConstant: 14),
-            loadingIndicator.heightAnchor.constraint(equalToConstant: 14),
-            transferIndicator.widthAnchor.constraint(equalToConstant: 68),
-            transferIndicator.heightAnchor.constraint(equalToConstant: 8)
+            loadingIndicator.heightAnchor.constraint(equalToConstant: 14)
         ])
         rootView.addSubview(headerView)
 
@@ -344,11 +343,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             statusSeparator.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor),
             statusSeparator.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor),
             statusSeparator.topAnchor.constraint(equalTo: statusBar.topAnchor),
-            statusSeparator.heightAnchor.constraint(equalToConstant: 1),
-
-            statusLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
-            statusLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: statusBar.trailingAnchor, constant: -8)
+            statusSeparator.heightAnchor.constraint(equalToConstant: 1)
         ])
 
         rootView.onMouseDown = { [weak self] in self?.activate() }
@@ -559,12 +554,56 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
         statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         statusLabel.setAccessibilityLabel("\(paneTitle) status")
 
+        transferIndicator.translatesAutoresizingMaskIntoConstraints = false
+        transferIndicator.style = .bar
+        transferIndicator.controlSize = .small
+        transferIndicator.isIndeterminate = false
+        transferIndicator.minValue = 0
+        transferIndicator.maxValue = 100
+        transferIndicator.isHidden = true
+        transferIndicator.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        transferIndicator.heightAnchor.constraint(equalToConstant: 6).isActive = true
+
+        cancelTransferButton.translatesAutoresizingMaskIntoConstraints = false
+        cancelTransferButton.title = "Cancel"
+        cancelTransferButton.bezelStyle = .rounded
+        cancelTransferButton.controlSize = .small
+        cancelTransferButton.font = .systemFont(ofSize: 11)
+        cancelTransferButton.target = self
+        cancelTransferButton.action = #selector(cancelActiveTransfer(_:))
+        cancelTransferButton.toolTip = "Stop the active transfer safely"
+        cancelTransferButton.isHidden = true
+        cancelTransferButton.setAccessibilityLabel("Cancel Transfer")
+
+        let rightStack = NSStackView(views: [transferIndicator, cancelTransferButton])
+        rightStack.orientation = .horizontal
+        rightStack.alignment = .centerY
+        rightStack.spacing = 6
+        rightStack.detachesHiddenViews = true
+        rightStack.translatesAutoresizingMaskIntoConstraints = false
         statusBar.addSubview(statusSeparator)
         statusBar.addSubview(statusLabel)
+        statusBar.addSubview(rightStack)
         rootView.addSubview(statusBar)
+
+        NSLayoutConstraint.activate([
+            statusLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
+            statusLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -6),
+            rightStack.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -8),
+            rightStack.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+        ])
+    }
+
+    @objc private func cancelActiveTransfer(_ sender: Any?) {
+        guard let job = context.transfers.jobs.first(where: { $0.state.isActive }) else { return }
+        context.transfers.cancelJob(job.id)
+        updateTransferProgress()
+        updateStatus()
     }
 
     private func pin(_ child: NSView) {
@@ -812,9 +851,15 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         guard let job = context.transfers.jobs.first(where: { $0.state.isActive }) else {
             transferIndicator.isHidden = true
             transferIndicator.doubleValue = 0
+            cancelTransferButton.isHidden = true
+            cancelTransferButton.isEnabled = true
             return
         }
         transferIndicator.isHidden = false
+        cancelTransferButton.isHidden = false
+        cancelTransferButton.isEnabled = !job.isStopping
+        cancelTransferButton.title = job.isStopping ? "Stopping…" : "Cancel"
+        cancelTransferButton.toolTip = "Stop \(job.title) safely"
         if job.state == .preparing || job.progress.totalBytes <= 0 {
             transferIndicator.isIndeterminate = true
             transferIndicator.startAnimation(nil)
