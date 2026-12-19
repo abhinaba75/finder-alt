@@ -1,6 +1,64 @@
 import AppKit
 import AsterCore
 
+/// Result of validating a drag over one destination. It carries both the
+/// operation offered to AppKit and the short text shown in the floating label.
+struct DropDecision: Equatable {
+    let operation: NSDragOperation
+    let message: String
+    let isAllowed: Bool
+    let actionCount: Int
+
+    init(operation: NSDragOperation, message: String, isAllowed: Bool, actionCount: Int) {
+        self.operation = operation
+        self.message = message
+        self.isAllowed = isAllowed
+        self.actionCount = actionCount
+    }
+
+    static func rejected(_ message: String) -> DropDecision {
+        DropDecision(operation: [], message: message, isAllowed: false, actionCount: 0)
+    }
+
+    init(_ validation: DropValidation) {
+        var operation: NSDragOperation = []
+        if validation.isAllowed {
+            if validation.hasCopy { operation.insert(.copy) }
+            if validation.hasMove { operation.insert(.move) }
+        }
+        self.init(
+            operation: operation,
+            message: validation.message,
+            isAllowed: validation.isAllowed,
+            actionCount: validation.actionCount
+        )
+    }
+}
+
+/// Reads file URLs from a dragging pasteboard, including the older filename
+/// list type that some apps still write.
+enum DraggedFileURLs {
+    static let filenameType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    static let registeredTypes: [NSPasteboard.PasteboardType] = [.fileURL, .URL, filenameType]
+
+    static func read(from pasteboard: NSPasteboard) -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        var urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]) ?? []
+        if urls.isEmpty, let names = pasteboard.propertyList(forType: filenameType) as? [String] {
+            urls = names.map { URL(fileURLWithPath: $0) }
+        }
+        var seen = Set<String>()
+        var result: [URL] = []
+        for url in urls where url.isFileURL {
+            let normalized = url.standardizedFileURL
+            if seen.insert(normalized.path).inserted {
+                result.append(normalized)
+            }
+        }
+        return result
+    }
+}
+
 /// Small floating label shown inside the workspace window during a drag. It is
 /// a normal subview of the content view so window captures include it, and it
 /// ignores mouse events so it never blocks a drop.
@@ -123,6 +181,74 @@ final class DragFeedbackPresenter {
     func hide(in window: NSWindow) {
         if hostWindow === window || hostWindow == nil {
             hide()
+        }
+    }
+}
+
+/// Transparent overlay above the file content. It draws a drop indicator line
+/// between list rows or an accent highlight on the hovered folder cell.
+final class PaneDropOverlayView: NSView {
+    struct Feedback {
+        var highlightRect: NSRect?
+        var insertionLineY: CGFloat?
+        var lineLeading: CGFloat = 0
+        var lineTrailing: CGFloat = 0
+        var tint: NSColor = .controlAccentColor
+    }
+
+    var feedback: Feedback? {
+        didSet {
+            isHidden = feedback == nil
+            needsDisplay = true
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isHidden = true
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not used")
+    }
+
+    override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let feedback else { return }
+        let tint = feedback.tint
+        if let rawRect = feedback.highlightRect {
+            let rect = rawRect.intersection(bounds.insetBy(dx: 1, dy: 1))
+            if !rect.isNull, rect.width > 4, rect.height > 4 {
+                let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+                tint.withAlphaComponent(0.20).setFill()
+                path.fill()
+                tint.withAlphaComponent(0.95).setStroke()
+                path.lineWidth = 2
+                path.stroke()
+            }
+        }
+        if let y = feedback.insertionLineY, y >= bounds.minY - 1, y <= bounds.maxY + 1 {
+            let leading = max(bounds.minX + 8, feedback.lineLeading)
+            let trailing = min(bounds.maxX - 8, feedback.lineTrailing)
+            guard trailing > leading + 4 else { return }
+            let line = NSBezierPath()
+            line.move(to: NSPoint(x: leading, y: y))
+            line.line(to: NSPoint(x: trailing, y: y))
+            line.lineWidth = 2.5
+            line.lineCapStyle = .round
+            tint.withAlphaComponent(0.95).setStroke()
+            line.stroke()
+            let dot = NSBezierPath(ovalIn: NSRect(x: leading - 2.5, y: y - 2.5, width: 5, height: 5))
+            tint.setFill()
+            dot.fill()
         }
     }
 }
