@@ -146,6 +146,7 @@ final class AppContext {
     let recents: RecentsStore
     let undo: UndoService
     let clipboard: ClipboardState
+    let dragFeedback: DragFeedbackPresenter
 
     init(
         settings: AppSettings,
@@ -154,7 +155,8 @@ final class AppContext {
         thumbnails: ThumbnailService,
         recents: RecentsStore,
         undo: UndoService,
-        clipboard: ClipboardState
+        clipboard: ClipboardState,
+        dragFeedback: DragFeedbackPresenter? = nil
     ) {
         self.settings = settings
         self.favorites = favorites
@@ -163,5 +165,6 @@ final class AppContext {
         self.recents = recents
         self.undo = undo
         self.clipboard = clipboard
+        self.dragFeedback = dragFeedback ?? DragFeedbackPresenter()
     }
 }
