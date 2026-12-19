@@ -477,12 +477,13 @@ final class GalleryTileView: NSView, NSDraggingSource {
         dragStarted = true
         let dragged = onDragItems?() ?? [item]
         guard !dragged.isEmpty else { return }
+        let local = convert(event.locationInWindow, from: nil)
         let draggingItems: [NSDraggingItem] = dragged.enumerated().map { index, draggedItem in
             let draggingItem = NSDraggingItem(pasteboardWriter: draggedItem.url as NSURL)
             let image = SystemSymbol.icon(for: draggedItem, size: 48)
             let offset = CGFloat(index) * 6
             draggingItem.setDraggingFrame(
-                NSRect(x: 10 + offset, y: 10 + offset, width: 48, height: 48),
+                NSRect(x: local.x - 24 + offset, y: local.y - 24 + offset, width: 48, height: 48),
                 contents: image
             )
             return draggingItem
