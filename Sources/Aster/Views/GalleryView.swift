@@ -12,6 +12,12 @@ final class GalleryView: NSView {
     var onRenameKey: (() -> Void)?
     var onQuickLookKey: (() -> Void)?
     var onInteract: (() -> Void)?
+    var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropExit: (() -> Void)?
+    var onDropPrepare: ((NSDraggingInfo) -> Bool)?
+    var onDropPerform: ((NSDraggingInfo) -> Bool)?
+    var onDropConclude: (() -> Void)?
 
     private let thumbnails: ThumbnailService
     private let previewContainer = NSView()
@@ -44,6 +50,7 @@ final class GalleryView: NSView {
     init(thumbnails: ThumbnailService) {
         self.thumbnails = thumbnails
         super.init(frame: .zero)
+        registerForDraggedTypes(DraggedFileURLs.registeredTypes)
         configureViews()
     }
 
@@ -52,6 +59,34 @@ final class GalleryView: NSView {
     }
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropEnter?(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropUpdate?(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropExit?()
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDropExit?()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPrepare?(sender) ?? false
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPerform?(sender) ?? false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        onDropConclude?()
+    }
 
     private func configureViews() {
         wantsLayer = true

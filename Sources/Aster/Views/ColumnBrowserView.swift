@@ -13,6 +13,12 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
     var onRenameKey: (() -> Void)?
     var onQuickLookKey: (() -> Void)?
     var onInteract: (() -> Void)?
+    var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropExit: (() -> Void)?
+    var onDropPrepare: ((NSDraggingInfo) -> Bool)?
+    var onDropPerform: ((NSDraggingInfo) -> Bool)?
+    var onDropConclude: (() -> Void)?
 
     private let scrollView = NSScrollView()
     private let stack = NSStackView()
@@ -25,6 +31,7 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        registerForDraggedTypes(DraggedFileURLs.registeredTypes)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasHorizontalScroller = true
         scrollView.hasVerticalScroller = false
@@ -58,6 +65,34 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) not used")
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropEnter?(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropUpdate?(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropExit?()
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDropExit?()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPrepare?(sender) ?? false
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPerform?(sender) ?? false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        onDropConclude?()
     }
 
     func configure(currentURL: URL, items: [FileItem], selectedIDs: Set<FileItem.ID>) {

@@ -350,7 +350,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         rootView.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
         rootView.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
         rootView.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        rootView.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
         rootView.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        rootView.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
     }
 
     private func buildListScroll() {
@@ -369,6 +371,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         listTable.selectionHighlightStyle = .regular
         listTable.columnAutoresizingStyle = .noColumnAutoresizing
         listTable.headerView = NSTableHeaderView()
+        listTable.registerForDraggedTypes(DraggedFileURLs.registeredTypes)
         listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
         listTable.setAccessibilityLabel("\(paneTitle) list")
@@ -378,6 +381,13 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         // Tags appear as coloured dots inside the name cell; a separate Tags
         // column would push Size and Kind out of the pane in a two-pane layout.
         [nameColumn, dateColumn, sizeColumn, kindColumn].forEach { listTable.addTableColumn($0) }
+
+        listTable.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        listTable.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        listTable.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        listTable.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        listTable.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        listTable.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
 
         listTable.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         listTable.onRenameKey = { [weak self] in self?.beginRenameSelection() }
@@ -422,10 +432,18 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         iconCollection.allowsEmptySelection = true
         iconCollection.backgroundColors = [.clear]
         iconCollection.register(FileCollectionViewItem.self, forItemWithIdentifier: FileCollectionViewItem.identifier)
+        iconCollection.registerForDraggedTypes(DraggedFileURLs.registeredTypes)
         iconCollection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         iconCollection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
         iconCollection.setAccessibilityLabel("\(paneTitle) icons")
         iconCollection.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+
+        iconCollection.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        iconCollection.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        iconCollection.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        iconCollection.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        iconCollection.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        iconCollection.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
 
         iconCollection.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         iconCollection.onRenameKey = { [weak self] in self?.beginRenameSelection() }
@@ -484,6 +502,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         columnBrowser.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         columnBrowser.onRenameKey = { [weak self] in self?.beginRenameSelection() }
         columnBrowser.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        columnBrowser.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        columnBrowser.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        columnBrowser.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        columnBrowser.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        columnBrowser.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        columnBrowser.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
         contentView.addSubview(columnBrowser)
         pin(columnBrowser)
     }
@@ -508,6 +532,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         galleryView.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         galleryView.onRenameKey = { [weak self] in self?.beginRenameSelection() }
         galleryView.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        galleryView.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        galleryView.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        galleryView.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        galleryView.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        galleryView.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        galleryView.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
         contentView.addSubview(galleryView)
         pin(galleryView)
     }
@@ -1936,6 +1966,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             updateStatus()
         }
         return enqueued
+    }
+
+    private func preparePaneDrag(_ info: NSDraggingInfo) -> Bool {
+        guard model.state == .loaded, let target = paneDropDestination(for: info) else { return false }
+        let urls = draggedURLs(from: info)
+        return !validateDrop(urls: urls, destination: target.destination, modifier: dropModifier(for: info), toTrash: false).isEmpty
     }
 
     private func validatePaneDrag(_ info: NSDraggingInfo) -> NSDragOperation {

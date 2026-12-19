@@ -63,13 +63,15 @@ final class TagDotsView: NSView {
 final class PaneRootView: NSView {
     var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
     var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropPrepare: ((NSDraggingInfo) -> Bool)?
     var onDropPerform: ((NSDraggingInfo) -> Bool)?
     var onDropExit: (() -> Void)?
+    var onDropConclude: (() -> Void)?
     var onMouseDown: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(DraggedFileURLs.registeredTypes)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -79,7 +81,7 @@ final class PaneRootView: NSView {
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(DraggedFileURLs.registeredTypes)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -99,11 +101,15 @@ final class PaneRootView: NSView {
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        true
+        onDropPrepare?(sender) ?? false
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         onDropPerform?(sender) ?? false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        onDropConclude?()
     }
 }
 
@@ -116,6 +122,40 @@ final class PaneTableView: NSTableView {
     var onEscapeKey: (() -> Void)?
     var onMouseDown: (() -> Void)?
     var onMenu: ((NSEvent) -> NSMenu?)?
+    var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropExit: (() -> Void)?
+    var onDropPrepare: ((NSDraggingInfo) -> Bool)?
+    var onDropPerform: ((NSDraggingInfo) -> Bool)?
+    var onDropConclude: (() -> Void)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropEnter?(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropUpdate?(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropExit?()
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDropExit?()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPrepare?(sender) ?? false
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPerform?(sender) ?? false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        onDropConclude?()
+    }
 
     override func mouseDown(with event: NSEvent) {
         onMouseDown?()
@@ -171,6 +211,40 @@ final class FileCollectionView: NSCollectionView {
     var onMouseDown: (() -> Void)?
     var onMenu: ((NSEvent) -> NSMenu?)?
     var onDoubleClickAtIndexPath: ((IndexPath) -> Void)?
+    var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropExit: (() -> Void)?
+    var onDropPrepare: ((NSDraggingInfo) -> Bool)?
+    var onDropPerform: ((NSDraggingInfo) -> Bool)?
+    var onDropConclude: (() -> Void)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropEnter?(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropUpdate?(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropExit?()
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDropExit?()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPrepare?(sender) ?? false
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPerform?(sender) ?? false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        onDropConclude?()
+    }
 
     override func mouseDown(with event: NSEvent) {
         onMouseDown?()
