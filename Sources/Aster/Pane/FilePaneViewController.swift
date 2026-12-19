@@ -83,6 +83,14 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private var headerScopeIsRequested = false
     private var lastHeaderWidth: CGFloat = 0
 
+    // Custom icon drag state.
+    private var iconPressedItemID: FileItem.ID?
+    private var iconMouseDownPoint: NSPoint?
+    private var iconAnchorID: FileItem.ID?
+    private var iconPendingCollapseID: FileItem.ID?
+    private var iconDragStarted = false
+    private var iconDragActive = false
+
     private var cancellables = Set<AnyCancellable>()
     private var isSyncingSelection = false
     private var iconThumbnails: [String: NSImage] = [:]
@@ -2134,8 +2142,126 @@ extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDe
         if let fileCell = cell as? FileCollectionViewItem {
             let image = iconThumbnails[item.id] ?? context.thumbnails.icon(for: item)
             fileCell.configure(item: item, icon: image, tags: item.tags)
+            fileCell.onClick = { [weak self] event in
+                self?.handleIconClick(indexPath: indexPath, event: event)
+            }
+            fileCell.onDoubleClick = { [weak self] _ in
+                guard let self, indexPath.item < self.model.items.count else { return }
+                self.activate()
+                self.open(self.model.items[indexPath.item])
+            }
+            fileCell.onDrag = { [weak self] event in
+                self?.handleIconDrag(indexPath: indexPath, event: event, sourceView: fileCell.dragSourceView)
+            }
+            fileCell.onMouseUp = { [weak self] _ in
+                self?.handleIconMouseUp()
+            }
+            fileCell.onMenu = { [weak self, weak fileCell] event in
+                guard let self, indexPath.item < self.model.items.count else { return nil }
+                self.activate()
+                let item = self.model.items[indexPath.item]
+                if !self.model.selectedIDs.contains(item.id) {
+                    self.model.selectedIDs = [item.id]
+                    self.iconAnchorID = item.id
+                }
+                return self.contextMenu(for: item, event: event)
+            }
+            fileCell.onDragEnded = { [weak self] in
+                self?.iconDragActive = false
+                self?.iconDragStarted = false
+                self?.iconPressedItemID = nil
+            }
         }
         return cell
+    }
+
+    private func handleIconClick(indexPath: IndexPath, event: NSEvent) {
+        guard indexPath.item < model.items.count else { return }
+        activate()
+        view.window?.makeFirstResponder(iconCollection)
+        let item = model.items[indexPath.item]
+        let id = item.id
+        iconPressedItemID = id
+        iconMouseDownPoint = event.locationInWindow
+        iconDragStarted = false
+        iconDragActive = false
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.command) {
+            var next = model.selectedIDs
+            if next.contains(id) {
+                next.remove(id)
+                if iconAnchorID == id { iconAnchorID = nil }
+            } else {
+                next.insert(id)
+                iconAnchorID = id
+            }
+            iconPendingCollapseID = nil
+            model.selectedIDs = next
+        } else if flags.contains(.shift), let anchorID = iconAnchorID,
+                  let anchorIndex = model.items.firstIndex(where: { $0.id == anchorID }) {
+            let low = min(anchorIndex, indexPath.item)
+            let high = max(anchorIndex, indexPath.item)
+            iconPendingCollapseID = nil
+            model.selectedIDs = Set(model.items[low...high].map(\.id))
+        } else {
+            if model.selectedIDs.contains(id) {
+                iconPendingCollapseID = id
+                iconAnchorID = id
+            } else {
+                iconPendingCollapseID = nil
+                iconAnchorID = id
+                model.selectedIDs = [id]
+            }
+        }
+    }
+
+    private func handleIconMouseUp() {
+        let shouldCollapse = !iconDragActive && !iconDragStarted
+        let pending = iconPendingCollapseID
+        iconMouseDownPoint = nil
+        iconPressedItemID = nil
+        iconPendingCollapseID = nil
+        iconDragStarted = false
+        iconDragActive = false
+        guard shouldCollapse, let pending, model.selectedIDs.count > 1 else { return }
+        model.selectedIDs = [pending]
+        iconAnchorID = pending
+    }
+
+    private func iconDraggedItems(forPressedID pressedID: FileItem.ID) -> [FileItem] {
+        if model.selectedIDs.contains(pressedID) {
+            return model.selectedItems
+        }
+        if let item = model.items.first(where: { $0.id == pressedID }) {
+            return [item]
+        }
+        return []
+    }
+
+    private func handleIconDrag(indexPath: IndexPath, event: NSEvent, sourceView: FileItemRootView) {
+        guard !iconDragStarted,
+              let start = iconMouseDownPoint,
+              let pressedID = iconPressedItemID else { return }
+        let dx = event.locationInWindow.x - start.x
+        let dy = event.locationInWindow.y - start.y
+        guard dx * dx + dy * dy > 16 else { return }
+        iconDragStarted = true
+        iconDragActive = true
+        iconPendingCollapseID = nil
+        let dragged = iconDraggedItems(forPressedID: pressedID)
+        guard !dragged.isEmpty else { return }
+        let local = sourceView.convert(event.locationInWindow, from: nil)
+        let draggingItems: [NSDraggingItem] = dragged.enumerated().map { index, draggedItem in
+            let draggingItem = NSDraggingItem(pasteboardWriter: draggedItem.url as NSURL)
+            let image = iconThumbnails[draggedItem.id] ?? context.thumbnails.icon(for: draggedItem)
+            let offset = CGFloat(index) * 6
+            draggingItem.setDraggingFrame(
+                NSRect(x: local.x - 28 + offset, y: local.y - 28 + offset, width: 56, height: 56),
+                contents: image
+            )
+            return draggingItem
+        }
+        sourceView.beginDraggingSession(with: draggingItems, event: event, source: sourceView)
     }
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {

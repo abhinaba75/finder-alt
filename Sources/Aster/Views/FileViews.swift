@@ -150,8 +150,8 @@ final class PaneTableView: NSTableView {
     }
 }
 
-/// Icon view collection. Text and icon drags are supplied by the controller
-/// through the collection view data source methods.
+/// Icon view collection. Individual icon items start their own drag sessions;
+/// this view forwards drags that land on gaps or on the collection background.
 final class FileCollectionView: NSCollectionView {
     override func setFrameSize(_ newSize: NSSize) {
         // The enclosing clip view can resize the document view directly, so
@@ -209,13 +209,79 @@ final class FileCollectionView: NSCollectionView {
     }
 }
 
+/// Root view of one icon item. It handles selection clicks and starts the drag
+/// session itself, so the drag begins at the collection item with the real
+/// file URLs and a drag image anchored near the pointer.
+final class FileItemRootView: NSView, NSDraggingSource {
+    var onClick: ((NSEvent) -> Void)?
+    var onDrag: ((NSEvent) -> Void)?
+    var onMouseUp: ((NSEvent) -> Void)?
+    var onDoubleClick: ((NSEvent) -> Void)?
+    var onMenu: ((NSEvent) -> NSMenu?)?
+    var onDragEnded: (() -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onDoubleClick?(event)
+            return
+        }
+        onClick?(event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        onDrag?(event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onMouseUp?(event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        onMenu?(event) ?? super.menu(for: event)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        [.copy, .move]
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        onDragEnded?()
+    }
+}
+
 final class FileCollectionViewItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("FileCollectionViewItem")
 
-    private let root = NSView(frame: NSRect(x: 0, y: 0, width: 112, height: 114))
+    private let root = FileItemRootView(frame: NSRect(x: 0, y: 0, width: 112, height: 114))
+    var dragSourceView: FileItemRootView { root }
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let tagDots = TagDotsView()
+
+    var onClick: ((NSEvent) -> Void)? {
+        didSet { root.onClick = onClick }
+    }
+    var onDrag: ((NSEvent) -> Void)? {
+        didSet { root.onDrag = onDrag }
+    }
+    var onMouseUp: ((NSEvent) -> Void)? {
+        didSet { root.onMouseUp = onMouseUp }
+    }
+    var onDoubleClick: ((NSEvent) -> Void)? {
+        didSet { root.onDoubleClick = onDoubleClick }
+    }
+    var onMenu: ((NSEvent) -> NSMenu?)? {
+        didSet { root.onMenu = onMenu }
+    }
+    var onDragEnded: (() -> Void)? {
+        didSet { root.onDragEnded = onDragEnded }
+    }
 
     override func loadView() {
         root.wantsLayer = true
@@ -279,6 +345,12 @@ final class FileCollectionViewItem: NSCollectionViewItem {
         iconView.image = nil
         nameLabel.stringValue = ""
         tagDots.tags = []
+        onClick = nil
+        onDrag = nil
+        onMouseUp = nil
+        onDoubleClick = nil
+        onMenu = nil
+        onDragEnded = nil
     }
 
     override var isSelected: Bool {
