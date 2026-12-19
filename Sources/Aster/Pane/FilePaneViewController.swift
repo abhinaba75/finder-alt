@@ -72,6 +72,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let columnBrowser = ColumnBrowserView()
     private let galleryView: GalleryView
     private let overlayView = PaneEmptyStateView()
+    private let dropOverlay = PaneDropOverlayView()
     private let renameField = NSTextField()
     private let statusBar = NSView()
     private let statusSeparator = NSView()
@@ -302,6 +303,10 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             overlayView.topAnchor.constraint(equalTo: contentView.topAnchor),
             overlayView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
         ])
+
+        dropOverlay.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(dropOverlay)
+        pin(dropOverlay)
 
         buildStatusBar()
 
@@ -1866,10 +1871,17 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     // MARK: Drag and drop
 
-    private func draggedURLs(from info: NSDraggingInfo) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
-        return (urls ?? []).map(\.standardizedFileURL)
+    private struct PaneDropTarget {
+        let destination: URL
+        let hovered: FileItem?
+        let highlightRect: NSRect?
+        let insertionLineY: CGFloat?
+        let lineLeading: CGFloat
+        let lineTrailing: CGFloat
+    }
+
+    private func isDropFolder(_ item: FileItem) -> Bool {
+        item.isDirectory && !item.isSymbolicLink && item.url.pathExtension.lowercased() != "app"
     }
 
     private func dropModifier(for info: NSDraggingInfo) -> DropModifier {
@@ -1877,39 +1889,111 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         if flags.contains(.option) { return .copy }
         if flags.contains(.command) { return .move }
         let mask = info.draggingSourceOperationMask
-        if !mask.contains(.generic) {
-            let hasCopy = mask.contains(.copy)
-            let hasMove = mask.contains(.move)
-            if hasCopy && !hasMove { return .copy }
-            if hasMove && !hasCopy { return .move }
-        }
+        let hasCopy = mask.contains(.copy)
+        let hasMove = mask.contains(.move)
+        if hasCopy && !hasMove { return .copy }
+        if hasMove && !hasCopy { return .move }
         return .none
     }
 
-    private func hoveredFolder(atWindowPoint point: NSPoint) -> FileItem? {
+    private func paneDropTarget(for info: NSDraggingInfo) -> PaneDropTarget? {
+        guard !model.isVirtual, model.state == .loaded else { return nil }
+        let windowPoint = info.draggingLocation
+        let fallback = PaneDropTarget(
+            destination: model.currentURL,
+            hovered: nil,
+            highlightRect: nil,
+            insertionLineY: nil,
+            lineLeading: 0,
+            lineTrailing: 0
+        )
         switch model.viewMode {
         case .list:
-            let local = listTable.convert(point, from: nil)
+            let local = listTable.convert(windowPoint, from: nil)
             let row = listTable.row(at: local)
-            guard row >= 0, row < model.items.count else { return nil }
-            let item = model.items[row]
-            return item.isDirectory && !item.isSymbolicLink && item.url.pathExtension.lowercased() != "app" ? item : nil
+            let visible = listTable.visibleRect
+            let leading = dropOverlay.convert(NSPoint(x: visible.minX + 6, y: visible.minY), from: listTable).x
+            let trailing = dropOverlay.convert(NSPoint(x: visible.maxX - 6, y: visible.minY), from: listTable).x
+            if row >= 0, row < model.items.count {
+                let item = model.items[row]
+                let rowRect = listTable.rect(ofRow: row)
+                if isDropFolder(item) {
+                    let rect = listTable.convert(rowRect, to: dropOverlay).insetBy(dx: 3, dy: 1)
+                    return PaneDropTarget(
+                        destination: item.url,
+                        hovered: item,
+                        highlightRect: rect,
+                        insertionLineY: nil,
+                        lineLeading: leading,
+                        lineTrailing: trailing
+                    )
+                }
+                let localY = local.y < rowRect.midY ? rowRect.minY : rowRect.maxY
+                let overlayY = dropOverlay.convert(NSPoint(x: rowRect.minX, y: localY), from: listTable).y
+                let lineY = min(max(dropOverlay.bounds.minY + 2, overlayY), dropOverlay.bounds.maxY - 2)
+                return PaneDropTarget(
+                    destination: model.currentURL,
+                    hovered: nil,
+                    highlightRect: nil,
+                    insertionLineY: lineY,
+                    lineLeading: leading,
+                    lineTrailing: trailing
+                )
+            }
+            let overlayPoint = dropOverlay.convert(local, from: listTable)
+            let lineY = min(max(dropOverlay.bounds.minY + 2, overlayPoint.y), dropOverlay.bounds.maxY - 2)
+            return PaneDropTarget(
+                destination: model.currentURL,
+                hovered: nil,
+                highlightRect: nil,
+                insertionLineY: lineY,
+                lineLeading: leading,
+                lineTrailing: trailing
+            )
         case .icons:
-            let local = iconCollection.convert(point, from: nil)
-            guard let indexPath = iconCollection.indexPathForItem(at: local), indexPath.item < model.items.count else { return nil }
-            let item = model.items[indexPath.item]
-            return item.isDirectory && !item.isSymbolicLink && item.url.pathExtension.lowercased() != "app" ? item : nil
+            let local = iconCollection.convert(windowPoint, from: nil)
+            if let indexPath = iconCollection.indexPathForItem(at: local), indexPath.item < model.items.count {
+                let item = model.items[indexPath.item]
+                if isDropFolder(item), let attributes = iconCollection.layoutAttributesForItem(at: indexPath) {
+                    let rect = dropOverlay.convert(attributes.frame, from: iconCollection).insetBy(dx: 3, dy: 2)
+                    return PaneDropTarget(
+                        destination: item.url,
+                        hovered: item,
+                        highlightRect: rect,
+                        insertionLineY: nil,
+                        lineLeading: 0,
+                        lineTrailing: 0
+                    )
+                }
+            }
+            return fallback
         case .columns:
-            return columnBrowser.folderItem(atWindowPoint: point)
+            if let target = columnBrowser.dropTarget(atWindowPoint: windowPoint) {
+                let rect = columnBrowser.convert(target.rect, to: dropOverlay).insetBy(dx: 2, dy: 1)
+                return PaneDropTarget(
+                    destination: target.item.url,
+                    hovered: target.item,
+                    highlightRect: rect,
+                    insertionLineY: nil,
+                    lineLeading: 0,
+                    lineTrailing: 0
+                )
+            }
+            return fallback
         case .gallery:
-            return galleryView.folderItem(atWindowPoint: point)
+            if let target = galleryView.folderDropTarget(atWindowPoint: windowPoint) {
+                let rect = galleryView.convert(target.rect, to: dropOverlay).insetBy(dx: 2, dy: 2)
+                return PaneDropTarget(
+                    destination: target.item.url,
+                    hovered: target.item,
+                    highlightRect: rect,
+                    insertionLineY: nil,
+                    lineLeading: 0,
+                    lineTrailing: 0
+                )
+            }
+            return fallback
         }
-    }
-
-    private func paneDropDestination(for info: NSDraggingInfo) -> (destination: URL, hovered: FileItem?)? {
-        guard !model.isVirtual else { return nil }
-        let hovered = hoveredFolder(atWindowPoint: info.draggingLocation)
-        return (hovered?.url ?? model.currentURL, hovered)
     }
 
     /// Validates a drop and returns the operation plus the user-facing message.
@@ -1968,65 +2052,189 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         return enqueued
     }
 
-    private func preparePaneDrag(_ info: NSDraggingInfo) -> Bool {
-        guard model.state == .loaded, let target = paneDropDestination(for: info) else { return false }
-        let urls = draggedURLs(from: info)
-        return !validateDrop(urls: urls, destination: target.destination, modifier: dropModifier(for: info), toTrash: false).isEmpty
+    private func validatePaneDrag(_ info: NSDraggingInfo) -> NSDragOperation {
+        let urls = DraggedFileURLs.read(from: info.draggingPasteboard)
+        return paneHover(urls: urls, at: info.draggingLocation, modifier: dropModifier(for: info))
     }
 
-    private func validatePaneDrag(_ info: NSDraggingInfo) -> NSDragOperation {
-        guard model.state == .loaded, let target = paneDropDestination(for: info) else {
-            clearPaneDropFeedback()
-            return []
-        }
-        let urls = draggedURLs(from: info)
-        let modifier = dropModifier(for: info)
-        let operation = validateDrop(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
-        guard !operation.isEmpty else {
-            clearPaneDropFeedback()
-            return []
-        }
-        setPaneDropFeedback(destination: target.destination, hovered: target.hovered, operation: operation)
-        scheduleSpringLoad(hovered: target.hovered)
-        return operation
+    private func preparePaneDrag(_ info: NSDraggingInfo) -> Bool {
+        let urls = DraggedFileURLs.read(from: info.draggingPasteboard)
+        return panePrepare(urls: urls, at: info.draggingLocation, modifier: dropModifier(for: info))
     }
 
     private func performPaneDrag(_ info: NSDraggingInfo) -> Bool {
-        guard model.state == .loaded, let target = paneDropDestination(for: info) else {
+        let urls = DraggedFileURLs.read(from: info.draggingPasteboard)
+        return panePerform(urls: urls, at: info.draggingLocation, modifier: dropModifier(for: info))
+    }
+
+    private func paneDropTarget(at windowPoint: NSPoint) -> PaneDropTarget? {
+        guard !model.isVirtual, model.state == .loaded else { return nil }
+        let fallback = PaneDropTarget(
+            destination: model.currentURL,
+            hovered: nil,
+            highlightRect: nil,
+            insertionLineY: nil,
+            lineLeading: 0,
+            lineTrailing: 0
+        )
+        switch model.viewMode {
+        case .list:
+            let local = listTable.convert(windowPoint, from: nil)
+            let row = listTable.row(at: local)
+            let visible = listTable.visibleRect
+            let leading = dropOverlay.convert(NSPoint(x: visible.minX + 6, y: visible.minY), from: listTable).x
+            let trailing = dropOverlay.convert(NSPoint(x: visible.maxX - 6, y: visible.minY), from: listTable).x
+            if row >= 0, row < model.items.count {
+                let item = model.items[row]
+                let rowRect = listTable.rect(ofRow: row)
+                if isDropFolder(item) {
+                    let rect = listTable.convert(rowRect, to: dropOverlay).insetBy(dx: 3, dy: 1)
+                    return PaneDropTarget(
+                        destination: item.url,
+                        hovered: item,
+                        highlightRect: rect,
+                        insertionLineY: nil,
+                        lineLeading: leading,
+                        lineTrailing: trailing
+                    )
+                }
+                let localY = local.y < rowRect.midY ? rowRect.minY : rowRect.maxY
+                let overlayY = dropOverlay.convert(NSPoint(x: rowRect.minX, y: localY), from: listTable).y
+                let lineY = min(max(dropOverlay.bounds.minY + 2, overlayY), dropOverlay.bounds.maxY - 2)
+                return PaneDropTarget(
+                    destination: model.currentURL,
+                    hovered: nil,
+                    highlightRect: nil,
+                    insertionLineY: lineY,
+                    lineLeading: leading,
+                    lineTrailing: trailing
+                )
+            }
+            let overlayPoint = dropOverlay.convert(local, from: listTable)
+            let lineY = min(max(dropOverlay.bounds.minY + 2, overlayPoint.y), dropOverlay.bounds.maxY - 2)
+            return PaneDropTarget(
+                destination: model.currentURL,
+                hovered: nil,
+                highlightRect: nil,
+                insertionLineY: lineY,
+                lineLeading: leading,
+                lineTrailing: trailing
+            )
+        case .icons:
+            let local = iconCollection.convert(windowPoint, from: nil)
+            if let indexPath = iconCollection.indexPathForItem(at: local), indexPath.item < model.items.count {
+                let item = model.items[indexPath.item]
+                if isDropFolder(item), let attributes = iconCollection.layoutAttributesForItem(at: indexPath) {
+                    let rect = dropOverlay.convert(attributes.frame, from: iconCollection).insetBy(dx: 3, dy: 2)
+                    return PaneDropTarget(
+                        destination: item.url,
+                        hovered: item,
+                        highlightRect: rect,
+                        insertionLineY: nil,
+                        lineLeading: 0,
+                        lineTrailing: 0
+                    )
+                }
+            }
+            return fallback
+        case .columns:
+            if let target = columnBrowser.dropTarget(atWindowPoint: windowPoint) {
+                let rect = columnBrowser.convert(target.rect, to: dropOverlay).insetBy(dx: 2, dy: 1)
+                return PaneDropTarget(
+                    destination: target.item.url,
+                    hovered: target.item,
+                    highlightRect: rect,
+                    insertionLineY: nil,
+                    lineLeading: 0,
+                    lineTrailing: 0
+                )
+            }
+            return fallback
+        case .gallery:
+            if let target = galleryView.folderDropTarget(atWindowPoint: windowPoint) {
+                let rect = galleryView.convert(target.rect, to: dropOverlay).insetBy(dx: 2, dy: 2)
+                return PaneDropTarget(
+                    destination: target.item.url,
+                    hovered: target.item,
+                    highlightRect: rect,
+                    insertionLineY: nil,
+                    lineLeading: 0,
+                    lineTrailing: 0
+                )
+            }
+            return fallback
+        }
+    }
+
+    private func paneHover(urls: [URL], at windowPoint: NSPoint, modifier: DropModifier) -> NSDragOperation {
+        guard model.state == .loaded, !model.isVirtual, let target = paneDropTarget(at: windowPoint) else {
+            cancelSpringLoad()
+            clearPaneDropHighlight()
+            return []
+        }
+        let decision = dropDecision(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
+        guard decision.isAllowed, !decision.operation.isEmpty else {
+            cancelSpringLoad()
+            clearPaneDropHighlight()
+            return []
+        }
+        setPaneDropFeedback(target: target, decision: decision)
+        scheduleSpringLoad(hovered: target.hovered)
+        return decision.operation
+    }
+
+    private func panePrepare(urls: [URL], at windowPoint: NSPoint, modifier: DropModifier) -> Bool {
+        guard model.state == .loaded, !model.isVirtual, let target = paneDropTarget(at: windowPoint) else { return false }
+        let decision = dropDecision(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
+        return decision.isAllowed && !decision.operation.isEmpty
+    }
+
+    private func panePerform(urls: [URL], at windowPoint: NSPoint, modifier: DropModifier) -> Bool {
+        guard model.state == .loaded, !model.isVirtual, let target = paneDropTarget(at: windowPoint) else {
             clearPaneDropFeedback()
             return false
         }
+        let decision = dropDecision(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
         clearPaneDropFeedback()
-        let urls = draggedURLs(from: info)
-        let modifier = dropModifier(for: info)
+        guard decision.isAllowed else { return false }
         return performDrop(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
     }
 
-    private func setPaneDropFeedback(destination: URL, hovered: FileItem?, operation: NSDragOperation) {
+    private func setPaneDropFeedback(target: PaneDropTarget, decision: DropDecision) {
         rootView.layer?.borderWidth = 2
-        rootView.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor
-        let name = DisplayFormat.folderName(for: destination)
-        let verb: String
-        if hovered != nil {
-            verb = "Open"
-        } else if operation == .copy {
-            verb = "Copy"
-        } else if operation == .move {
-            verb = "Move"
-        } else {
-            verb = "Drop"
+        rootView.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor
+        if let blended = NSColor.windowBackgroundColor.blended(withFraction: 0.10, of: .controlAccentColor) {
+            rootView.layer?.backgroundColor = blended.cgColor
         }
-        dropStatusText = "\(verb) to “\(name)”"
+        dropOverlay.feedback = PaneDropOverlayView.Feedback(
+            highlightRect: target.highlightRect,
+            insertionLineY: target.insertionLineY,
+            lineLeading: target.lineLeading,
+            lineTrailing: target.lineTrailing,
+            tint: .controlAccentColor
+        )
+        dropStatusText = decision.message
+        updateStatus()
+    }
+
+    private func highlightPaneOnly() {
+        rootView.layer?.borderWidth = 0
+        rootView.layer?.borderColor = nil
+        rootView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    }
+
+    private func clearPaneDropHighlight() {
+        guard isViewLoaded else { return }
+        highlightPaneOnly()
+        dropOverlay.feedback = nil
+        dropStatusText = nil
+        cancelSpringLoad()
         updateStatus()
     }
 
     private func clearPaneDropFeedback() {
         guard isViewLoaded else { return }
-        rootView.layer?.borderWidth = 0
-        rootView.layer?.borderColor = nil
-        dropStatusText = nil
-        cancelSpringLoad()
-        updateStatus()
+        clearPaneDropHighlight()
     }
 
     private func scheduleSpringLoad(hovered: FileItem?) {

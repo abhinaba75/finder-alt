@@ -328,10 +328,18 @@ final class GalleryView: NSView {
 
     /// Returns the folder tile under a window point, if any.
     func folderItem(atWindowPoint windowPoint: NSPoint) -> FileItem? {
+        folderDropTarget(atWindowPoint: windowPoint)?.item
+    }
+
+    /// Folder tile under a window point and its rectangle in this view.
+    func folderDropTarget(atWindowPoint windowPoint: NSPoint) -> (item: FileItem, rect: NSRect)? {
         for (_, tile) in tiles {
-            let point = tile.convert(windowPoint, from: nil)
-            if tile.bounds.contains(point), tile.item.isDirectory, !tile.item.isSymbolicLink {
-                return tile.item
+            let local = tile.convert(windowPoint, from: nil)
+            if tile.bounds.contains(local),
+               tile.item.isDirectory,
+               !tile.item.isSymbolicLink,
+               tile.item.url.pathExtension.lowercased() != "app" {
+                return (tile.item, tile.convert(tile.bounds, to: self))
             }
         }
         return nil

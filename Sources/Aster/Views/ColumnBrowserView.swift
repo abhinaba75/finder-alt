@@ -169,18 +169,25 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
     /// Returns the folder row under a window point, if any. Used for drop
     /// targeting and spring-loaded folders.
     func folderItem(atWindowPoint windowPoint: NSPoint) -> FileItem? {
+        dropTarget(atWindowPoint: windowPoint)?.item
+    }
+
+    /// Folder row and its rectangle in this view's coordinate system.
+    func dropTarget(atWindowPoint windowPoint: NSPoint) -> (item: FileItem, rect: NSRect)? {
         for column in columns {
             let point = column.convert(windowPoint, from: nil)
             let row = column.row(at: point)
             guard row >= 0, row < column.items.count else { continue }
             let item = column.items[row]
-            if item.isDirectory, !item.isSymbolicLink {
-                return item
+            if item.isDirectory, !item.isSymbolicLink, item.url.pathExtension.lowercased() != "app" {
+                let rect = column.convert(column.rect(ofRow: row), to: self)
+                return (item, rect)
             }
         }
         return nil
     }
 
+    /// Window point at the center of the row for an item in the final column.
     /// Frame of an item name in the root view's coordinates for inline rename.
     func renameFrame(for itemID: FileItem.ID, in root: NSView) -> NSRect? {
         guard let column = columns.last,
