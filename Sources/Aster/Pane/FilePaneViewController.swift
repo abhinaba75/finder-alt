@@ -402,17 +402,16 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     private func buildIconScroll() {
-        let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = NSSize(width: 112, height: 112)
-        layout.minimumInteritemSpacing = 10
-        layout.minimumLineSpacing = 12
-        layout.sectionInset = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        iconScroll.scrollerStyle = .overlay
+        let layout = AdaptiveIconFlowLayout()
+        layout.applyMetrics(forWidth: 300, height: 300)
 
         iconCollection.collectionViewLayout = layout
         iconCollection.dataSource = self
         iconCollection.delegate = self
         iconCollection.isSelectable = true
         iconCollection.allowsMultipleSelection = true
+        iconCollection.allowsEmptySelection = true
         iconCollection.backgroundColors = [.clear]
         iconCollection.register(FileCollectionViewItem.self, forItemWithIdentifier: FileCollectionViewItem.identifier)
         iconCollection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
@@ -958,16 +957,22 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     private func updateCollectionFrame() {
-        guard isViewLoaded, iconScroll.contentSize.width > 0 else { return }
-        let width = max(iconScroll.contentSize.width, 100)
-        if let layout = iconCollection.collectionViewLayout {
-            layout.invalidateLayout()
-            let content = layout.collectionViewContentSize
-            let height = max(iconScroll.contentSize.height, content.height)
-            let target = NSRect(x: 0, y: 0, width: width, height: height)
-            if iconCollection.frame != target {
-                iconCollection.frame = target
-            }
+        guard isViewLoaded, iconScroll.contentSize.width > 1 else { return }
+        let availableWidth = iconScroll.contentSize.width
+        let availableHeight = iconScroll.contentSize.height
+        guard let layout = iconCollection.collectionViewLayout as? AdaptiveIconFlowLayout else { return }
+        if abs(iconCollection.frame.width - availableWidth) > 0.5 {
+            var resized = iconCollection.frame
+            resized.size.width = availableWidth
+            iconCollection.frame = resized
+        }
+        layout.applyMetrics(forWidth: availableWidth, height: availableHeight)
+        layout.invalidateLayout()
+        let content = layout.collectionViewContentSize
+        let height = max(availableHeight, content.height)
+        let target = NSRect(x: 0, y: 0, width: availableWidth, height: height)
+        if iconCollection.frame != target {
+            iconCollection.frame = target
         }
     }
 
@@ -2172,6 +2177,129 @@ extension FilePaneViewController: QLPreviewPanelDataSource, QLPreviewPanelDelega
 }
 
 // MARK: - Empty state view
+
+/// Grid layout for the icon view. It computes item frames directly instead of
+/// relying on NSCollectionViewFlowLayout, whose width validation warns during
+/// transient pane widths and under reserved scroll bar space.
+final class AdaptiveIconFlowLayout: NSCollectionViewLayout {
+    private(set) var itemSize = NSSize(width: 112, height: 114)
+    private(set) var sectionInset = NSEdgeInsets(top: 14, left: 12, bottom: 14, right: 12)
+    private(set) var interitemSpacing: CGFloat = 10
+    private(set) var lineSpacing: CGFloat = 10
+
+    private var itemAttributes: [IndexPath: NSCollectionViewLayoutAttributes] = [:]
+    private var contentSize = NSSize.zero
+    private var layoutWidth: CGFloat = -1
+    private var needsPrepare = true
+
+    func applyMetrics(forWidth width: CGFloat, height: CGFloat) {
+        if width > 1 {
+            let metrics = LayoutMath.iconItemLayout(
+                availableWidth: Double(width),
+                availableHeight: Double(height)
+            )
+            itemSize = NSSize(width: metrics.width, height: metrics.height)
+            sectionInset = NSEdgeInsets(
+                top: metrics.verticalInset,
+                left: metrics.horizontalInset,
+                bottom: metrics.verticalInset,
+                right: metrics.horizontalInset
+            )
+            interitemSpacing = metrics.spacing
+            lineSpacing = 10
+        } else {
+            itemSize = NSSize(width: 1, height: 1)
+            sectionInset = NSEdgeInsets()
+        }
+        needsPrepare = true
+    }
+
+    override func prepare() {
+        super.prepare()
+        recompute()
+    }
+
+    override var collectionViewContentSize: NSSize {
+        if needsPrepare { recompute() }
+        return contentSize
+    }
+
+    override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
+        if needsPrepare { recompute() }
+        return itemAttributes.values.filter { $0.frame.intersects(rect) }
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
+        if needsPrepare { recompute() }
+        return itemAttributes[indexPath]
+    }
+
+    override func layoutAttributesForSupplementaryView(
+        ofKind elementKind: NSCollectionView.SupplementaryElementKind,
+        at indexPath: IndexPath
+    ) -> NSCollectionViewLayoutAttributes? {
+        nil
+    }
+
+    override func layoutAttributesForDecorationView(
+        ofKind elementKind: NSCollectionView.DecorationElementKind,
+        at indexPath: IndexPath
+    ) -> NSCollectionViewLayoutAttributes? {
+        nil
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
+        abs(newBounds.width - layoutWidth) > 0.01
+    }
+
+    override func invalidateLayout() {
+        super.invalidateLayout()
+        needsPrepare = true
+    }
+
+    private func recompute() {
+        itemAttributes.removeAll(keepingCapacity: true)
+        needsPrepare = false
+        guard let collectionView else {
+            contentSize = .zero
+            layoutWidth = -1
+            return
+        }
+        let width = collectionView.bounds.width
+        layoutWidth = width
+        let count = collectionView.numberOfItems(inSection: 0)
+        let inset = sectionInset
+        let available = max(1, width - inset.left - inset.right)
+        let itemWidth = max(1, min(itemSize.width, available - 1))
+        let itemHeight = itemSize.height
+        let columns = max(1, Int(floor((available + interitemSpacing) / (itemWidth + interitemSpacing))))
+        let rows = count == 0 ? 0 : Int(ceil(Double(count) / Double(columns)))
+        let gridWidth = CGFloat(columns) * itemWidth + CGFloat(max(0, columns - 1)) * interitemSpacing
+        let originX = inset.left + max(0, (available - gridWidth) / 2)
+        for index in 0..<count {
+            let row = index / columns
+            let column = index % columns
+            let frame = NSRect(
+                x: originX + CGFloat(column) * (itemWidth + interitemSpacing),
+                y: inset.top + CGFloat(row) * (itemHeight + lineSpacing),
+                width: itemWidth,
+                height: itemHeight
+            )
+            let indexPath = IndexPath(item: index, section: 0)
+            let attributes = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
+            attributes.frame = frame
+            itemAttributes[indexPath] = attributes
+        }
+        let contentHeight: CGFloat
+        if count == 0 {
+            contentHeight = 0
+        } else {
+            contentHeight = inset.top + CGFloat(rows) * itemHeight
+                + CGFloat(max(0, rows - 1)) * lineSpacing + inset.bottom
+        }
+        contentSize = NSSize(width: width, height: contentHeight)
+    }
+}
 
 final class PaneEmptyStateView: NSView {
     var onAction: (() -> Void)?

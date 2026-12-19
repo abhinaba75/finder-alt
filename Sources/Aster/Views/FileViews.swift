@@ -42,8 +42,8 @@ final class TagDotsView: NSView {
 
     override var intrinsicContentSize: NSSize {
         let count = min(tags.count, 5)
-        guard count > 0 else { return NSSize(width: 0, height: 12) }
-        return NSSize(width: CGFloat(count) * 11 - 3, height: 12)
+        guard count > 0 else { return NSSize(width: 0, height: 10) }
+        return NSSize(width: CGFloat(count) * 11 - 3, height: 10)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -153,6 +153,15 @@ final class PaneTableView: NSTableView {
 /// Icon view collection. Text and icon drags are supplied by the controller
 /// through the collection view data source methods.
 final class FileCollectionView: NSCollectionView {
+    override func setFrameSize(_ newSize: NSSize) {
+        // The enclosing clip view can resize the document view directly, so
+        // refresh the grid metrics for the new width before the frame changes.
+        if let layout = collectionViewLayout as? AdaptiveIconFlowLayout {
+            layout.applyMetrics(forWidth: newSize.width, height: newSize.height)
+        }
+        super.setFrameSize(newSize)
+    }
+
     var items: [FileItem] = [] {
         didSet { reloadData() }
     }
@@ -203,13 +212,14 @@ final class FileCollectionView: NSCollectionView {
 final class FileCollectionViewItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("FileCollectionViewItem")
 
+    private let root = NSView(frame: NSRect(x: 0, y: 0, width: 112, height: 114))
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let tagDots = TagDotsView()
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 112, height: 112))
         root.wantsLayer = true
+        root.layer?.cornerRadius = 8
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.imageScaling = .scaleProportionallyUpOrDown
@@ -217,30 +227,38 @@ final class FileCollectionViewItem: NSCollectionViewItem {
 
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.alignment = .center
-        nameLabel.font = .systemFont(ofSize: 12)
-        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.font = .systemFont(ofSize: 11)
+        nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.maximumNumberOfLines = 2
         nameLabel.cell?.wraps = true
+        nameLabel.cell?.truncatesLastVisibleLine = true
         nameLabel.cell?.isScrollable = false
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         tagDots.translatesAutoresizingMaskIntoConstraints = false
+        tagDots.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         root.addSubview(iconView)
         root.addSubview(nameLabel)
         root.addSubview(tagDots)
 
         NSLayoutConstraint.activate([
-            iconView.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
+            iconView.topAnchor.constraint(equalTo: root.topAnchor, constant: 4),
             iconView.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 64),
-            iconView.heightAnchor.constraint(equalToConstant: 64),
-            nameLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 5),
-            nameLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
-            nameLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
-            tagDots.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 3),
+            iconView.widthAnchor.constraint(equalToConstant: 56),
+            iconView.heightAnchor.constraint(equalToConstant: 56),
+
+            nameLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 4),
+            nameLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 3),
+            nameLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -3),
+            nameLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 30),
+
+            tagDots.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -4),
             tagDots.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            tagDots.heightAnchor.constraint(equalToConstant: 12)
+            tagDots.heightAnchor.constraint(equalToConstant: 10),
+            tagDots.topAnchor.constraint(greaterThanOrEqualTo: nameLabel.bottomAnchor, constant: 2)
         ])
         view = root
     }
@@ -249,9 +267,11 @@ final class FileCollectionViewItem: NSCollectionViewItem {
         iconView.image = icon
         nameLabel.stringValue = item.name
         tagDots.tags = tags
+        tagDots.isHidden = tags.isEmpty
         nameLabel.toolTip = item.name
-        view.toolTip = item.name
-        view.setAccessibilityLabel(item.name)
+        root.toolTip = item.name
+        root.setAccessibilityElement(true)
+        root.setAccessibilityLabel(item.name)
     }
 
     override func prepareForReuse() {
@@ -273,8 +293,8 @@ final class FileCollectionViewItem: NSCollectionViewItem {
         guard isViewLoaded else { return }
         let selected = isSelected || highlightState == .forSelection
         nameLabel.textColor = selected ? .white : .labelColor
-        view.layer?.backgroundColor = selected ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor
-        view.layer?.cornerRadius = 8
+        root.layer?.backgroundColor = selected ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor
+        root.layer?.cornerRadius = 8
     }
 }
 
@@ -317,9 +337,10 @@ final class NameCellView: NSTableCellView {
             icon.heightAnchor.constraint(equalToConstant: 20),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: dots.leadingAnchor, constant: -6),
             dots.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             dots.centerYAnchor.constraint(equalTo: centerYAnchor),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: dots.leadingAnchor, constant: -6)
+            dots.widthAnchor.constraint(lessThanOrEqualToConstant: 55),
         ])
     }
 
