@@ -1869,52 +1869,60 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         return (hovered?.url ?? model.currentURL, hovered)
     }
 
+    /// Validates a drop and returns the operation plus the user-facing message.
+    func dropDecision(urls: [URL], destination: URL, modifier: DropModifier, toTrash: Bool) -> DropDecision {
+        let validation = DropValidationRules.validate(
+            urls: urls,
+            destination: destination,
+            destinationName: DisplayFormat.folderName(for: destination),
+            modifier: modifier,
+            toTrash: toTrash,
+            trashDirectory: FavoritesStore.trashURL
+        )
+        return DropDecision(validation)
+    }
+
     func validateDrop(urls: [URL], destination: URL, modifier: DropModifier, toTrash: Bool) -> NSDragOperation {
-        let validSources = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !validSources.isEmpty else { return [] }
-        if toTrash {
-            let trashPrefix = FavoritesStore.trashURL.standardizedFileURL.path + "/"
-            let candidates = validSources.filter { !$0.standardizedFileURL.path.hasPrefix(trashPrefix) }
-            return candidates.isEmpty ? [] : .move
-        }
-        // App bundles (including the AirDrop shortcut) are not folders to drop into.
-        guard destination.pathExtension.lowercased() != "app" else { return [] }
-        guard let plan = try? DropPlanner.plan(sources: validSources, destinationDirectory: destination, modifier: modifier) else {
-            return []
-        }
-        guard !plan.actions.isEmpty else { return [] }
-        var operation: NSDragOperation = []
-        if plan.hasCopy { operation.insert(.copy) }
-        if plan.hasMove { operation.insert(.move) }
-        return operation
+        dropDecision(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash).operation
     }
 
     @discardableResult
     func performDrop(urls: [URL], destination: URL, modifier: DropModifier, toTrash: Bool) -> Bool {
-        let validSources = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !validSources.isEmpty else { return false }
+        let decision = dropDecision(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash)
+        guard decision.isAllowed else { return false }
+        let existing = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !existing.isEmpty else { return false }
         if toTrash {
             let trashPrefix = FavoritesStore.trashURL.standardizedFileURL.path + "/"
-            let candidates = validSources.filter { !$0.standardizedFileURL.path.hasPrefix(trashPrefix) }
+            let candidates = existing.filter { !$0.standardizedFileURL.path.hasPrefix(trashPrefix) }
             guard !candidates.isEmpty else { return false }
             moveURLsToTrash(candidates)
             return true
         }
-        guard destination.pathExtension.lowercased() != "app" else { return false }
-        guard let plan = try? DropPlanner.plan(sources: validSources, destinationDirectory: destination, modifier: modifier),
-              !plan.actions.isEmpty else {
-            return false
-        }
+        guard let plan = try? DropPlanner.plan(
+            sources: existing,
+            destinationDirectory: destination,
+            modifier: modifier
+        ), !plan.actions.isEmpty else { return false }
         let copies = plan.actions.filter { $0.operation == .copy }.map(\.source)
         let moves = plan.actions.filter { $0.operation == .move }.map(\.source)
         let verify = context.settings.copyVerifiesContents
+        var enqueued = false
         if !copies.isEmpty {
-            _ = context.transfers.enqueue(sources: copies, destination: destination, operation: .copy, verifyContents: verify)
+            if context.transfers.enqueue(sources: copies, destination: destination, operation: .copy, verifyContents: verify) != nil {
+                enqueued = true
+            }
         }
         if !moves.isEmpty {
-            _ = context.transfers.enqueue(sources: moves, destination: destination, operation: .move, verifyContents: verify)
+            if context.transfers.enqueue(sources: moves, destination: destination, operation: .move, verifyContents: verify) != nil {
+                enqueued = true
+            }
         }
-        return true
+        if enqueued {
+            updateTransferProgress()
+            updateStatus()
+        }
+        return enqueued
     }
 
     private func validatePaneDrag(_ info: NSDraggingInfo) -> NSDragOperation {
