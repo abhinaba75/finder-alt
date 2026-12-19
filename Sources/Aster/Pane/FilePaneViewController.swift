@@ -2167,18 +2167,33 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     private func paneHover(urls: [URL], at windowPoint: NSPoint, modifier: DropModifier) -> NSDragOperation {
-        guard model.state == .loaded, !model.isVirtual, let target = paneDropTarget(at: windowPoint) else {
+        guard let window = view.window else { return [] }
+        if model.isVirtual {
             cancelSpringLoad()
-            clearPaneDropHighlight()
+            showRejectedFeedback(
+                message: "This is a saved view. Open a folder to drop items",
+                at: windowPoint,
+                window: window
+            )
             return []
         }
+        guard model.state == .loaded else {
+            cancelSpringLoad()
+            showRejectedFeedback(
+                message: "This folder is not ready for drops yet",
+                at: windowPoint,
+                window: window
+            )
+            return []
+        }
+        guard let target = paneDropTarget(at: windowPoint) else { return [] }
         let decision = dropDecision(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
         guard decision.isAllowed, !decision.operation.isEmpty else {
             cancelSpringLoad()
-            clearPaneDropHighlight()
+            showRejectedFeedback(message: decision.message, at: windowPoint, window: window)
             return []
         }
-        setPaneDropFeedback(target: target, decision: decision)
+        setPaneDropFeedback(target: target, decision: decision, at: windowPoint, window: window)
         scheduleSpringLoad(hovered: target.hovered)
         return decision.operation
     }
@@ -2200,7 +2215,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         return performDrop(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
     }
 
-    private func setPaneDropFeedback(target: PaneDropTarget, decision: DropDecision) {
+    private func setPaneDropFeedback(target: PaneDropTarget, decision: DropDecision, at windowPoint: NSPoint, window: NSWindow) {
         rootView.layer?.borderWidth = 2
         rootView.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor
         if let blended = NSColor.windowBackgroundColor.blended(withFraction: 0.10, of: .controlAccentColor) {
@@ -2215,6 +2230,15 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         )
         dropStatusText = decision.message
         updateStatus()
+        context.dragFeedback.show(message: decision.message, allowed: true, at: windowPoint, in: window)
+    }
+
+    private func showRejectedFeedback(message: String, at windowPoint: NSPoint, window: NSWindow) {
+        highlightPaneOnly()
+        dropOverlay.feedback = nil
+        dropStatusText = message
+        updateStatus()
+        context.dragFeedback.show(message: message, allowed: false, at: windowPoint, in: window)
     }
 
     private func highlightPaneOnly() {
@@ -2235,6 +2259,11 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private func clearPaneDropFeedback() {
         guard isViewLoaded else { return }
         clearPaneDropHighlight()
+        if let window = view.window {
+            context.dragFeedback.hide(in: window)
+        } else {
+            context.dragFeedback.hide()
+        }
     }
 
     private func scheduleSpringLoad(hovered: FileItem?) {
