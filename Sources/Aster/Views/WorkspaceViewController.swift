@@ -234,7 +234,7 @@ final class WorkspaceViewController: NSSplitViewController {
         let rightModel = makeModel(initialURL)
         self.leftPane = FilePaneViewController(model: leftModel, context: context, title: "Left Pane")
         self.rightPane = FilePaneViewController(model: rightModel, context: context, title: "Right Pane")
-        self.sidebarController = SidebarViewController(favorites: context.favorites)
+        self.sidebarController = SidebarViewController(favorites: context.favorites, dragFeedback: context.dragFeedback)
         self.previewController = PreviewPaneViewController()
         self.browserController = BrowserSplitViewController(left: leftPane, right: rightPane, preview: previewController)
         self.activePane = leftPane
@@ -377,7 +377,8 @@ final class WorkspaceViewController: NSSplitViewController {
             self?.showTag(tag)
         }
         sidebarController.onValidateDrop = { [weak self] urls, destination, modifier, toTrash in
-            self?.activePane.validateDrop(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash) ?? []
+            self?.activePane.dropDecision(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash)
+                ?? .rejected("This window is not ready for drops.")
         }
         sidebarController.onPerformDrop = { [weak self] urls, destination, modifier, toTrash in
             self?.activePane.performDrop(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash) ?? false
