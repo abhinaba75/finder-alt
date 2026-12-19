@@ -59,17 +59,8 @@ final class PreviewPaneViewController: NSViewController {
         placeholderView.addSubview(placeholderIcon)
         placeholderView.addSubview(placeholderLabel)
 
-        if let qlView = QLPreviewView(frame: NSRect(x: 0, y: 0, width: 280, height: 300), style: .normal) {
-            qlView.translatesAutoresizingMaskIntoConstraints = false
-            previewContainer.addSubview(qlView)
-            NSLayoutConstraint.activate([
-                qlView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
-                qlView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
-                qlView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
-                qlView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor)
-            ])
+        if let qlView = makeQuickLookView() {
             qlView.isHidden = true
-            quickLookView = qlView
         }
 
         metadataStack.translatesAutoresizingMaskIntoConstraints = false
@@ -205,7 +196,7 @@ final class PreviewPaneViewController: NSViewController {
         placeholderLabel.stringValue = item.name
 
         let previewIsVisible = view.window != nil && !view.isHiddenOrHasHiddenAncestor
-        if !item.isDirectory, let qlView = quickLookView, previewIsVisible {
+        if !item.isDirectory, previewIsVisible, let qlView = makeQuickLookView() {
             placeholderView.isHidden = true
             qlView.isHidden = false
             if currentPreviewURL != item.url {
@@ -219,6 +210,28 @@ final class PreviewPaneViewController: NSViewController {
         }
     }
 
+    /// Creates the Quick Look view on demand. A closed QLPreviewView can be
+    /// left in a deactivated state by Quick Look; setting a new preview item on
+    /// that instance trips a framework assertion. Closing therefore discards
+    /// the view and the next preview starts with a fresh one.
+    private func makeQuickLookView() -> QLPreviewView? {
+        if let quickLookView { return quickLookView }
+        guard let qlView = QLPreviewView(frame: NSRect(x: 0, y: 0, width: 280, height: 300), style: .normal) else {
+            return nil
+        }
+        qlView.translatesAutoresizingMaskIntoConstraints = false
+        previewContainer.addSubview(qlView, positioned: .below, relativeTo: placeholderView)
+        NSLayoutConstraint.activate([
+            qlView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
+            qlView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
+            qlView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
+            qlView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor)
+        ])
+        qlView.isHidden = true
+        quickLookView = qlView
+        return qlView
+    }
+
     /// QLPreviewView only tolerates close() after it has an active preview
     /// item. Closing an untouched view trips a Quick Look assertion.
     private func closePreviewIfNeeded() {
@@ -226,7 +239,8 @@ final class PreviewPaneViewController: NSViewController {
             if currentPreviewURL != nil {
                 qlView.close()
             }
-            qlView.isHidden = true
+            qlView.removeFromSuperview()
+            quickLookView = nil
         }
         currentPreviewURL = nil
     }
