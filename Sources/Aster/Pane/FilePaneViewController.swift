@@ -372,8 +372,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         listTable.columnAutoresizingStyle = .noColumnAutoresizing
         listTable.headerView = NSTableHeaderView()
         listTable.registerForDraggedTypes(DraggedFileURLs.registeredTypes)
-        listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
-        listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        listTable.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        listTable.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
         listTable.setAccessibilityLabel("\(paneTitle) list")
         listTable.target = self
         listTable.doubleAction = #selector(tableDoubleClicked(_:))
@@ -433,8 +433,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         iconCollection.backgroundColors = [.clear]
         iconCollection.register(FileCollectionViewItem.self, forItemWithIdentifier: FileCollectionViewItem.identifier)
         iconCollection.registerForDraggedTypes(DraggedFileURLs.registeredTypes)
-        iconCollection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
-        iconCollection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        iconCollection.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        iconCollection.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
         iconCollection.setAccessibilityLabel("\(paneTitle) icons")
         iconCollection.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
 

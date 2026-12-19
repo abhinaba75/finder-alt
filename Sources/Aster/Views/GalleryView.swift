@@ -539,6 +539,6 @@ final class GalleryTileView: NSView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        [.copy, .move, .generic]
+        [.copy, .move]
     }
 }

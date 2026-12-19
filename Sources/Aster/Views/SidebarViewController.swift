@@ -188,6 +188,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.setAccessibilityLabel("Sidebar")
         outlineView.autoresizingMask = [.width]
         outlineView.registerForDraggedTypes(DraggedFileURLs.registeredTypes)
+        outlineView.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        outlineView.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
         outlineView.draggingDestinationFeedbackStyle = .sourceList
 
         outlineView.onDragEntered = { [weak self] info in self?.handleDrag(info, entered: true) ?? [] }

@@ -219,8 +219,8 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         column.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name")))
         column.dataSource = self
         column.delegate = self
-        column.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
-        column.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        column.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        column.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
         column.onDeleteKey = { [weak self] in self?.onDeleteKey?() }
         column.onRenameKey = { [weak self] in self?.onRenameKey?() }
         column.onQuickLookKey = { [weak self] in self?.onQuickLookKey?() }
