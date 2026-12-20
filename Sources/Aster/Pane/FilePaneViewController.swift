@@ -18,6 +18,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     var onPathChanged: ((URL) -> Void)?
     var onVirtualTitleChanged: ((String?) -> Void)?
     var onRequestClearSearch: (() -> Void)?
+    var onRequestEjectVolume: ((VolumeItem) -> Void)?
 
     var isActivePane = false {
         didSet { updateActiveAppearance() }
@@ -30,6 +31,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let searchSummaryLabel = NSTextField(labelWithString: "")
     private let scopePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let loadingIndicator = NSProgressIndicator()
+    private let ejectButton = NSButton()
+    private let ejectSpinner = NSProgressIndicator()
     private let transferIndicator = NSProgressIndicator()
     private let cancelTransferButton = NSButton()
     private let contentView = NSView()
@@ -70,8 +73,75 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }()
     private let iconScroll = NSScrollView()
     private let iconCollection = FileCollectionView()
-    private let columnBrowser = ColumnBrowserView()
-    private let galleryView: GalleryView
+    private var columnBrowserBuilt = false
+    private var galleryViewBuilt = false
+    private lazy var columnBrowser: ColumnBrowserView = {
+        let browser = ColumnBrowserView()
+        browser.translatesAutoresizingMaskIntoConstraints = false
+        browser.setAccessibilityLabel("\(paneTitle) columns")
+        browser.onInteract = { [weak self] in self?.activate() }
+        browser.onSelectItems = { [weak self] items in
+            guard let self else { return }
+            self.activate()
+            self.model.selectedIDs = Set(items.map(\.id))
+        }
+        browser.onOpenItem = { [weak self] item in
+            self?.activate()
+            self?.open(item)
+        }
+        browser.onNavigateToFolder = { [weak self] url in
+            self?.activate()
+            self?.model.navigate(to: url)
+            self?.focusFileViewAfterNavigation()
+        }
+        browser.onContextMenu = { [weak self] item, event in
+            self?.activate()
+            return self?.contextMenu(for: item, event: event)
+        }
+        browser.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
+        browser.onRenameKey = { [weak self] in self?.beginRenameSelection() }
+        browser.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        browser.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        browser.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        browser.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        browser.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        browser.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        browser.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
+        contentView.addSubview(browser)
+        pin(browser)
+        return browser
+    }()
+    private lazy var galleryView: GalleryView = {
+        let gallery = GalleryView(thumbnails: context.thumbnails)
+        gallery.translatesAutoresizingMaskIntoConstraints = false
+        gallery.setAccessibilityLabel("\(paneTitle) gallery")
+        gallery.onInteract = { [weak self] in self?.activate() }
+        gallery.onSelectItems = { [weak self] items in
+            guard let self else { return }
+            self.activate()
+            self.model.selectedIDs = Set(items.map(\.id))
+        }
+        gallery.onOpenItem = { [weak self] item in
+            self?.activate()
+            self?.open(item)
+        }
+        gallery.onContextMenu = { [weak self] item, event in
+            self?.activate()
+            return self?.contextMenu(for: item, event: event)
+        }
+        gallery.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
+        gallery.onRenameKey = { [weak self] in self?.beginRenameSelection() }
+        gallery.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        gallery.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        gallery.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        gallery.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        gallery.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        gallery.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        gallery.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
+        contentView.addSubview(gallery)
+        pin(gallery)
+        return gallery
+    }()
     private let overlayView = PaneEmptyStateView()
     private let dropOverlay = PaneDropOverlayView()
     private let renameField = NSTextField()
@@ -102,7 +172,31 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private var isFinishingRename = false
     private var freeSpacePath = ""
     private var freeSpaceText = ""
+    private var freeSpaceTask: Task<Void, Never>?
+    private var freeSpaceRequestID = 0
     private var lastLoadState: PaneLoadState = .idle
+
+    // What the visible views currently contain. This lets small folder changes
+    // apply as insert/remove diffs instead of reloading every row.
+    private var renderedItems: [FileItem] = []
+    private var renderedMode: PaneViewMode?
+    private var renderedLocationKey = ""
+
+    private struct RefreshFlags: OptionSet {
+        let rawValue: Int
+        static let items = RefreshFlags(rawValue: 1 << 0)
+        static let state = RefreshFlags(rawValue: 1 << 1)
+        static let selection = RefreshFlags(rawValue: 1 << 2)
+        static let viewMode = RefreshFlags(rawValue: 1 << 3)
+        static let status = RefreshFlags(rawValue: 1 << 4)
+        static let location = RefreshFlags(rawValue: 1 << 5)
+        static let search = RefreshFlags(rawValue: 1 << 6)
+        static let transfer = RefreshFlags(rawValue: 1 << 7)
+    }
+    private var pendingRefresh: RefreshFlags = []
+    private var refreshScheduled = false
+    private var collectionFrameScheduled = false
+    private var lastListLayoutWidth: CGFloat = 0
     private var infoControllers: [InfoPanelController] = []
 
     // Drag and drop state
@@ -114,7 +208,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         self.model = model
         self.context = context
         self.paneTitle = title
-        self.galleryView = GalleryView(thumbnails: context.thumbnails)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -133,14 +226,16 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         super.viewDidLoad()
         bindModel()
         updateVisibleView(reload: true)
+        refreshVolumeControls()
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
         let phase = PerformanceProbe.shared.beginPhase("PaneLayout", detail: "pane")
         defer { PerformanceProbe.shared.endPhase(phase) }
-        fitListColumns()
-        scheduleListColumnFit()
+        if fitListColumns() {
+            scheduleListColumnFit()
+        }
         if model.viewMode == .icons {
             updateCollectionFrame()
         }
@@ -167,11 +262,14 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     /// Fits list columns to the pane. Low-value columns yield as the pane gets
     /// narrower and Name always uses the remaining width, so there is no
     /// horizontal scrolling or spill outside the pane.
-    private func fitListColumns() {
+    @discardableResult
+    private func fitListColumns() -> Bool {
+        let available = listScroll.contentSize.width
+        guard available > 1 else { return false }
+        let changed = abs(available - lastListLayoutWidth) > 0.5
+        lastListLayoutWidth = available
         let phase = PerformanceProbe.shared.beginPhase("ListColumnFit", detail: "\(listTable.numberOfRows) rows")
         defer { PerformanceProbe.shared.endPhase(phase) }
-        let available = listScroll.contentSize.width
-        guard available > 1 else { return }
         let visibility = LayoutMath.listColumns(availableWidth: Double(available))
         var desired: [NSTableColumn] = [nameColumn]
         if visibility.showsDate { desired.append(dateColumn) }
@@ -179,19 +277,22 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         if visibility.showsKind { desired.append(kindColumn) }
         let currentIDs = listTable.tableColumns.map(\.identifier)
         let desiredIDs = desired.map(\.identifier)
+        var layoutChanged = changed
         if currentIDs != desiredIDs {
             for column in listTable.tableColumns {
                 listTable.removeTableColumn(column)
             }
             desired.forEach { listTable.addTableColumn($0) }
+            layoutChanged = true
         }
-        dateColumn.width = 142
-        sizeColumn.width = 68
-        kindColumn.width = 78
+        if dateColumn.width != 142 { dateColumn.width = 142 }
+        if sizeColumn.width != 68 { sizeColumn.width = 68 }
+        if kindColumn.width != 78 { kindColumn.width = 78 }
         let fixedWidth = desired.dropFirst().reduce(CGFloat(0)) { $0 + $1.width }
         let target = max(nameColumn.minWidth, available - fixedWidth)
         if abs(nameColumn.width - target) > 0.5 {
             nameColumn.width = target
+            layoutChanged = true
         }
         let totalWidth = target + fixedWidth
         let before = listTable.frame.width
@@ -200,6 +301,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             frame.size.width = totalWidth
             listTable.frame = frame
         }
+        return layoutChanged
     }
 
     override func viewWillDisappear() {
@@ -267,7 +369,27 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         scopePopup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         scopePopup.widthAnchor.constraint(equalToConstant: 104).isActive = true
 
-        let rightStack = NSStackView(views: [loadingIndicator, searchSummaryLabel, scopePopup])
+        ejectButton.translatesAutoresizingMaskIntoConstraints = false
+        ejectButton.isBordered = false
+        ejectButton.setButtonType(.momentaryChange)
+        ejectButton.imagePosition = .imageOnly
+        ejectButton.target = self
+        ejectButton.action = #selector(ejectButtonPressed)
+        let ejectConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        ejectButton.image = NSImage(systemSymbolName: "eject.fill", accessibilityDescription: "Eject")?
+            .withSymbolConfiguration(ejectConfig)
+        ejectButton.contentTintColor = .secondaryLabelColor
+        ejectButton.toolTip = "Eject"
+        ejectButton.setAccessibilityLabel("Eject volume")
+        ejectButton.isHidden = true
+
+        ejectSpinner.translatesAutoresizingMaskIntoConstraints = false
+        ejectSpinner.style = .spinning
+        ejectSpinner.controlSize = .small
+        ejectSpinner.isDisplayedWhenStopped = false
+        ejectSpinner.isHidden = true
+
+        let rightStack = NSStackView(views: [ejectButton, ejectSpinner, loadingIndicator, searchSummaryLabel, scopePopup])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 6
@@ -285,7 +407,11 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             rightStack.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
             rightLeadingToTitle,
             loadingIndicator.widthAnchor.constraint(equalToConstant: 14),
-            loadingIndicator.heightAnchor.constraint(equalToConstant: 14)
+            loadingIndicator.heightAnchor.constraint(equalToConstant: 14),
+            ejectButton.widthAnchor.constraint(equalToConstant: 20),
+            ejectButton.heightAnchor.constraint(equalToConstant: 20),
+            ejectSpinner.widthAnchor.constraint(equalToConstant: 14),
+            ejectSpinner.heightAnchor.constraint(equalToConstant: 14)
         ])
         rootView.addSubview(headerView)
 
@@ -294,8 +420,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
         buildListScroll()
         buildIconScroll()
-        buildColumnBrowser()
-        buildGalleryView()
 
         overlayView.translatesAutoresizingMaskIntoConstraints = false
         overlayView.onAction = { [weak self] in self?.overlayActionTriggered() }
@@ -481,71 +605,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         pin(iconScroll)
     }
 
-    private func buildColumnBrowser() {
-        columnBrowser.translatesAutoresizingMaskIntoConstraints = false
-        columnBrowser.setAccessibilityLabel("\(paneTitle) columns")
-        columnBrowser.onInteract = { [weak self] in self?.activate() }
-        columnBrowser.onSelectItems = { [weak self] items in
-            guard let self else { return }
-            self.activate()
-            self.model.selectedIDs = Set(items.map(\.id))
-        }
-        columnBrowser.onOpenItem = { [weak self] item in
-            self?.activate()
-            self?.open(item)
-        }
-        columnBrowser.onNavigateToFolder = { [weak self] url in
-            self?.activate()
-            self?.model.navigate(to: url)
-            self?.focusFileViewAfterNavigation()
-        }
-        columnBrowser.onContextMenu = { [weak self] item, event in
-            self?.activate()
-            return self?.contextMenu(for: item, event: event)
-        }
-        columnBrowser.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
-        columnBrowser.onRenameKey = { [weak self] in self?.beginRenameSelection() }
-        columnBrowser.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
-        columnBrowser.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
-        columnBrowser.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
-        columnBrowser.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
-        columnBrowser.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
-        columnBrowser.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
-        columnBrowser.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
-        contentView.addSubview(columnBrowser)
-        pin(columnBrowser)
-    }
-
-    private func buildGalleryView() {
-        galleryView.translatesAutoresizingMaskIntoConstraints = false
-        galleryView.setAccessibilityLabel("\(paneTitle) gallery")
-        galleryView.onInteract = { [weak self] in self?.activate() }
-        galleryView.onSelectItems = { [weak self] items in
-            guard let self else { return }
-            self.activate()
-            self.model.selectedIDs = Set(items.map(\.id))
-        }
-        galleryView.onOpenItem = { [weak self] item in
-            self?.activate()
-            self?.open(item)
-        }
-        galleryView.onContextMenu = { [weak self] item, event in
-            self?.activate()
-            return self?.contextMenu(for: item, event: event)
-        }
-        galleryView.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
-        galleryView.onRenameKey = { [weak self] in self?.beginRenameSelection() }
-        galleryView.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
-        galleryView.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
-        galleryView.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
-        galleryView.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
-        galleryView.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
-        galleryView.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
-        galleryView.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
-        contentView.addSubview(galleryView)
-        pin(galleryView)
-    }
-
     private func buildStatusBar() {
         statusBar.translatesAutoresizingMaskIntoConstraints = false
 
@@ -624,108 +683,157 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private func bindModel() {
         model.$items
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.reloadItemsUI() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.items) }
             .store(in: &cancellables)
-
         model.$state
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.stateDidChange() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.state) }
             .store(in: &cancellables)
-
         model.$selectedIDs
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.selectionDidChange() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.selection) }
             .store(in: &cancellables)
-
         model.$viewMode
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.updateVisibleView(reload: true) }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.viewMode) }
             .store(in: &cancellables)
-
         model.$sortOrder
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.updateStatus() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.status) }
             .store(in: &cancellables)
-
         model.$currentURL
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.locationDidChange() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.location) }
             .store(in: &cancellables)
-
         model.$filterText
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.search) }
             .store(in: &cancellables)
-
         model.$searchScope
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.search) }
             .store(in: &cancellables)
-
         model.$searchSummary
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.search) }
             .store(in: &cancellables)
-
         model.$isRecursiveSearch
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.search) }
             .store(in: &cancellables)
-
         model.$isSearching
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.search) }
             .store(in: &cancellables)
-
         model.$virtualTitle
             .dropFirst()
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.locationDidChange() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.location) }
             .store(in: &cancellables)
-
         context.transfers.$jobs
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.updateTransferProgress(); self?.updateStatus() }
-            }
+            .sink { [weak self] _ in self?.requestRefresh(.transfer) }
             .store(in: &cancellables)
     }
 
+    /// Coalesces the many @Published changes that happen in one turn of the
+    /// run loop (navigate, load finish, selection sync) into a single UI pass.
+    private func requestRefresh(_ flags: RefreshFlags) {
+        pendingRefresh.formUnion(flags)
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.flushRefresh()
+        }
+    }
+
+    private func flushRefresh() {
+        refreshScheduled = false
+        guard isViewLoaded else {
+            pendingRefresh = []
+            return
+        }
+        let flags = pendingRefresh
+        pendingRefresh = []
+        guard !flags.isEmpty else { return }
+        if flags.contains(.location) {
+            locationDidChange()
+        }
+        if flags.contains(.viewMode) {
+            updateVisibleView(reload: true)
+        } else {
+            if flags.contains(.state) { stateDidChange() }
+            if flags.contains(.search) { searchStateDidChange() }
+            if flags.contains(.items) { reloadItemsUI() }
+            if flags.contains(.selection) { selectionDidChange() }
+            if flags.contains(.status) { updateStatus() }
+        }
+        if flags.contains(.transfer) {
+            updateTransferProgress()
+            updateStatus()
+        }
+    }
+
     // MARK: State updates
+
+    private var currentLocationKey: String {
+        if let virtual = model.virtualTitle { return "virtual:\(virtual)" }
+        let url = model.loadedFolderURL ?? model.currentURL
+        return "folder:\(url.standardizedFileURL.path)"
+    }
 
     private func reloadItemsUI() {
         guard isViewLoaded else { return }
         let phase = PerformanceProbe.shared.beginPhase("ReloadItems", detail: "\(model.items.count) items \(model.viewMode.rawValue)")
         defer { PerformanceProbe.shared.endPhase(phase) }
+        let newLocationKey = currentLocationKey
+        let locationChanged = renderedLocationKey != newLocationKey
+        let modeChanged = renderedMode != model.viewMode
+        let oldIDs = renderedItems.map(\.id)
+        let newIDs = model.items.map(\.id)
+        let diff = ItemListDiff.make(old: oldIDs, new: newIDs)
+        let metadataChanged = !locationChanged && oldIDs == newIDs && renderedItems != model.items
+
         switch model.viewMode {
         case .list:
-            listTable.reloadData()
-            scheduleListColumnFit()
+            if modeChanged || locationChanged || diff.requiresReload || (diff.isEmpty && metadataChanged) {
+                listTable.reloadData()
+            } else if diff.canApplyIncrementally {
+                listTable.beginUpdates()
+                if !diff.removedOldIndexes.isEmpty {
+                    listTable.removeRows(at: IndexSet(diff.removedOldIndexes), withAnimation: [])
+                }
+                if !diff.insertedNewIndexes.isEmpty {
+                    listTable.insertRows(at: IndexSet(diff.insertedNewIndexes), withAnimation: [])
+                }
+                listTable.endUpdates()
+            }
+            fitListColumns()
+            if locationChanged {
+                listScroll.contentView.scroll(to: .zero)
+                listScroll.reflectScrolledClipView(listScroll.contentView)
+            } else {
+                scheduleListColumnFit()
+            }
         case .icons:
-            iconCollection.reloadData()
+            if modeChanged || locationChanged || diff.requiresReload || (diff.isEmpty && metadataChanged) {
+                iconCollection.reloadData()
+            } else if diff.canApplyIncrementally {
+                let removed = Set(diff.removedOldIndexes.map { IndexPath(item: $0, section: 0) })
+                let inserted = Set(diff.insertedNewIndexes.map { IndexPath(item: $0, section: 0) })
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0
+                    self.iconCollection.performBatchUpdates({
+                        if !removed.isEmpty { self.iconCollection.deleteItems(at: removed) }
+                        if !inserted.isEmpty { self.iconCollection.insertItems(at: inserted) }
+                    }, completionHandler: nil)
+                }
+            }
+            if locationChanged {
+                iconThumbnails.removeAll()
+                thumbnailRequests.removeAll()
+                iconScroll.contentView.scroll(to: .zero)
+                iconScroll.reflectScrolledClipView(iconScroll.contentView)
+            }
             updateCollectionFrameSoon()
             requestIconThumbnails()
         case .columns:
@@ -733,6 +841,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         case .gallery:
             galleryView.configure(currentURL: model.currentURL, items: model.items, selectedIDs: model.selectedIDs)
         }
+        renderedItems = model.items
+        renderedMode = model.viewMode
+        renderedLocationKey = newLocationKey
         syncSelectionToViews()
         updateOverlay()
         updateStatus()
@@ -753,11 +864,19 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         guard isViewLoaded else { return }
         let phase = PerformanceProbe.shared.beginPhase("ViewModeSwitch", detail: model.viewMode.rawValue)
         defer { PerformanceProbe.shared.endPhase(phase) }
-        if model.viewMode == .list { scheduleListColumnFit() }
+        if model.viewMode == .list { fitListColumns() }
         listScroll.isHidden = model.viewMode != .list
         iconScroll.isHidden = model.viewMode != .icons
-        columnBrowser.isHidden = model.viewMode != .columns
-        galleryView.isHidden = model.viewMode != .gallery
+        if model.viewMode == .columns, !columnBrowserBuilt {
+            columnBrowserBuilt = true
+            _ = columnBrowser
+        }
+        if model.viewMode == .gallery, !galleryViewBuilt {
+            galleryViewBuilt = true
+            _ = galleryView
+        }
+        if columnBrowserBuilt { columnBrowser.isHidden = model.viewMode != .columns }
+        if galleryViewBuilt { galleryView.isHidden = model.viewMode != .gallery }
         if reload {
             reloadItemsUI()
         } else {
@@ -792,9 +911,13 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         iconThumbnails.removeAll()
         thumbnailRequests.removeAll()
         freeSpacePath = ""
+        freeSpaceText = ""
+        freeSpaceTask?.cancel()
+        freeSpaceTask = nil
         cancelRename()
         updateHeader()
         updateStatus()
+        refreshVolumeControls()
         onPathChanged?(model.currentURL)
         onVirtualTitleChanged?(model.virtualTitle)
     }
@@ -803,6 +926,50 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         updateHeader()
         updateOverlay()
         updateStatus()
+    }
+
+    // MARK: Volume eject controls
+
+    private func ejectableVolumeForPane() -> VolumeItem? {
+        context.volumes.ejectableVolume(containing: model.currentURL)
+    }
+
+    func refreshVolumeControls() {
+        guard isViewLoaded else { return }
+        guard let volume = ejectableVolumeForPane() else {
+            if !ejectButton.isHidden { ejectButton.isHidden = true }
+            if !ejectSpinner.isHidden {
+                ejectSpinner.stopAnimation(nil)
+                ejectSpinner.isHidden = true
+            }
+            return
+        }
+        if context.volumes.isEjecting(volume) {
+            if !ejectButton.isHidden { ejectButton.isHidden = true }
+            if ejectSpinner.isHidden {
+                ejectSpinner.isHidden = false
+                ejectSpinner.startAnimation(nil)
+            }
+            ejectSpinner.toolTip = "Ejecting “\(volume.name)”…"
+            ejectSpinner.setAccessibilityLabel("Ejecting \(volume.name)")
+        } else {
+            if !ejectSpinner.isHidden {
+                ejectSpinner.stopAnimation(nil)
+                ejectSpinner.isHidden = true
+            }
+            if ejectButton.isHidden { ejectButton.isHidden = false }
+            ejectButton.toolTip = "Eject “\(volume.name)”"
+            ejectButton.setAccessibilityLabel("Eject \(volume.name)")
+        }
+    }
+
+    @objc private func ejectButtonPressed() {
+        guard let volume = ejectableVolumeForPane() else { return }
+        if let onRequestEjectVolume {
+            onRequestEjectVolume(volume)
+        } else {
+            context.volumes.eject(volume)
+        }
     }
 
     private func updateActiveAppearance() {
@@ -837,14 +1004,24 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         headerScopeIsRequested = !model.searchQuery.isEmpty || model.isSearching || model.isRecursiveSearch
         updateHeaderVisibility()
 
+        let folderLoading = model.state == .loading
+        let showSpinner = model.isSearching || folderLoading
+        if showSpinner {
+            if loadingIndicator.isHidden {
+                loadingIndicator.isHidden = false
+                loadingIndicator.startAnimation(nil)
+            }
+            loadingIndicator.toolTip = folderLoading ? "Loading folder…" : "Searching…"
+        } else {
+            if !loadingIndicator.isHidden {
+                loadingIndicator.stopAnimation(nil)
+                loadingIndicator.isHidden = true
+            }
+        }
         if model.isSearching {
             searchSummaryLabel.stringValue = model.searchSummary ?? "Searching…"
             searchSummaryLabel.isHidden = false
-            loadingIndicator.isHidden = false
-            loadingIndicator.startAnimation(nil)
         } else {
-            loadingIndicator.stopAnimation(nil)
-            loadingIndicator.isHidden = true
             if model.isRecursiveSearch, let summary = model.searchSummary {
                 searchSummaryLabel.stringValue = summary
                 searchSummaryLabel.isHidden = false
@@ -1025,12 +1202,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
         let path = model.currentURL.standardizedFileURL.path
         if freeSpacePath != path {
-            freeSpacePath = path
-            if let free = LocalFileSystem.freeSpace(at: model.currentURL) {
-                freeSpaceText = "\(DisplayFormat.bytes(free)) available"
-            } else {
-                freeSpaceText = ""
-            }
+            requestFreeSpace(for: model.currentURL, path: path)
         }
 
         var parts: [String] = []
@@ -1051,10 +1223,29 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         statusLabel.toolTip = statusLabel.stringValue
     }
 
+    private func requestFreeSpace(for url: URL, path: String) {
+        freeSpacePath = path
+        freeSpaceText = ""
+        freeSpaceTask?.cancel()
+        freeSpaceRequestID += 1
+        let request = freeSpaceRequestID
+        let target = url
+        freeSpaceTask = Task { [weak self] in
+            let free = await Task.detached(priority: .utility) {
+                LocalFileSystem.freeSpace(at: target)
+            }.value
+            guard let self, !Task.isCancelled, self.freeSpaceRequestID == request, self.freeSpacePath == path else { return }
+            self.freeSpaceText = free.map { "\(DisplayFormat.bytes($0)) available" } ?? ""
+            self.updateStatus()
+        }
+    }
+
     private func updateCollectionFrameSoon() {
+        guard !collectionFrameScheduled else { return }
+        collectionFrameScheduled = true
         DispatchQueue.main.async { [weak self] in
+            self?.collectionFrameScheduled = false
             self?.updateCollectionFrame()
-            DispatchQueue.main.async { [weak self] in self?.updateCollectionFrame() }
         }
     }
 
@@ -1065,17 +1256,20 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         let availableWidth = iconScroll.contentSize.width
         let availableHeight = iconScroll.contentSize.height
         guard let layout = iconCollection.collectionViewLayout as? AdaptiveIconFlowLayout else { return }
-        if abs(iconCollection.frame.width - availableWidth) > 0.5 {
+        let widthChanged = abs(iconCollection.frame.width - availableWidth) > 0.5
+        if widthChanged {
             var resized = iconCollection.frame
             resized.size.width = availableWidth
             iconCollection.frame = resized
         }
-        layout.applyMetrics(forWidth: availableWidth, height: availableHeight)
-        layout.invalidateLayout()
+        let metricsChanged = layout.applyMetrics(forWidth: availableWidth, height: availableHeight)
+        if widthChanged || metricsChanged {
+            layout.invalidateLayout()
+        }
         let content = layout.collectionViewContentSize
         let height = max(availableHeight, content.height)
         let target = NSRect(x: 0, y: 0, width: availableWidth, height: height)
-        if iconCollection.frame != target {
+        if abs(iconCollection.frame.height - target.height) > 0.5 || abs(iconCollection.frame.width - target.width) > 0.5 {
             iconCollection.frame = target
         }
     }
@@ -1089,19 +1283,25 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         isSyncingSelection = true
         defer { isSyncingSelection = false }
         let visible = model.items
-        let indexes = IndexSet(visible.indices.filter { model.selectedIDs.contains(visible[$0].id) })
-        if listTable.selectedRowIndexes != indexes {
-            listTable.selectRowIndexes(indexes, byExtendingSelection: false)
-            if let first = indexes.first {
-                listTable.scrollRowToVisible(first)
+        switch model.viewMode {
+        case .list:
+            let indexes = IndexSet(visible.indices.filter { model.selectedIDs.contains(visible[$0].id) })
+            if listTable.selectedRowIndexes != indexes {
+                listTable.selectRowIndexes(indexes, byExtendingSelection: false)
+                if let first = indexes.first {
+                    listTable.scrollRowToVisible(first)
+                }
             }
+        case .icons:
+            let indexPaths = Set(visible.indices.filter { model.selectedIDs.contains(visible[$0].id) }.map { IndexPath(item: $0, section: 0) })
+            if iconCollection.selectionIndexPaths != indexPaths {
+                iconCollection.selectionIndexPaths = indexPaths
+            }
+        case .columns:
+            columnBrowser.updateSelection(model.selectedIDs)
+        case .gallery:
+            galleryView.updateSelection(model.selectedIDs)
         }
-        let indexPaths = Set(visible.indices.filter { model.selectedIDs.contains(visible[$0].id) }.map { IndexPath(item: $0, section: 0) })
-        if iconCollection.selectionIndexPaths != indexPaths {
-            iconCollection.selectionIndexPaths = indexPaths
-        }
-        columnBrowser.updateSelection(model.selectedIDs)
-        galleryView.updateSelection(model.selectedIDs)
     }
 
     private func selectionFromList() -> Set<FileItem.ID> {
@@ -1157,9 +1357,21 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     // MARK: Icon thumbnails
 
     private func requestIconThumbnails() {
-        guard model.viewMode == .icons else { return }
-        let limit = 300
-        for item in model.items.prefix(limit) where !item.isDirectory && !item.isSymbolicLink {
+        guard model.viewMode == .icons, !model.items.isEmpty else { return }
+        let total = model.items.count
+        var candidateIndexes = Set<Int>()
+        if let layout = iconCollection.collectionViewLayout as? AdaptiveIconFlowLayout {
+            let visible = layout.visibleItemIndexes(in: iconScroll.contentView.bounds.insetBy(dx: 0, dy: -layout.itemSize.height))
+            candidateIndexes.formUnion(visible.prefix(160))
+        }
+        if candidateIndexes.isEmpty {
+            candidateIndexes.formUnion(0..<min(total, 80))
+        }
+        let expectedPath = model.currentURL.standardizedFileURL.path
+        for index in candidateIndexes.sorted() {
+            guard index < model.items.count else { continue }
+            let item = model.items[index]
+            guard !item.isDirectory, !item.isSymbolicLink else { continue }
             guard iconThumbnails[item.id] == nil, !thumbnailRequests.contains(item.id) else { continue }
             thumbnailRequests.insert(item.id)
             let itemID = item.id
@@ -1167,12 +1379,18 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                 guard let self else { return }
                 let image = await self.context.thumbnails.thumbnail(for: item, size: CGSize(width: 128, height: 128))
                 self.thumbnailRequests.remove(itemID)
+                guard !Task.isCancelled, self.model.currentURL.standardizedFileURL.path == expectedPath else { return }
                 if let image {
                     self.iconThumbnails[itemID] = image
-                    if let index = self.model.items.firstIndex(where: { $0.id == itemID }), self.model.viewMode == .icons {
-                        self.isSyncingSelection = true
-                        self.iconCollection.reloadItems(at: Set([IndexPath(item: index, section: 0)]))
-                        self.isSyncingSelection = false
+                    if self.model.viewMode == .icons,
+                       let index = self.model.items.firstIndex(where: { $0.id == itemID }) {
+                        let layout = self.iconCollection.collectionViewLayout as? AdaptiveIconFlowLayout
+                        let visible = layout?.visibleItemIndexes(in: self.iconScroll.contentView.bounds) ?? []
+                        if visible.contains(index) {
+                            self.isSyncingSelection = true
+                            self.iconCollection.reloadItems(at: Set([IndexPath(item: index, section: 0)]))
+                            self.isSyncingSelection = false
+                        }
                     }
                 }
             }
@@ -1182,6 +1400,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     // MARK: Navigation and opening
 
     func open(_ item: FileItem) {
+        guard !model.isShowingStaleContent else { return }
         if item.isBrowsableDirectory {
             model.navigate(to: item.url)
         } else {
@@ -1207,6 +1426,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     @objc private func tableDoubleClicked(_ sender: Any?) {
+        guard !model.isShowingStaleContent else { return }
         let row = listTable.clickedRow >= 0 ? listTable.clickedRow : listTable.selectedRow
         guard row >= 0, row < model.items.count else { return }
         activate()
@@ -1682,6 +1902,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     // MARK: Inline rename
 
     func beginRenameSelection() {
+        guard !model.isShowingStaleContent else { return }
         guard model.selectedItems.count == 1, let item = model.selectedItems.first else {
             NSSound.beep()
             return
@@ -1805,6 +2026,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     // MARK: Context menu
 
     func contextMenu(for item: FileItem?, event: NSEvent) -> NSMenu? {
+        guard !model.isShowingStaleContent else { return nil }
         let menu = NSMenu(title: "Context")
         menu.autoenablesItems = false
         let selected = model.selectedItems
@@ -1879,6 +2101,16 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             add("Show View Options…", #selector(showViewOptionsAction(_:)))
             add("Reveal in Finder", #selector(revealAction(_:)), enabled: true)
         }
+        if let volume = ejectableVolumeForPane() {
+            menu.addItem(.separator())
+            let ejecting = context.volumes.isEjecting(volume)
+            add(
+                ejecting ? "Ejecting “\(volume.name)”…" : "Eject “\(volume.name)”",
+                #selector(ejectVolumeFromMenuAction(_:)),
+                represented: volume.id,
+                enabled: !ejecting
+            )
+        }
         return menu
     }
 
@@ -1931,6 +2163,15 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     @objc private func deleteImmediatelyAction(_ sender: Any?) { deleteImmediately() }
     @objc private func revealAction(_ sender: Any?) { revealSelectionInFinder() }
     @objc private func newFolderAction(_ sender: Any?) { newFolder() }
+    @objc private func ejectVolumeFromMenuAction(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let volume = context.volumes.volume(id: id) else { return }
+        if let onRequestEjectVolume {
+            onRequestEjectVolume(volume)
+        } else {
+            context.volumes.eject(volume)
+        }
+    }
 
     // MARK: Drag and drop
 
@@ -2366,6 +2607,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     func toggleQuickLook() {
+        guard !model.isShowingStaleContent else { return }
         guard let panel = QLPreviewPanel.shared() else { return }
         if panel.isVisible {
             if let source = panel.dataSource as? FilePaneViewController, source === self {
@@ -2548,6 +2790,30 @@ extension FilePaneViewController {
 
     func auditStatusText() -> String {
         statusLabel.stringValue
+    }
+
+    func auditEjectButtonVisible() -> Bool {
+        !ejectButton.isHidden
+    }
+
+    func auditEjectSpinnerVisible() -> Bool {
+        !ejectSpinner.isHidden
+    }
+
+    func auditContextMenuHasEject() -> Bool {
+        guard let event = NSEvent.mouseEvent(
+            with: .rightMouseDown,
+            location: NSPoint(x: 20, y: 20),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: view.window?.windowNumber ?? 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 0
+        ) else { return false }
+        guard let menu = contextMenu(for: nil, event: event) else { return false }
+        return menu.items.contains { $0.action == #selector(ejectVolumeFromMenuAction(_:)) }
     }
 
     /// Scroll range of the list view for the performance audit. The audit
@@ -2872,12 +3138,18 @@ final class AdaptiveIconFlowLayout: NSCollectionViewLayout {
     private(set) var interitemSpacing: CGFloat = 10
     private(set) var lineSpacing: CGFloat = 10
 
-    private var itemAttributes: [IndexPath: NSCollectionViewLayoutAttributes] = [:]
+    private(set) var columnCount = 1
+    private var itemCount = 0
     private var contentSize = NSSize.zero
     private var layoutWidth: CGFloat = -1
     private var needsPrepare = true
+    private var gridWidth: CGFloat = 0
+    private var originX: CGFloat = 0
 
-    func applyMetrics(forWidth width: CGFloat, height: CGFloat) {
+    private func recomputeItemSize(forWidth width: CGFloat, height: CGFloat) -> Bool {
+        let oldSize = itemSize
+        let oldInset = sectionInset
+        let oldSpacing = interitemSpacing
         if width > 1 {
             let metrics = LayoutMath.iconItemLayout(
                 availableWidth: Double(width),
@@ -2896,27 +3168,126 @@ final class AdaptiveIconFlowLayout: NSCollectionViewLayout {
             itemSize = NSSize(width: 1, height: 1)
             sectionInset = NSEdgeInsets()
         }
-        needsPrepare = true
+        return oldSize != itemSize || oldInset.top != sectionInset.top || oldInset.left != sectionInset.left
+            || oldSpacing != interitemSpacing
+    }
+
+    @discardableResult
+    func applyMetrics(forWidth width: CGFloat, height: CGFloat) -> Bool {
+        let changed = recomputeItemSize(forWidth: width, height: height)
+        if changed {
+            needsPrepare = true
+        }
+        return changed
     }
 
     override func prepare() {
         super.prepare()
-        recompute()
+        recomputeGeometry()
+    }
+
+    private func recomputeGeometry() {
+        needsPrepare = false
+        guard let collectionView else {
+            contentSize = .zero
+            layoutWidth = -1
+            itemCount = 0
+            columnCount = 1
+            return
+        }
+        let width = collectionView.bounds.width
+        layoutWidth = width
+        itemCount = collectionView.numberOfItems(inSection: 0)
+        let inset = sectionInset
+        let available = max(1, width - inset.left - inset.right)
+        let itemWidth = max(1, min(itemSize.width, available - 1))
+        let itemHeight = itemSize.height
+        columnCount = max(1, Int(floor((available + interitemSpacing) / (itemWidth + interitemSpacing))))
+        let rows = itemCount == 0 ? 0 : Int(ceil(Double(itemCount) / Double(columnCount)))
+        gridWidth = CGFloat(columnCount) * itemWidth + CGFloat(max(0, columnCount - 1)) * interitemSpacing
+        originX = inset.left + max(0, (available - gridWidth) / 2)
+        let contentHeight: CGFloat
+        if itemCount == 0 {
+            contentHeight = 0
+        } else {
+            contentHeight = inset.top + CGFloat(rows) * itemHeight
+                + CGFloat(max(0, rows - 1)) * lineSpacing + inset.bottom
+        }
+        contentSize = NSSize(width: width, height: contentHeight)
+    }
+
+    private func ensureGeometry() {
+        if needsPrepare || abs((collectionView?.bounds.width ?? 0) - layoutWidth) > 0.01 {
+            recomputeGeometry()
+        }
+    }
+
+    private func itemWidthForLayout() -> CGFloat {
+        let available = max(1, layoutWidth - sectionInset.left - sectionInset.right)
+        return max(1, min(itemSize.width, available - 1))
+    }
+
+    private func frame(for index: Int) -> NSRect {
+        let itemWidth = itemWidthForLayout()
+        let row = index / columnCount
+        let column = index % columnCount
+        return NSRect(
+            x: originX + CGFloat(column) * (itemWidth + interitemSpacing),
+            y: sectionInset.top + CGFloat(row) * (itemSize.height + lineSpacing),
+            width: itemWidth,
+            height: itemSize.height
+        )
     }
 
     override var collectionViewContentSize: NSSize {
-        if needsPrepare { recompute() }
+        ensureGeometry()
         return contentSize
     }
 
+    /// Item indexes intersecting a rect in collection coordinates. Used for
+    /// thumbnail requests without enumerating all items.
+    func visibleItemIndexes(in rect: NSRect) -> [Int] {
+        ensureGeometry()
+        guard itemCount > 0 else { return [] }
+        let rowPitch = itemSize.height + lineSpacing
+        guard rowPitch > 1 else { return [] }
+        let firstRow = max(0, Int(floor((rect.minY - sectionInset.top) / rowPitch)))
+        let lastRow = min(max(0, Int(ceil((rect.maxY - sectionInset.top) / rowPitch))), (itemCount - 1) / columnCount)
+        guard firstRow <= lastRow else { return [] }
+        var indexes: [Int] = []
+        indexes.reserveCapacity((lastRow - firstRow + 1) * columnCount)
+        for row in firstRow...lastRow {
+            let base = row * columnCount
+            for column in 0..<columnCount {
+                let index = base + column
+                guard index < itemCount else { break }
+                if frame(for: index).intersects(rect) {
+                    indexes.append(index)
+                }
+            }
+        }
+        return indexes
+    }
+
     override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
-        if needsPrepare { recompute() }
-        return itemAttributes.values.filter { $0.frame.intersects(rect) }
+        ensureGeometry()
+        let indexes = visibleItemIndexes(in: rect)
+        var result: [NSCollectionViewLayoutAttributes] = []
+        result.reserveCapacity(indexes.count)
+        for index in indexes {
+            let attributes = NSCollectionViewLayoutAttributes(forItemWith: IndexPath(item: index, section: 0))
+            attributes.frame = frame(for: index)
+            result.append(attributes)
+        }
+        return result
     }
 
     override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
-        if needsPrepare { recompute() }
-        return itemAttributes[indexPath]
+        ensureGeometry()
+        guard indexPath.item >= 0, indexPath.item < itemCount else { return nil }
+        let attributes = NSCollectionViewLayoutAttributes(forItemWith: IndexPath(item: indexPath.item, section: 0))
+        attributes.frame = frame(for: indexPath.item)
+        return attributes
     }
 
     override func layoutAttributesForSupplementaryView(
@@ -2940,49 +3311,6 @@ final class AdaptiveIconFlowLayout: NSCollectionViewLayout {
     override func invalidateLayout() {
         super.invalidateLayout()
         needsPrepare = true
-    }
-
-    private func recompute() {
-        itemAttributes.removeAll(keepingCapacity: true)
-        needsPrepare = false
-        guard let collectionView else {
-            contentSize = .zero
-            layoutWidth = -1
-            return
-        }
-        let width = collectionView.bounds.width
-        layoutWidth = width
-        let count = collectionView.numberOfItems(inSection: 0)
-        let inset = sectionInset
-        let available = max(1, width - inset.left - inset.right)
-        let itemWidth = max(1, min(itemSize.width, available - 1))
-        let itemHeight = itemSize.height
-        let columns = max(1, Int(floor((available + interitemSpacing) / (itemWidth + interitemSpacing))))
-        let rows = count == 0 ? 0 : Int(ceil(Double(count) / Double(columns)))
-        let gridWidth = CGFloat(columns) * itemWidth + CGFloat(max(0, columns - 1)) * interitemSpacing
-        let originX = inset.left + max(0, (available - gridWidth) / 2)
-        for index in 0..<count {
-            let row = index / columns
-            let column = index % columns
-            let frame = NSRect(
-                x: originX + CGFloat(column) * (itemWidth + interitemSpacing),
-                y: inset.top + CGFloat(row) * (itemHeight + lineSpacing),
-                width: itemWidth,
-                height: itemHeight
-            )
-            let indexPath = IndexPath(item: index, section: 0)
-            let attributes = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
-            attributes.frame = frame
-            itemAttributes[indexPath] = attributes
-        }
-        let contentHeight: CGFloat
-        if count == 0 {
-            contentHeight = 0
-        } else {
-            contentHeight = inset.top + CGFloat(rows) * itemHeight
-                + CGFloat(max(0, rows - 1)) * lineSpacing + inset.bottom
-        }
-        contentSize = NSSize(width: width, height: contentHeight)
     }
 }
 
