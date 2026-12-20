@@ -2111,6 +2111,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             submenu.addItem(other)
             openWith.submenu = submenu
             menu.addItem(openWith)
+            if let convertItem = convertMenuItem() {
+                menu.addItem(convertItem)
+            }
 
             menu.addItem(.separator())
             add("Get Info", #selector(getInfoAction(_:)))
@@ -2132,6 +2135,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             add("Reveal in Finder", #selector(revealAction(_:)))
         } else {
             add("New Folder", #selector(newFolderAction(_:)), enabled: !model.isVirtual)
+            if let convertItem = convertMenuItem() {
+                menu.addItem(convertItem)
+            }
             let hasFilesOnPasteboard = canPasteFromPasteboard() && !model.isVirtual
             add("Paste Items", #selector(pasteAction(_:)), enabled: hasFilesOnPasteboard)
             add("Move Items Here", #selector(pasteMoveAction(_:)), enabled: hasFilesOnPasteboard)
@@ -2162,6 +2168,33 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             )
         }
         return menu
+    }
+
+    // MARK: Conversion
+
+    /// Builds the Convert to submenu from the catalogue and the Filee
+    /// switches. Returns nil when the entry point is turned off.
+    private func convertMenuItem() -> NSMenuItem? {
+        guard let plan = context.conversion.menuPlan(for: model.selectedItems.map(\.url)) else { return nil }
+        let item = NSMenuItem(title: "Convert to…", action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: "Convert to…")
+        submenu.autoenablesItems = false
+        if plan.targets.isEmpty {
+            let title = plan.sources.isEmpty ? "Select Files to Convert" : "No Supported Conversions"
+            let placeholder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            placeholder.isEnabled = false
+            submenu.addItem(placeholder)
+            item.isEnabled = false
+        } else {
+            for target in plan.targets {
+                let targetItem = NSMenuItem(title: target.title, action: #selector(convertToAction(_:)), keyEquivalent: "")
+                targetItem.target = self
+                targetItem.representedObject = target.formatID
+                submenu.addItem(targetItem)
+            }
+        }
+        item.submenu = submenu
+        return item
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -2212,6 +2245,10 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     @objc private func trashAction(_ sender: Any?) { moveSelectionToTrash() }
     @objc private func deleteImmediatelyAction(_ sender: Any?) { deleteImmediately() }
     @objc private func revealAction(_ sender: Any?) { revealSelectionInFinder() }
+    @objc private func convertToAction(_ sender: NSMenuItem) {
+        guard let formatID = sender.representedObject as? String else { return }
+        context.conversion.enqueue(sources: model.selectedItems.map(\.url), targetFormatID: formatID)
+    }
     @objc private func newFolderAction(_ sender: Any?) { newFolder() }
     @objc private func ejectVolumeFromMenuAction(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String,

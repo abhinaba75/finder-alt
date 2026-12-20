@@ -8,6 +8,7 @@ final class AppCoordinator {
     private(set) var windowControllers: [WorkspaceWindowController] = []
     private var transfersWindowController: TransfersWindowController?
     private var settingsWindowController: SettingsWindowController?
+    private var conversionsWindowController: ConversionsWindowController?
 
     init(defaults: UserDefaults = .standard) {
         let settings = AppSettings(defaults: defaults)
@@ -18,6 +19,7 @@ final class AppCoordinator {
         let undo = UndoService()
         let clipboard = ClipboardState()
         let volumes = VolumeCenter()
+        let conversion = ConversionCenter(defaults: defaults)
         self.context = AppContext(
             settings: settings,
             favorites: favorites,
@@ -26,7 +28,8 @@ final class AppCoordinator {
             recents: recents,
             undo: undo,
             clipboard: clipboard,
-            volumes: volumes
+            volumes: volumes,
+            conversion: conversion
         )
         transfers.windowProvider = { [weak self] in self?.sheetWindow() }
         transfers.onJobFinished = { [weak self] job in
@@ -35,6 +38,8 @@ final class AppCoordinator {
         undo.errorHandler = { [weak self] message in
             self?.presentAlert(title: "Couldn’t Undo", message: message)
         }
+        conversion.onShowWindow = { [weak self] in self?.showConversions() }
+        conversion.onRevealOutput = { [weak self] url in self?.selectInActivePane(url) ?? false }
     }
 
     var defaultStartURL: URL {
@@ -203,6 +208,28 @@ final class AppCoordinator {
         settingsWindowController?.showWindow(nil)
         settingsWindowController?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    func showConversions() {
+        if conversionsWindowController == nil {
+            conversionsWindowController = ConversionsWindowController(center: context.conversion)
+        }
+        conversionsWindowController?.showWindow(nil)
+        conversionsWindowController?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    /// Selects a finished output when a visible pane shows its folder.
+    private func selectInActivePane(_ url: URL) -> Bool {
+        guard let controller = activeWorkspaceWindow(),
+              let window = controller.window, window.isVisible else { return false }
+        let pane = controller.workspace.activePane
+        let folder = url.deletingLastPathComponent().standardizedFileURL
+        guard pane.model.virtualTitle == nil,
+              pane.model.currentURL.standardizedFileURL == folder else { return false }
+        pane.model.revealInFolder(folder, selecting: url.standardizedFileURL.path)
+        pane.focusFileViewAfterNavigation()
+        return true
     }
 
     // MARK: Helpers

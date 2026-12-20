@@ -148,6 +148,7 @@ final class AppContext {
     let clipboard: ClipboardState
     let dragFeedback: DragFeedbackPresenter
     let volumes: VolumeCenter
+    let conversion: ConversionCenter
 
     init(
         settings: AppSettings,
@@ -158,7 +159,8 @@ final class AppContext {
         undo: UndoService,
         clipboard: ClipboardState,
         dragFeedback: DragFeedbackPresenter? = nil,
-        volumes: VolumeCenter
+        volumes: VolumeCenter,
+        conversion: ConversionCenter
     ) {
         self.settings = settings
         self.favorites = favorites
@@ -169,5 +171,6 @@ final class AppContext {
         self.clipboard = clipboard
         self.dragFeedback = dragFeedback ?? DragFeedbackPresenter()
         self.volumes = volumes
+        self.conversion = conversion
     }
 }

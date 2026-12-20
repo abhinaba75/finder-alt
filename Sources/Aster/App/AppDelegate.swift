@@ -71,6 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         application.reply(toOpenOrPrint: .success)
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        coordinator?.context.conversion.shutdown()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let coordinator else { return .terminateNow }
         if waitingToTerminate || !coordinator.context.transfers.hasActiveJobs {
