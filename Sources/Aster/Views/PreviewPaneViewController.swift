@@ -21,6 +21,7 @@ final class PreviewPaneViewController: NSViewController {
     private var quickLookView: QLPreviewView?
     private var currentPreviewURL: URL?
     private var currentItems: [FileItem] = []
+    private let isAuditMode = CommandLine.arguments.contains("--ui-audit")
 
     override func loadView() {
         let root = NSView()
@@ -59,7 +60,7 @@ final class PreviewPaneViewController: NSViewController {
         placeholderView.addSubview(placeholderIcon)
         placeholderView.addSubview(placeholderLabel)
 
-        if let qlView = makeQuickLookView() {
+        if !isAuditMode, let qlView = makeQuickLookView() {
             qlView.isHidden = true
         }
 
@@ -196,7 +197,7 @@ final class PreviewPaneViewController: NSViewController {
         placeholderLabel.stringValue = item.name
 
         let previewIsVisible = view.window != nil && !view.isHiddenOrHasHiddenAncestor
-        if !item.isDirectory, previewIsVisible, let qlView = makeQuickLookView() {
+        if !isAuditMode, !item.isDirectory, previewIsVisible, let qlView = makeQuickLookView() {
             placeholderView.isHidden = true
             qlView.isHidden = false
             if currentPreviewURL != item.url {

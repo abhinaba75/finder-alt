@@ -52,6 +52,10 @@ final class ThumbnailService: ObservableObject {
     /// system icon without reading file content.
     func thumbnail(for item: FileItem, size: CGSize) async -> NSImage? {
         if item.isDirectory || item.isSymbolicLink { return nil }
+        // Headless UI audit runs do not have a Quick Look thumbnail service.
+        // The grid falls back to the system icon, which keeps layout checks
+        // deterministic and avoids waiting on a background thumbnail agent.
+        if CommandLine.arguments.contains("--ui-audit") { return nil }
 
         let scale = NSScreen.main?.backingScaleFactor ?? 2
         let key = cacheKey(for: item, size: size, scale: scale)
