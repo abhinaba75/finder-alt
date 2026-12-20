@@ -1201,8 +1201,8 @@ final class UIAuditRunner {
         center.prompts.responseProvider = nil
         center.trashOriginalHandler = savedTrashHandler
         let joinSelection = [pngA, pngB]
-        let expectedPDFJoin = ConversionBatchJoin.title(sources: joinSelection, targetFormatID: "pdf")
-        let expectedTIFFJoin = ConversionBatchJoin.title(sources: joinSelection, targetFormatID: "tiff")
+        let expectedPDFJoin = "Join as One " + ConversionSupport.shortLabel(forFormatID: "pdf")
+        let expectedTIFFJoin = "Join as One " + ConversionSupport.shortLabel(forFormatID: "tiff")
         let joinMenuTitles = center.menuPlan(for: joinSelection)?.targets.map(\.title) ?? []
         let joinDonutTitles = center.donutPlan(for: joinSelection)?.targets.map(\.title) ?? []
         settings.set(false, forKey: "batch.enabled")
