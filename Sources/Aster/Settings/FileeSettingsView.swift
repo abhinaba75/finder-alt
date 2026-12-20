@@ -570,6 +570,7 @@ struct DonutPreviewSnapshot: Equatable {
 @MainActor
 struct FileeSettingsView: View {
     @StateObject private var preferences = FileePreferences()
+    @StateObject private var enginePreferences = ConversionEnginePreferences()
     @State private var recordingShortcut = false
 
     var body: some View {
@@ -592,6 +593,7 @@ struct FileeSettingsView: View {
             Divider()
             List {
                 ConversionDonutSettingsSection(preferences: preferences)
+                ConversionEngineSettingsSection(filee: preferences, engines: enginePreferences)
                 ConversionRuleSettingsSections(preferences: preferences)
                 ConversionPresetSettingsSection(preferences: preferences)
                 ConversionDataSettingsSection(preferences: preferences)

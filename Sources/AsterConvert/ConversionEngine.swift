@@ -37,7 +37,21 @@ enum ConversionEngine {
         guard source.standardizedFileURL.path != output.standardizedFileURL.path else {
             return .failure(EngineError(code: ConversionErrorCode.invalid.rawValue, message: "The output cannot replace the source file."))
         }
-        guard let route = ConversionSupport.route(sourceURL: source, targetFormatID: targetFormatID) else {
+        let engineManager = ConversionEngineManager()
+        let engineAvailable: (String) -> Bool = { id in
+            engineManager.status(for: id)?.isReady == true
+        }
+        guard let route = ConversionSupport.route(sourceURL: source, targetFormatID: targetFormatID, engineAvailable: engineAvailable) else {
+            if let engineID = ConversionSupport.engineRequirement(sourceURL: source, targetFormatID: targetFormatID) {
+                let status = engineManager.status(for: engineID)
+                let message: String
+                if status?.state == .disabled {
+                    message = ConversionEngineGuidance.disabledMessage(engineID: engineID)
+                } else {
+                    message = ConversionEngineGuidance.missingMessage(engineID: engineID)
+                }
+                return .failure(EngineError(code: ConversionErrorCode.unavailable.rawValue, message: message))
+            }
             let ext = source.pathExtension.lowercased()
             let detail = ext.isEmpty ? source.lastPathComponent : ".\(ext)"
             return .failure(EngineError(
@@ -58,6 +72,15 @@ enum ConversionEngine {
                 try TextCodec.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .hwpxToText:
                 try HWPXConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
+            case .libreOffice, .ghostscript, .pandoc, .tesseract:
+                try ExternalEngineConverter.convert(
+                    route: route,
+                    engineManager: engineManager,
+                    source: source,
+                    output: temp,
+                    progress: progress,
+                    isCancelled: isCancelled
+                )
             }
         }
     }

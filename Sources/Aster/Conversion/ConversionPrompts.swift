@@ -9,6 +9,7 @@ enum ConversionPromptRequest: Equatable {
     case collision(fileName: String)
     case mergeOrder([URL])
     case confirmTrashOriginals([String])
+    case engineUnavailable(String)
 }
 
 /// The user's answer to a prompt request.
@@ -87,6 +88,15 @@ final class ConversionPromptController {
                 confirmTitle: "Move to Trash"
             )
             return .confirm(confirmed)
+
+        case .engineUnavailable(let message):
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "Optional Engine Needed"
+            alert.informativeText = message
+            alert.addButton(withTitle: "OK")
+            _ = alert.runModal()
+            return .canceled
         }
     }
 

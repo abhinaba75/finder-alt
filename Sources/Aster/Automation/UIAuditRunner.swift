@@ -1823,6 +1823,186 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // 33. Engine detection with fake engines on a temp PATH and a managed copy.
+        let engineAuditDir = FileManager.default.temporaryDirectory.appendingPathComponent("aster-engine-audit-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: engineAuditDir, withIntermediateDirectories: true)
+        let fakeBin = engineAuditDir.appendingPathComponent("bin", isDirectory: true)
+        let engineRoot = engineAuditDir.appendingPathComponent("engines", isDirectory: true)
+        let engineBundleRoot = engineAuditDir.appendingPathComponent("bundle", isDirectory: true)
+        try? FileManager.default.createDirectory(at: fakeBin, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: engineRoot, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: engineBundleRoot, withIntermediateDirectories: true)
+        func writeEngineStub(_ name: String, in directory: URL, version: String) {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent(name)
+            try? "#!/bin/sh\necho \"\(version)\"\n".write(to: url, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        writeEngineStub("gs", in: fakeBin, version: "fake-gs 10.05.1")
+        writeEngineStub("tesseract", in: fakeBin, version: "fake-tesseract 5.4.0")
+        writeEngineStub("pandoc", in: fakeBin, version: "fake-pandoc 3.6.0")
+        writeEngineStub("ffmpeg", in: fakeBin, version: "fake-ffmpeg 7.1")
+        writeEngineStub("gs", in: engineRoot.appendingPathComponent("ghostscript", isDirectory: true), version: "managed-gs 10.05.1")
+        let engineSuite = "aster.audit.engines.\(UUID().uuidString)"
+        let engineDefaults = UserDefaults(suiteName: engineSuite) ?? .standard
+        engineDefaults.removePersistentDomain(forName: engineSuite)
+        var engineEnv = ProcessInfo.processInfo.environment
+        engineEnv["PATH"] = fakeBin.path
+        let detectionManager = ConversionEngineManager(
+            defaults: engineDefaults,
+            appSupportRoot: engineRoot,
+            appBundleRoot: engineBundleRoot,
+            searchDirectories: [],
+            environment: engineEnv,
+            policyFileURLs: [
+                engineAuditDir.appendingPathComponent("policy.json"),
+                engineAuditDir.appendingPathComponent("no-policy.json")
+            ]
+        )
+        let detectionStatuses = detectionManager.statuses()
+        let detectedGs = detectionManager.status(for: "ghostscript")
+        let detectedTess = detectionManager.status(for: "tesseract")
+        let detectedPandoc = detectionManager.status(for: "pandoc")
+        let detectedFFmpeg = detectionManager.status(for: "ffmpeg")
+        let detectedLibre = detectionManager.status(for: "libreoffice")
+        let gsSources = detectedGs?.findings.map(\.source) ?? []
+        let detectionOK = detectedGs?.source == .managed
+            && detectedGs?.path == engineRoot.appendingPathComponent("ghostscript/gs").path
+            && detectedGs?.version == "managed-gs 10.05.1"
+            && gsSources == [.managed, .path]
+            && detectedTess?.source == .path
+            && detectedTess?.version == "fake-tesseract 5.4.0"
+            && detectedPandoc?.isReady == true
+            && detectedFFmpeg?.isReady == true
+            && detectedLibre?.state == .missing
+            && detectionManager.recordedFindings(for: "ghostscript").count == 2
+            && detectionStatuses.count == 7
+        addRow(
+            "engines.detect.fakePath",
+            view: "filee",
+            action: "Put fake gs, pandoc, tesseract and ffmpeg stubs on a temp PATH, add a managed gs copy, and probe engines through the engine manager",
+            expected: "Managed copy wins over PATH and both are recorded in order; PATH stubs report ready with version; missing LibreOffice reports missing; seven statuses",
+            observed: "gs=\(detectedGs?.source.rawValue ?? "none")/\(detectedGs?.version ?? "none") findings=\(gsSources.map(\.rawValue)) tess=\(detectedTess?.source.rawValue ?? "none")/\(detectedTess?.version ?? "none") pandoc=\(detectedPandoc?.state.rawValue ?? "none") ffmpeg=\(detectedFFmpeg?.state.rawValue ?? "none") libre=\(detectedLibre?.state.rawValue ?? "none") statuses=\(detectionStatuses.count)",
+            passed: detectionOK,
+            proof: "conversion-audit"
+        )
+
+        // 34. Missing engine messages name what to install instead of failing.
+        let enginePDF = engineAuditDir.appendingPathComponent("audit.pdf")
+        try? Data("%PDF-1.4\n".utf8).write(to: enginePDF)
+        let engineReady: (String) -> Bool = { id in detectionManager.status(for: id)?.isReady == true }
+        let noEngineReady: (String) -> Bool = { _ in false }
+        let missingLiber = ConversionSupport.missingEngineMessage(sourceURL: enginePDF, targetFormatID: "docx", engineAvailable: engineReady) ?? ""
+        let missingGhost = ConversionSupport.missingEngineMessage(sourceURL: enginePDF, targetFormatID: "eps", engineAvailable: noEngineReady) ?? ""
+        let missingTess = ConversionSupport.missingEngineMessage(sourceURL: pngURL, targetFormatID: "text", engineAvailable: noEngineReady) ?? ""
+        let hiddenRoute = ConversionSupport.route(sourceURL: enginePDF, targetFormatID: "docx", engineAvailable: engineReady) == nil
+        let enginePrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: detectionManager)
+        let licenceShown = enginePrefs.requestInstall(id: "libreoffice")
+        let licenceText = enginePrefs.licenceSummary(for: "libreoffice")
+        let pendingBeforeConfirm = enginePrefs.pendingLicenceEngineID
+        enginePrefs.cancelPendingInstall()
+        let noDownloadYet = enginePrefs.installProgress.isEmpty
+            && !FileManager.default.fileExists(atPath: engineRoot.appendingPathComponent("libreoffice").path)
+        let detectOnlyInstall = enginePrefs.requestInstall(id: "ghostscript")
+        let detectOnlyMessage = enginePrefs.message(for: "ghostscript") ?? ""
+        let missingOK = missingLiber.contains("LibreOffice") && missingLiber.contains("brew install --cask libreoffice")
+            && missingGhost.contains("Ghostscript") && missingGhost.contains("brew install ghostscript")
+            && missingTess.contains("Tesseract") && missingTess.contains("brew install tesseract")
+            && hiddenRoute && licenceShown && pendingBeforeConfirm == "libreoffice"
+            && licenceText.contains("MPL-2.0") && licenceText.contains("LibreOffice")
+            && noDownloadYet && !detectOnlyInstall && detectOnlyMessage.contains("Homebrew")
+        addRow(
+            "engines.missing.messages",
+            view: "filee",
+            action: "Ask for engine-backed routes while LibreOffice is missing, request a managed install for the licence step, and try an install request for detect-only Ghostscript",
+            expected: "Missing routes name the engine and exact Homebrew command; the route stays hidden; licence shows before install and no download starts; detect-only points to Homebrew or a copy",
+            observed: "libre=\(missingLiber) ghost=\(missingGhost) tess=\(missingTess) hidden=\(hiddenRoute) licence=\(licenceShown)/\(pendingBeforeConfirm ?? "none") noDownload=\(noDownloadYet) detectOnly=\(detectOnlyInstall)/\(detectOnlyMessage)",
+            passed: missingOK,
+            proof: "conversion-audit"
+        )
+
+        // 35. Priority order and per-engine switch through the settings methods.
+        let priorityPrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: detectionManager)
+        let desiredOrder = ["tesseract", "ghostscript", "pandoc", "libreoffice", "calibre", "exiftool", "ffmpeg"]
+        priorityPrefs.setPriority(desiredOrder)
+        let orderSet = priorityPrefs.priority == desiredOrder && priorityPrefs.statuses.map(\.id) == desiredOrder
+        priorityPrefs.moveDown(id: "tesseract")
+        let afterDown = priorityPrefs.priority.prefix(2).map { $0 }
+        priorityPrefs.moveUp(id: "tesseract")
+        let afterUp = priorityPrefs.priority.prefix(2).map { $0 }
+        let priorityPersisted = ConversionEngineManager(
+            defaults: engineDefaults,
+            appSupportRoot: engineRoot,
+            appBundleRoot: engineBundleRoot,
+            searchDirectories: [],
+            environment: engineEnv,
+            policyFileURLs: []
+        ).priority.prefix(2).map { $0 }
+        priorityPrefs.setEnabled(false, id: "tesseract")
+        let toggledOff = priorityPrefs.status(for: "tesseract")?.state == .disabled
+        priorityPrefs.setEnabled(true, id: "tesseract")
+        let toggledOn = priorityPrefs.status(for: "tesseract")?.state == .ready
+        let priorityOK = orderSet && afterDown == ["ghostscript", "tesseract"]
+            && afterUp == ["tesseract", "ghostscript"]
+            && priorityPersisted == ["tesseract", "ghostscript"]
+            && toggledOff && toggledOn
+        addRow(
+            "engines.priority.order",
+            view: "filee",
+            action: "Reorder engines with the settings priority methods, move Tesseract down and up, reload with a new manager, and toggle Tesseract off and on",
+            expected: "Priority persists in order; Up and Down move one place; cards list in priority order; off disables the engine and on restores ready",
+            observed: "set=\(orderSet) down=\(afterDown) up=\(afterUp) persisted=\(priorityPersisted) toggle=\(toggledOff)/\(toggledOn)",
+            passed: priorityOK,
+            proof: "conversion-audit"
+        )
+
+        // 36. Settings screen: cards, guidance, licence step, AI label and policy block.
+        let screenPrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: detectionManager)
+        let cardNames = screenPrefs.statuses.map(\.descriptor.name)
+        let gsRow = screenPrefs.rowStateText(for: detectionManager.status(for: "ghostscript")!)
+        let tessRow = screenPrefs.rowStateText(for: detectionManager.status(for: "tesseract")!)
+        let gsGuide = detectionManager.status(for: "ghostscript").map { screenPrefs.homebrewGuidance(for: $0) } ?? ""
+        let installTitle = detectionManager.status(for: "libreoffice").map { screenPrefs.installButtonTitle(for: $0) } ?? ""
+        let aiLine = screenPrefs.aiSummaryLine
+        let screenOK = screenPrefs.statuses.count == 7
+            && cardNames == desiredOrder.map { id in ConversionEngineManifest.descriptor(id: id)?.name ?? id }
+            && gsRow.contains("installed by Aster")
+            && tessRow.contains("PATH")
+            && gsGuide == "Homebrew: brew install ghostscript"
+            && installTitle == "Install"
+            && aiLine.contains("Whisper") && aiLine.contains("Upscayl")
+            && aiLine.contains("Managed by AI features")
+            && enginePrefs.aiManagedLabel == "Managed by AI features"
+        let policyFile = engineAuditDir.appendingPathComponent("policy.json")
+        try? "{\"DisableEngineInstall\": true}\n".write(to: policyFile, atomically: true, encoding: .utf8)
+        let policyManager = ConversionEngineManager(
+            defaults: engineDefaults,
+            appSupportRoot: engineRoot,
+            appBundleRoot: engineBundleRoot,
+            searchDirectories: [],
+            environment: engineEnv,
+            policyFileURLs: [policyFile]
+        )
+        let policyPrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: policyManager)
+        let policyBlocked = policyPrefs.installPolicy.installsDisabled
+            && policyPrefs.installPolicy.summary.contains("disabled by policy")
+        let policyRefused = policyPrefs.requestInstall(id: "libreoffice") == false
+            && (policyPrefs.message(for: "libreoffice") ?? "").contains("policy")
+        policyPrefs.confirmInstall(id: "libreoffice")
+        let noInstallOnDisk = !FileManager.default.fileExists(atPath: engineRoot.appendingPathComponent("libreoffice").path)
+        let settingsOK = screenOK && policyBlocked && policyRefused && noInstallOnDisk
+        addRow(
+            "engines.settings.screen",
+            view: "filee",
+            action: "Read the engine settings card strings, AI engine label, licence step and policy state through the settings preferences methods without starting an install",
+            expected: "Seven cards in priority order with state, source and path text; exact Homebrew command; Install only opens the licence step; AI engines say Managed by AI features; policy disables and explains, and no install runs",
+            observed: "cards=\(cardNames.count) names=\(cardNames) gs=\(gsRow) tess=\(tessRow) guide=\(gsGuide) install=\(installTitle) ai=\(aiLine) policy=\(policyBlocked)/\(policyRefused) disk=\(noInstallOnDisk)",
+            passed: settingsOK,
+            proof: "conversion-audit"
+        )
+        engineDefaults.removePersistentDomain(forName: engineSuite)
+        try? FileManager.default.removeItem(at: engineAuditDir)
+
         // Restore donut profiles, look, language and switches changed by the audit.
         settings.set(true, forKey: "ui.customProfiles")
         settings.set(true, forKey: "ui.groups")

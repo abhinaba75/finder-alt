@@ -39,6 +39,7 @@ final class ConversionCenter: ObservableObject {
     let profileStore: DonutProfileStore
     let lookStore: DonutLookStore
     let languageStore: ConversionLanguageStore
+    let engineManager: ConversionEngineManager
     let prompts = ConversionPromptController()
     /// Tests and audit can replace this to simulate a Trash failure.
     var trashOriginalHandler: ((URL) throws -> Void) = { url in
@@ -71,7 +72,7 @@ final class ConversionCenter: ObservableObject {
     private var progressOutputURL: URL?
     private var progressHideWorkItem: DispatchWorkItem?
 
-    init(defaults: UserDefaults = .standard, helperURL: URL? = nil, historyURL: URL? = nil) {
+    init(defaults: UserDefaults = .standard, helperURL: URL? = nil, historyURL: URL? = nil, engineManager: ConversionEngineManager? = nil) {
         let settings = ConversionSettingsStore(defaults: defaults)
         self.settings = settings
         let options = ConversionPreferences(defaults: defaults)
@@ -188,7 +189,13 @@ final class ConversionCenter: ObservableObject {
     /// Plan for the File menu, toolbar and shortcut entry. It depends on the
     /// master switch and family switches, not on the context menu switch.
     func actionPlan(for sources: [URL]) -> ConversionMenuPlan? {
-        ConversionMenuBuilder.donutPlan(for: sources, presets: presetStore.presets) { [settings] key in
+        ConversionMenuBuilder.donutPlan(
+            for: sources,
+            presets: presetStore.presets,
+            engineAvailable: { [settings, engineManager] id in
+                settings.isOn(key: "engines.optional") && engineManager.status(for: id)?.isReady == true
+            }
+        ) { [settings] key in
             settings.isOn(key: key)
         }
     }
@@ -316,7 +323,13 @@ final class ConversionCenter: ObservableObject {
     /// The Convert to submenu plan for a selection, or nil when the entry
     /// point is turned off.
     func menuPlan(for sources: [URL]) -> ConversionMenuPlan? {
-        ConversionMenuBuilder.plan(for: sources, presets: presetStore.presets) { [settings] key in
+        ConversionMenuBuilder.plan(
+            for: sources,
+            presets: presetStore.presets,
+            engineAvailable: { [settings, engineManager] id in
+                settings.isOn(key: "engines.optional") && engineManager.status(for: id)?.isReady == true
+            }
+        ) { [settings] key in
             settings.isOn(key: key)
         }
     }
@@ -325,12 +338,44 @@ final class ConversionCenter: ObservableObject {
     /// drag gesture switch is off, or when no target fits.
     func donutPlan(for sources: [URL]) -> ConversionMenuPlan? {
         guard settings.isOn(key: "entry.dragGesture") else { return nil }
-        return ConversionMenuBuilder.donutPlan(for: sources, presets: presetStore.presets) { [settings] key in
+        return ConversionMenuBuilder.donutPlan(
+            for: sources,
+            presets: presetStore.presets,
+            engineAvailable: { [settings, engineManager] id in
+                settings.isOn(key: "engines.optional") && engineManager.status(for: id)?.isReady == true
+            }
+        ) { [settings] key in
             settings.isOn(key: key)
         }
     }
 
     // MARK: Queue
+
+    /// True when the optional engine is available and its engine switch is on.
+    func isEngineAvailable(_ engineID: String) -> Bool {
+        guard settings.isOn(key: "engines.optional") else { return false }
+        return engineManager.status(for: engineID)?.isReady == true
+    }
+
+    /// Message telling the user what to install when an engine-backed route is
+    /// requested without its engine. Nil when the route is built in or ready.
+    func engineGuidance(for sources: [URL], targetFormatID: String) -> String? {
+        for source in sources {
+            if let engineID = ConversionSupport.engineRequirement(sourceURL: source, targetFormatID: targetFormatID) {
+                if !settings.isOn(key: "engines.optional") {
+                    return ConversionEngineGuidance.missingMessage(engineID: engineID)
+                }
+                if let message = ConversionSupport.missingEngineMessage(
+                    sourceURL: source,
+                    targetFormatID: targetFormatID,
+                    engineAvailable: { [weak self] id in self?.isEngineAvailable(id) ?? false }
+                ) {
+                    return message
+                }
+            }
+        }
+        return nil
+    }
 
     /// Queues one job per selected file. Returns the jobs added to the queue.
     /// Refuses to run when the master switch or a family switch is off. The
@@ -373,6 +418,10 @@ final class ConversionCenter: ObservableObject {
             ruleStore.confirmTrashOriginal()
         }
 
+        if let guidance = engineGuidance(for: sources, targetFormatID: targetFormatID) {
+            _ = prompts.request(.engineUnavailable(guidance))
+            return []
+        }
         let join = ConversionBatchJoin.canJoin(sources: sources, targetFormatID: targetFormatID) { [settings] key in
             settings.isOn(key: key)
         }
@@ -385,7 +434,11 @@ final class ConversionCenter: ObservableObject {
                       settings.isOn(key: sourceFamily),
                       let targetFamily = ConversionSupport.familyKey(forTarget: target),
                       settings.isOn(key: targetFamily) else { return false }
-                return ConversionSupport.route(sourceURL: source, targetFormatID: targetFormatID) != nil
+                return ConversionSupport.route(
+                    sourceURL: source,
+                    targetFormatID: targetFormatID,
+                    engineAvailable: { [weak self] id in self?.isEngineAvailable(id) ?? false }
+                ) != nil
             }
         }
         guard !eligible.isEmpty else { return [] }
