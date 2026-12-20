@@ -6,6 +6,7 @@ import AsterCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var coordinator: AppCoordinator?
     private var waitingToTerminate = false
+    private var auditRunner: UIAuditRunner?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Explicit tabs only: ⌘N opens a separate window, ⌘T and the tab-bar
@@ -20,6 +21,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         coordinator?.showInitialWindow()
         NSApp.activate()
+
+        if let index = CommandLine.arguments.firstIndex(of: "--ui-audit"), let coordinator {
+            let next = CommandLine.arguments.indices.contains(index + 1) ? CommandLine.arguments[index + 1] : nil
+            let directory = next ?? NSTemporaryDirectory() + "/aster-ui-audit"
+            let runner = UIAuditRunner(
+                coordinator: coordinator,
+                outputDirectory: URL(fileURLWithPath: directory, isDirectory: true)
+            )
+            auditRunner = runner
+            Task { @MainActor in
+                let passed = await runner.run()
+                exit(passed ? 0 : 1)
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
