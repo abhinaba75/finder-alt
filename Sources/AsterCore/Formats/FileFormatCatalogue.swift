@@ -323,6 +323,11 @@ public enum FileFormatCatalogue {
         return index[normalized]
     }
 
+    /// The catalogue entry with a stable format id, such as "jpeg" or "text".
+    public static func format(forID id: String) -> FileFormat? {
+        formats.first { $0.id == id }
+    }
+
     /// The catalogue entry for a file name. The last dot segment decides.
     public static func format(forFileName name: String) -> FileFormat? {
         guard let ext = fileExtension(ofFileName: name) else { return nil }
