@@ -15,6 +15,7 @@ concurrency:
 jobs:
   build-arm64-dmg:
     name: Build arm64 DMG
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-15
     steps:
       - name: Check out
