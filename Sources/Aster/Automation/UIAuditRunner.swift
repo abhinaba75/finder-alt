@@ -1333,16 +1333,16 @@ final class UIAuditRunner {
         workspace.auditSetPreviewVisible(true)
         _ = await resizeWindow(width: 1280, height: 660)
         workspace.auditSelectPane(right)
-        _ = await navigate(right, to: targetDir)
+        _ = await navigate(right, to: self.targetDir)
         await settle(0.2)
 
         let emptyDir = fixtureRoot.appendingPathComponent("InteractionEmpty", isDirectory: true)
         let deniedDir = fixtureRoot.appendingPathComponent("InteractionDenied", isDirectory: true)
-        let renameOriginal = targetDir.appendingPathComponent("interaction-rename.txt")
-        let renameNew = targetDir.appendingPathComponent("interaction-renamed.txt")
-        let hiddenFile = targetDir.appendingPathComponent(".interaction-hidden")
-        try? fileManager.createDirectory(at: emptyDir, withIntermediateDirectories: true)
-        try? fileManager.createDirectory(at: deniedDir, withIntermediateDirectories: true)
+        let renameOriginal = self.targetDir.appendingPathComponent("interaction-rename.txt")
+        let renameNew = self.targetDir.appendingPathComponent("interaction-renamed.txt")
+        let hiddenFile = self.targetDir.appendingPathComponent(".interaction-hidden")
+        try? self.fileManager.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        try? self.fileManager.createDirectory(at: deniedDir, withIntermediateDirectories: true)
         try? writeFile(deniedDir.appendingPathComponent("secret.txt"), text: "secret")
         try? writeFile(hiddenFile, text: "hidden")
         try? writeFile(renameOriginal, text: "rename me")
@@ -1351,9 +1351,9 @@ final class UIAuditRunner {
         let pathBar = windowController.auditPathBarView()
 
         // Back and forward navigation, header title and rendered content.
-        let startPath = targetDir.standardizedFileURL.path
-        _ = await navigate(right, to: sourceDir)
-        let sourceLoaded = right.model.currentURL.standardizedFileURL.path == sourceDir.standardizedFileURL.path
+        let startPath = self.targetDir.standardizedFileURL.path
+        _ = await navigate(right, to: self.sourceDir)
+        let sourceLoaded = right.model.currentURL.standardizedFileURL.path == self.sourceDir.standardizedFileURL.path
             && right.model.state == .loaded
             && right.auditRenderedMatchesModel()
         right.model.goBack()
@@ -1365,7 +1365,7 @@ final class UIAuditRunner {
         }
         right.model.goForward()
         let forwardOK = await waitFor(4) {
-            right.model.currentURL.standardizedFileURL.path == sourceDir.standardizedFileURL.path
+            right.model.currentURL.standardizedFileURL.path == self.sourceDir.standardizedFileURL.path
                 && right.model.state == .loaded
                 && right.auditRenderedMatchesModel()
                 && window.title == right.model.displayName
@@ -1387,7 +1387,7 @@ final class UIAuditRunner {
         )
 
         // Breadcrumb jump on a deep path.
-        _ = await navigate(right, to: deepDir)
+        _ = await navigate(right, to: self.deepDir)
         await settle(0.2)
         let crumbCount = pathBar.auditBreadcrumbCount
         let crumbIndex = max(0, min(crumbCount - 2, 3))
@@ -1413,18 +1413,18 @@ final class UIAuditRunner {
             passed: crumbClicked && crumbNavigated && crumbBarUpdated,
             proof: "PathBarView segment action routed through onNavigate"
         )
-        _ = await navigate(right, to: targetDir)
+        _ = await navigate(right, to: self.targetDir)
         await settle(0.15)
 
         // Editable path bar with a real path.
-        let editSubmitted = pathBar.auditSubmitPath(sourceDir.path)
+        let editSubmitted = pathBar.auditSubmitPath(self.sourceDir.path)
         let editNavigated = await waitFor(4) {
-            right.model.currentURL.standardizedFileURL.path == sourceDir.standardizedFileURL.path
+            right.model.currentURL.standardizedFileURL.path == self.sourceDir.standardizedFileURL.path
                 && right.model.state == .loaded
                 && !pathBar.auditIsEditing
                 && right.auditRenderedMatchesModel()
         }
-        let editBarUpdated = await waitFor(2) { pathBar.auditCurrentPath == sourceDir.path }
+        let editBarUpdated = await waitFor(2) { pathBar.auditCurrentPath == self.sourceDir.path }
         let editObserved = "submitted=\(editSubmitted), navigated=\(editNavigated), bar=\(editBarUpdated), editing=\(pathBar.auditIsEditing)"
         addRow(
             "interaction-pathbar-edit",
@@ -1435,7 +1435,7 @@ final class UIAuditRunner {
             passed: editSubmitted && editNavigated && editBarUpdated,
             proof: "PathBarView text field commit path"
         )
-        _ = await navigate(right, to: targetDir)
+        _ = await navigate(right, to: self.targetDir)
         await settle(0.15)
 
         // Sort menu action.
@@ -1499,12 +1499,13 @@ final class UIAuditRunner {
 
         // Empty folder overlay.
         let emptyNav = await navigate(right, to: emptyDir)
-        let emptyOK = emptyNav && await waitFor(3) {
+        let emptyLoaded = await waitFor(3) {
             right.model.state == .loaded
                 && right.model.items.isEmpty
                 && right.auditOverlayTitle() == "This Folder Is Empty"
                 && right.auditRenderedMatchesModel()
         }
+        let emptyOK = emptyNav && emptyLoaded
         let emptyTitle = right.auditOverlayTitle()
         addRow(
             "interaction-empty-folder",
@@ -1515,10 +1516,10 @@ final class UIAuditRunner {
             passed: emptyOK,
             proof: "Empty fixture directory opened in the right pane"
         )
-        _ = await navigate(right, to: targetDir)
+        _ = await navigate(right, to: self.targetDir)
 
         // Permission-denied folder.
-        try? fileManager.setAttributes([.posixPermissions: 0], ofItemAtPath: deniedDir.path)
+        try? self.fileManager.setAttributes([.posixPermissions: 0], ofItemAtPath: deniedDir.path)
         right.model.navigate(to: deniedDir)
         let deniedOK = await waitFor(5) {
             if case .failed = right.model.state {
@@ -1527,7 +1528,7 @@ final class UIAuditRunner {
             return false
         }
         let deniedTitle = right.auditOverlayTitle()
-        try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: deniedDir.path)
+        try? self.fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: deniedDir.path)
         addRow(
             "interaction-permission-denied",
             view: "pane",
@@ -1537,7 +1538,7 @@ final class UIAuditRunner {
             passed: deniedOK,
             proof: "chmod 000 fixture; permissions restored after the check"
         )
-        _ = await navigate(right, to: targetDir)
+        _ = await navigate(right, to: self.targetDir)
 
         // Missing volume / network path.
         let missingURL = URL(
@@ -1561,7 +1562,7 @@ final class UIAuditRunner {
             passed: missingOK,
             proof: "Missing mount path; real slow network shares remain a hand test"
         )
-        _ = await navigate(right, to: targetDir)
+        _ = await navigate(right, to: self.targetDir)
 
         // Hidden files toggle via menu action.
         context.settings.showHiddenFiles = false
@@ -1589,10 +1590,10 @@ final class UIAuditRunner {
             passed: !hiddenBefore && hiddenShown && hiddenHiddenAgain,
             proof: "WorkspaceWindowController.toggleHiddenFiles action"
         )
-        try? fileManager.removeItem(at: hiddenFile)
+        try? self.fileManager.removeItem(at: hiddenFile)
 
         // Inline rename through the rename field.
-        _ = await navigate(right, to: targetDir)
+        _ = await navigate(right, to: self.targetDir)
         await settle(0.15)
         var renameStarted = false
         var renameFinished = false
@@ -1601,8 +1602,8 @@ final class UIAuditRunner {
             await settle(0.1)
             renameStarted = right.auditRenameSelection(to: "interaction-renamed.txt")
             renameFinished = await waitFor(4) {
-                fileManager.fileExists(atPath: renameNew.path)
-                    && !fileManager.fileExists(atPath: renameOriginal.path)
+                self.fileManager.fileExists(atPath: renameNew.path)
+                    && !self.fileManager.fileExists(atPath: renameOriginal.path)
                     && right.model.items.contains { $0.name == "interaction-renamed.txt" }
                     && right.model.selectedItems.first?.name == "interaction-renamed.txt"
                     && right.auditRenderedMatchesModel()
@@ -1617,8 +1618,8 @@ final class UIAuditRunner {
             passed: renameStarted && renameFinished,
             proof: "Inline rename overlay commit path"
         )
-        try? fileManager.removeItem(at: renameNew)
-        try? fileManager.removeItem(at: renameOriginal)
+        try? self.fileManager.removeItem(at: renameNew)
+        try? self.fileManager.removeItem(at: renameOriginal)
 
         // Sidebar collapse/expand, row click navigation and file view focus.
         workspace.auditSetSidebar(width: 240, collapsed: false)
@@ -1644,13 +1645,13 @@ final class UIAuditRunner {
             proof: "WorkspaceViewController.toggleSidebar path"
         )
 
-        let favoriteRow = sidebar.auditRow(matching: favoriteDir)
+        let favoriteRow = sidebar.auditRow(matching: self.favoriteDir)
         var favoriteFocused = false
         var favoriteOpened = false
         if let favoriteRow {
             favoriteOpened = sidebar.auditSelectRow(favoriteRow, activate: true)
             let opened = await waitFor(4) {
-                right.model.currentURL.standardizedFileURL.path == favoriteDir.standardizedFileURL.path
+                right.model.currentURL.standardizedFileURL.path == self.favoriteDir.standardizedFileURL.path
                     && right.model.state == .loaded
                     && right.auditRenderedMatchesModel()
             }
@@ -1715,17 +1716,17 @@ final class UIAuditRunner {
         )
 
         // Multiple tabs: open, switch and close.
-        _ = await navigate(right, to: targetDir)
+        _ = await navigate(right, to: self.targetDir)
         workspace.auditSelectPane(left)
-        let baseCount = coordinator.windowControllers.count
+        let baseCount = self.coordinator.windowControllers.count
         var opened: [WorkspaceWindowController] = []
         for _ in 0..<3 {
-            let extra = coordinator.openWindow(at: sourceDir, asTabOf: windowController)
+            let extra = self.coordinator.openWindow(at: self.sourceDir, asTabOf: windowController)
             opened.append(extra)
             _ = await waitFor(3) { extra.window?.isVisible == true }
             await settle(0.1)
         }
-        let allOpened = coordinator.windowControllers.count == baseCount + 3
+        let allOpened = self.coordinator.windowControllers.count == baseCount + 3
         var switchedAll = true
         for extra in opened {
             extra.window?.makeKeyAndOrderFront(nil)
@@ -1733,11 +1734,11 @@ final class UIAuditRunner {
             if NSApp.keyWindow !== extra.window { switchedAll = false }
         }
         for extra in opened {
-            let before = coordinator.windowControllers.count
+            let before = self.coordinator.windowControllers.count
             extra.window?.performClose(nil)
-            _ = await waitFor(3) { coordinator.windowControllers.count < before }
+            _ = await waitFor(3) { self.coordinator.windowControllers.count < before }
         }
-        let closedBack = coordinator.windowControllers.count == baseCount
+        let closedBack = self.coordinator.windowControllers.count == baseCount
         window.makeKeyAndOrderFront(nil)
         await settle(0.2)
         addRow(
@@ -1745,14 +1746,14 @@ final class UIAuditRunner {
             view: "tab bar",
             action: "open three extra tabs, switch between them and close them",
             expected: "each tab becomes key and closing restores the original tab count",
-            observed: "base=\(baseCount), opened=\(coordinator.windowControllers.count - baseCount), allOpened=\(allOpened), switched=\(switchedAll), closedBack=\(closedBack)",
+            observed: "base=\(baseCount), opened=\(self.coordinator.windowControllers.count - baseCount), allOpened=\(allOpened), switched=\(switchedAll), closedBack=\(closedBack)",
             passed: allOpened && switchedAll && closedBack,
             proof: "Coordinator tab creation, key-window switch and close"
         )
 
         // Restore fixtures and the main window state before performance tests.
         workspace.auditSelectPane(left)
-        _ = await navigate(right, to: targetDir)
+        _ = await navigate(right, to: self.targetDir)
         await settle(0.2)
     }
 
