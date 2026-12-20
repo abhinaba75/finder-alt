@@ -728,5 +728,7 @@ public final class ConversionLanguageStore {
 
 /// Language helpers for settings and the donut.
 public extension ConversionLanguage {
+    /// English is the base language and the fallback for missing translations.
+    static let english = ConversionLanguage.en
     var direction: ConversionTextDirection { isRightToLeft ? .rightToLeft : .leftToRight }
 }
