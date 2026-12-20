@@ -6,6 +6,7 @@ import Foundation
 /// depends on its size, date, kind or permissions.
 public struct FileItem: Identifiable, Hashable, Sendable {
     public let url: URL
+    public let id: String
     public let name: String
     public let isDirectory: Bool
     public let isPackage: Bool
@@ -20,7 +21,6 @@ public struct FileItem: Identifiable, Hashable, Sendable {
     public let kind: String
     public let tags: [String]
 
-    public var id: String { url.standardizedFileURL.path }
     public var isBrowsableDirectory: Bool { isDirectory && !isPackage && !isSymbolicLink }
     public var parentURL: URL { url.deletingLastPathComponent() }
 
@@ -41,6 +41,7 @@ public struct FileItem: Identifiable, Hashable, Sendable {
         tags: [String] = []
     ) {
         self.url = url
+        self.id = url.standardizedFileURL.path
         self.name = name ?? url.lastPathComponent
         self.isDirectory = isDirectory
         self.isPackage = isPackage
