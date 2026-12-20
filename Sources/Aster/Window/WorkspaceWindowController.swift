@@ -54,7 +54,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         }
 
         let window = AsterWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1240, height: 680),
+            contentRect: Self.initialWindowFrame(),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -66,6 +66,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         window.tabbingIdentifier = "Aster.Workspace"
         window.backgroundColor = .windowBackgroundColor
         window.isRestorable = false
+        PerformanceProbe.shared.measure("TabFrame") {
+            _ = window.setFrameAutosaveName("Aster.MainWindow.v2")
+        }
 
         super.init(window: window)
 
@@ -75,10 +78,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         }
         window.nextResponder = self
         self.nextResponder = NSApplication.shared
-        PerformanceProbe.shared.measure("TabFrame") {
-            fitWindowToScreen(window)
-            _ = window.setFrameAutosaveName("Aster.MainWindow.v2")
-        }
 
         PerformanceProbe.shared.measure("TabPathBar") {
             installPathBar()
@@ -135,18 +134,19 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     /// Keeps the first window inside the usable screen area, including on
     /// smaller displays, while still opening near 1280 points wide when there
     /// is room. The panes split whatever width is available.
-    private func fitWindowToScreen(_ window: NSWindow) {
-        let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first
-        guard         let visible = screen?.visibleFrame else { return }
+    private static func initialWindowFrame() -> NSRect {
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else {
+            return NSRect(x: 0, y: 0, width: 1240, height: 680)
+        }
         let width = min(1280, max(390, visible.width - 16))
         let height = min(800, max(480, visible.height - 8))
-        let frame = NSRect(
+        return NSRect(
             x: visible.midX - width / 2,
             y: visible.midY - height / 2,
             width: width,
             height: height
         )
-        window.setFrame(frame, display: false)
     }
 
     override func showWindow(_ sender: Any?) {
