@@ -35,8 +35,6 @@ public enum FileSystemError: LocalizedError, Sendable, Equatable {
 
 /// Local, one-level and recursive file helpers with no UI dependencies.
 public enum LocalFileSystem {
-    private static let fileManager = FileManager.default
-
     #if canImport(Darwin)
     private static let resourceKeys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isHiddenKey,
@@ -54,19 +52,19 @@ public enum LocalFileSystem {
     public static func contents(of directory: URL, includeHidden: Bool = false) throws -> [FileItem] {
         let url = directory.standardizedFileURL
         var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             throw FileSystemError.notFound(url.path)
         }
         guard isDirectory.boolValue else {
             throw FileSystemError.notDirectory(url.path)
         }
-        guard fileManager.isReadableFile(atPath: url.path) else {
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
             throw FileSystemError.permissionDenied(url.path)
         }
 
         do {
             let options: FileManager.DirectoryEnumerationOptions = includeHidden ? [] : [.skipsHiddenFiles]
-            let urls = try fileManager.contentsOfDirectory(
+            let urls = try FileManager.default.contentsOfDirectory(
                 at: url,
                 includingPropertiesForKeys: resourceKeys,
                 options: options
@@ -82,7 +80,7 @@ public enum LocalFileSystem {
     public static func makeItem(at url: URL) -> FileItem {
         let standardized = url.standardizedFileURL
         let values = try? standardized.resourceValues(forKeys: Set(resourceKeys))
-        let attributes = try? fileManager.attributesOfItem(atPath: standardized.path)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: standardized.path)
 
         let isLink = values?.isSymbolicLink ?? (attributes?[.type] as? FileAttributeType == .typeSymbolicLink)
         let isDirectory = values?.isDirectory ?? (attributes?[.type] as? FileAttributeType == .typeDirectory)
@@ -103,8 +101,8 @@ public enum LocalFileSystem {
         let rawSize: Int64? = (isDirectory && !isPackage) ? nil : sizeValue
         let modificationDate = values?.contentModificationDate ?? attributes?[.modificationDate] as? Date
         let creationDate = values?.creationDate ?? attributes?[.creationDate] as? Date
-        let isReadable = fileManager.isReadableFile(atPath: standardized.path)
-        let isWritable = fileManager.isWritableFile(atPath: standardized.path)
+        let isReadable = FileManager.default.isReadableFile(atPath: standardized.path)
+        let isWritable = FileManager.default.isWritableFile(atPath: standardized.path)
         let tags: [String] = {
             #if canImport(Darwin)
             return values?.tagNames ?? []
@@ -231,14 +229,14 @@ public enum LocalFileSystem {
     public static func uniqueDestination(for url: URL, isDirectory: Bool) -> URL {
         let parent = url.deletingLastPathComponent()
         let candidateName = url.lastPathComponent
-        if !fileManager.fileExists(atPath: url.path) { return url }
+        if !FileManager.default.fileExists(atPath: url.path) { return url }
 
         let parts = splitName(candidateName, isDirectory: isDirectory)
         var counter = 2
         while true {
             let name = "\(parts.base) \(counter)\(parts.ext)"
             let candidate = parent.appendingPathComponent(name, isDirectory: isDirectory)
-            if !fileManager.fileExists(atPath: candidate.path) { return candidate }
+            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
             counter += 1
         }
     }
@@ -283,11 +281,11 @@ public enum LocalFileSystem {
         let clean = try validate(name: name)
         let parent = directory.standardizedFileURL
         let destination = parent.appendingPathComponent(clean, isDirectory: true)
-        if fileManager.fileExists(atPath: destination.path) {
+        if FileManager.default.fileExists(atPath: destination.path) {
             throw FileSystemError.alreadyExists(clean)
         }
         do {
-            try fileManager.createDirectory(at: destination, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
             return destination
         } catch {
             throw map(error, path: destination.path)
@@ -298,13 +296,13 @@ public enum LocalFileSystem {
     public static func rename(at url: URL, to newName: String) throws -> URL {
         let clean = try validate(name: newName)
         let source = url.standardizedFileURL
-        guard fileManager.fileExists(atPath: source.path) else {
+        guard FileManager.default.fileExists(atPath: source.path) else {
             throw FileSystemError.notFound(source.path)
         }
         if clean == source.lastPathComponent { return source }
 
         let destination = source.deletingLastPathComponent().appendingPathComponent(clean)
-        if fileManager.fileExists(atPath: destination.path) {
+        if FileManager.default.fileExists(atPath: destination.path) {
             // Permit a case-only rename on a case-insensitive volume. Other
             // collisions must be resolved by the user first.
             guard clean.caseInsensitiveCompare(source.lastPathComponent) == .orderedSame else {
@@ -313,12 +311,12 @@ public enum LocalFileSystem {
             let temporary = source.deletingLastPathComponent()
                 .appendingPathComponent(".aster-rename-\(UUID().uuidString)")
             do {
-                try fileManager.moveItem(at: source, to: temporary)
+                try FileManager.default.moveItem(at: source, to: temporary)
                 do {
-                    try fileManager.moveItem(at: temporary, to: destination)
+                    try FileManager.default.moveItem(at: temporary, to: destination)
                     return destination
                 } catch {
-                    try? fileManager.moveItem(at: temporary, to: source)
+                    try? FileManager.default.moveItem(at: temporary, to: source)
                     throw error
                 }
             } catch {
@@ -327,7 +325,7 @@ public enum LocalFileSystem {
         }
 
         do {
-            try fileManager.moveItem(at: source, to: destination)
+            try FileManager.default.moveItem(at: source, to: destination)
             return destination
         } catch {
             throw map(error, path: destination.path)
@@ -337,12 +335,12 @@ public enum LocalFileSystem {
     @discardableResult
     public static func duplicate(at url: URL, isDirectory: Bool) throws -> URL {
         let source = url.standardizedFileURL
-        guard fileManager.fileExists(atPath: source.path) else {
+        guard FileManager.default.fileExists(atPath: source.path) else {
             throw FileSystemError.notFound(source.path)
         }
         let destination = uniqueDestination(for: source, isDirectory: isDirectory)
         do {
-            try fileManager.copyItem(at: source, to: destination)
+            try FileManager.default.copyItem(at: source, to: destination)
             return destination
         } catch {
             throw map(error, path: destination.path)
@@ -353,13 +351,13 @@ public enum LocalFileSystem {
     @discardableResult
     public static func moveToTrash(at url: URL) throws -> URL? {
         let source = url.standardizedFileURL
-        guard fileManager.fileExists(atPath: source.path) else {
+        guard FileManager.default.fileExists(atPath: source.path) else {
             throw FileSystemError.notFound(source.path)
         }
         #if canImport(Darwin)
         var resulting: NSURL?
         do {
-            try fileManager.trashItem(at: source, resultingItemURL: &resulting)
+            try FileManager.default.trashItem(at: source, resultingItemURL: &resulting)
             return resulting as URL?
         } catch {
             throw map(error, path: source.path)
@@ -376,7 +374,7 @@ public enum LocalFileSystem {
             return capacity
         }
         #endif
-        if let attributes = try? fileManager.attributesOfFileSystem(forPath: url.path),
+        if let attributes = try? FileManager.default.attributesOfFileSystem(forPath: url.path),
            let free = attributes[.systemFreeSize] as? NSNumber {
             return free.int64Value
         }
