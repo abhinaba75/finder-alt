@@ -1298,12 +1298,24 @@ final class UIAuditRunner {
         let textDone = center.jobs.first(where: { $0.id == textJobID })
         let tiffDone = center.jobs.first(where: { $0.id == tiffJobID })
         let textOrderOK = textDone?.batchSources.map(\.lastPathComponent) == ["one.txt", "two.txt"]
-        let textContent = textDone?.outputURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        let textContent: String
+        if let url = textDone?.outputURL, let content = try? String(contentsOf: url, encoding: .utf8) {
+            textContent = content
+        } else {
+            textContent = ""
+        }
         let textJoinOK = textDone?.state == .succeeded && textOrderOK
             && textContent.contains("First text") && textContent.contains("Second text")
             && FileManager.default.fileExists(atPath: textDone?.outputURL.path ?? "")
         let tiffOrderOK = tiffDone?.batchSources.map(\.lastPathComponent) == ["alpha.png", "beta.png"]
-        let tiffSize = (tiffDone?.outputURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path) }?[.size] as? NSNumber)?.intValue ?? 0
+        let tiffSize: Int
+        if let url = tiffDone?.outputURL,
+           let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let size = (attributes[.size] as? NSNumber)?.intValue {
+            tiffSize = size
+        } else {
+            tiffSize = 0
+        }
         let tiffJoinOK = tiffDone?.state == .succeeded && tiffOrderOK && tiffSize > 0
         addRow(
             "batch.join.outputs",
@@ -1355,9 +1367,13 @@ final class UIAuditRunner {
         let editErrors = center.savePreset(customPreset)
         let editedPersisted = ConversionPresetStore(defaults: .standard).preset(id: "audit.preset")?.name == "Edited Audit Preset"
         let editedMenuTitle = center.menuPlan(for: [pngA])?.targets.first(where: { $0.presetID == "audit.preset" })?.title
-        var invalidPreset = customPreset
-        invalidPreset.id = "audit.bad"
-        invalidPreset.name = ""
+        let invalidPreset = ConversionPreset(
+            id: "audit.bad",
+            name: "",
+            sourceFamily: customPreset.sourceFamily,
+            targetFormatID: customPreset.targetFormatID,
+            outputRule: customPreset.outputRule
+        )
         let invalidErrors = center.savePreset(invalidPreset)
         let invalidRejected = !invalidErrors.isEmpty && center.presetStore.preset(id: "audit.bad") == nil
         center.deletePreset(id: "audit.preset")
@@ -1396,7 +1412,7 @@ final class UIAuditRunner {
         center.ruleStore.trashOriginalConfirmed = true
         center.prompts.resetRequests()
         center.prompts.responseProvider = { request in
-            if case .mergeOrder(let sources) = request { return .order(sources.reversed()) }
+            if case .mergeOrder(let sources) = request { return .order(Array(sources.reversed())) }
             if case .confirmOverwrite = request { return .confirm(false) }
             if case .confirmTrashOriginals = request { return .confirm(false) }
             return .canceled
@@ -1504,7 +1520,8 @@ final class UIAuditRunner {
             && importedPreset?.name == "Export Preset" && importedPreset?.quality == 0.65
         var invalidVersionError: Error?
         if let exportedData,
-           var object = try? JSONSerialization.jsonObject(with: exportedData) as? [String: Any] {
+           let raw = try? JSONSerialization.jsonObject(with: exportedData),
+           var object = raw as? [String: Any] {
             object["version"] = 99
             if let invalidData = try? JSONSerialization.data(withJSONObject: object) {
                 do {
@@ -1546,25 +1563,25 @@ final class UIAuditRunner {
             confirmTitles.append(title)
             return allowConfirm
         }
-        let overwriteRefused = dataPrefs.setCollisionPolicy(.overwrite)
-        let overwriteRefusedOK = !overwriteRefused
+        let prefOverwriteRefused = dataPrefs.setCollisionPolicy(.overwrite)
+        let prefOverwriteRefusedOK = !prefOverwriteRefused
             && dataPrefs.outputRule.collisionPolicy == .addNumber
             && !dataPrefs.overwriteConfirmed
             && confirmTitles.last?.contains("Overwrite") == true
         allowConfirm = true
-        let overwriteAccepted = dataPrefs.setCollisionPolicy(.overwrite)
-        let overwriteAcceptedOK = overwriteAccepted
+        let prefOverwriteAccepted = dataPrefs.setCollisionPolicy(.overwrite)
+        let prefOverwriteAcceptedOK = prefOverwriteAccepted
             && dataPrefs.outputRule.collisionPolicy == .overwrite
             && dataPrefs.overwriteConfirmed
         allowConfirm = false
-        let trashRefused = dataPrefs.setOriginalHandling(.moveOriginalToTrash)
-        let trashRefusedOK = !trashRefused
+        let prefTrashRefused = dataPrefs.setOriginalHandling(.moveOriginalToTrash)
+        let prefTrashRefusedOK = !prefTrashRefused
             && dataPrefs.outputRule.originalHandling == .keep
             && !dataPrefs.trashOriginalConfirmed
             && confirmTitles.last == "Move Originals to Trash?"
         allowConfirm = true
-        let trashAccepted = dataPrefs.setOriginalHandling(.moveOriginalToTrash)
-        let trashAcceptedOK = trashAccepted
+        let prefTrashAccepted = dataPrefs.setOriginalHandling(.moveOriginalToTrash)
+        let prefTrashAcceptedOK = prefTrashAccepted
             && dataPrefs.outputRule.originalHandling == .moveOriginalToTrash
             && dataPrefs.trashOriginalConfirmed
         dataPrefs.savePreset(customPreset)
@@ -1580,9 +1597,9 @@ final class UIAuditRunner {
             quality: nil
         )
         await settle(0.25)
-        let historyJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
-        let historyJobID = historyJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == historyJobID })?.state.isActive == false }
+        let dataHistoryJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
+        let dataHistoryJobID = dataHistoryJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == dataHistoryJobID })?.state.isActive == false }
         await settle(0.15)
         let historyBeforeClear = center.historyEntries.count
         dataPrefs.clearHistory()
@@ -1597,8 +1614,8 @@ final class UIAuditRunner {
             view: "filee",
             action: "From Filee settings methods choose overwrite and move-originals with confirmation Cancel then allow, Reset Presets and Clear History",
             expected: "First-use Cancel keeps settings, allow sets the flag and policy; Reset Presets restores built-ins; Clear History empties the history store and file",
-            observed: "overwrite=\(overwriteRefusedOK)/\(overwriteAcceptedOK) trash=\(trashRefusedOK)/\(trashAcceptedOK) presets=\(resetPresetsOK) history=\(historyBeforeClear)->\(center.historyEntries.count)/\(clearHistoryOK) titles=\(confirmTitles)",
-            passed: overwriteRefusedOK && overwriteAcceptedOK && trashRefusedOK && trashAcceptedOK && resetPresetsOK && clearHistoryOK,
+            observed: "overwrite=\(prefOverwriteRefusedOK)/\(prefOverwriteAcceptedOK) trash=\(prefTrashRefusedOK)/\(prefTrashAcceptedOK) presets=\(resetPresetsOK) history=\(historyBeforeClear)->\(center.historyEntries.count)/\(clearHistoryOK) titles=\(confirmTitles)",
+            passed: prefOverwriteRefusedOK && prefOverwriteAcceptedOK && prefTrashRefusedOK && prefTrashAcceptedOK && resetPresetsOK && clearHistoryOK,
             proof: "conversion-audit"
         )
 

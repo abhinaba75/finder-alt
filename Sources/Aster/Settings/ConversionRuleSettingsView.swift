@@ -309,7 +309,8 @@ struct PresetEditorView: View {
                 Section("Preset") {
                     TextField("Name", text: $preset.name)
                     Picker("Source family", selection: $preset.sourceFamily) {
-                        ForEach(ConversionPreset.knownSourceFamilies, id: \.key) { family in
+                        ForEach(0..<ConversionPreset.knownSourceFamilies.count, id: \.self) { index in
+                            let family = ConversionPreset.knownSourceFamilies[index]
                             Text(family.title).tag(family.key)
                         }
                     }
