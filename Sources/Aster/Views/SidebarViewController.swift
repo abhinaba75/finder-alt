@@ -45,10 +45,37 @@ final class SidebarOutlineView: NSOutlineView {
     var onDragEntered: ((NSDraggingInfo) -> NSDragOperation)?
     var onDragUpdated: ((NSDraggingInfo) -> NSDragOperation)?
     var onDragExited: (() -> Void)?
+    var onDragPrepare: ((NSDraggingInfo) -> Bool)?
     var onPerformDrag: ((NSDraggingInfo) -> Bool)?
+    var onDragConcluded: (() -> Void)?
+    /// Row that receives an accent border and tint while a drag hovers it.
+    var dropHighlightRow: Int? {
+        didSet {
+            guard oldValue != dropHighlightRow else { return }
+            if let oldValue, oldValue >= 0, oldValue < numberOfRows {
+                setNeedsDisplay(rect(ofRow: oldValue))
+            }
+            if let dropHighlightRow, dropHighlightRow >= 0, dropHighlightRow < numberOfRows {
+                setNeedsDisplay(rect(ofRow: dropHighlightRow))
+            }
+        }
+    }
     /// Called when the user clicks a row that was already highlighted, where
     /// no selection-change notification fires.
     var onSelectedRowClicked: ((Int) -> Void)?
+
+    override func drawRow(_ row: Int, clipRect: NSRect) {
+        super.drawRow(row, clipRect: clipRect)
+        guard row == dropHighlightRow else { return }
+        let rect = rect(ofRow: row).insetBy(dx: 6, dy: 1)
+        let fill = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        NSColor.controlAccentColor.withAlphaComponent(0.22).setFill()
+        fill.fill()
+        let stroke = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+        stroke.lineWidth = 1.5
+        NSColor.controlAccentColor.withAlphaComponent(0.95).setStroke()
+        stroke.stroke()
+    }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -77,11 +104,15 @@ final class SidebarOutlineView: NSOutlineView {
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        true
+        onDragPrepare?(sender) ?? false
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         onPerformDrag?(sender) ?? false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        onDragConcluded?()
     }
 }
 
@@ -93,11 +124,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     /// Validates a drop without side effects. Parameters: source URLs,
     /// destination folder URL, modifier, and whether the target is the Trash.
-    var onValidateDrop: (([URL], URL, DropModifier, Bool) -> NSDragOperation)?
+    var onValidateDrop: (([URL], URL, DropModifier, Bool) -> DropDecision)?
     /// Performs a validated drop. Same parameters as `onValidateDrop`.
     var onPerformDrop: (([URL], URL, DropModifier, Bool) -> Bool)?
 
     private let favoritesStore: FavoritesStore
+    private let dragFeedback: DragFeedbackPresenter
     private let effectView = NSVisualEffectView()
     private let scrollView = NSScrollView()
     private let outlineView = SidebarOutlineView()
@@ -108,8 +140,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private var cancellables = Set<AnyCancellable>()
     private var isProgrammaticSelection = false
 
-    init(favorites: FavoritesStore) {
+    init(favorites: FavoritesStore, dragFeedback: DragFeedbackPresenter) {
         self.favoritesStore = favorites
+        self.dragFeedback = dragFeedback
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -134,7 +167,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("sidebar"))
         column.width = 200
-        column.minWidth = 140
+        column.minWidth = 120
         column.resizingMask = .autoresizingMask
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
@@ -154,13 +187,23 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.delegate = self
         outlineView.setAccessibilityLabel("Sidebar")
         outlineView.autoresizingMask = [.width]
-        outlineView.registerForDraggedTypes([.fileURL])
+        outlineView.registerForDraggedTypes(DraggedFileURLs.registeredTypes)
+        outlineView.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        outlineView.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
         outlineView.draggingDestinationFeedbackStyle = .sourceList
 
         outlineView.onDragEntered = { [weak self] info in self?.handleDrag(info, entered: true) ?? [] }
         outlineView.onDragUpdated = { [weak self] info in self?.handleDrag(info, entered: false) ?? [] }
-        outlineView.onDragExited = { [weak self] in self?.clearDropFeedback() }
+        outlineView.onDragExited = { [weak self] in
+            self?.clearDropFeedback()
+            self?.dragFeedback.hide()
+        }
+        outlineView.onDragPrepare = { [weak self] info in self?.prepareDrop(info) ?? false }
         outlineView.onPerformDrag = { [weak self] info in self?.performDrop(info) ?? false }
+        outlineView.onDragConcluded = { [weak self] in
+            self?.clearDropFeedback()
+            self?.dragFeedback.hide()
+        }
         outlineView.onSelectedRowClicked = { [weak self] row in
             guard let self, let node = self.outlineView.item(atRow: row) as? SidebarNode else { return }
             self.open(node)
@@ -393,12 +436,27 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         label.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(label)
         cell.textField = label
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 10),
             label.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -6),
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
         return cell
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard let node = item as? SidebarNode else { return nil }
+        switch node.kind {
+        case .favorite, .volume, .iCloud:
+            guard let url = node.url,
+                  url.pathExtension.lowercased() != "app",
+                  FileManager.default.fileExists(atPath: url.path) else { return nil }
+            return url as NSURL
+        case .trash, .recents, .tag, .section:
+            return nil
+        }
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
@@ -444,9 +502,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private func draggedURLs(from info: NSDraggingInfo) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        let objects = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
-        return (objects ?? []).map(\.standardizedFileURL)
+        DraggedFileURLs.read(from: info.draggingPasteboard)
     }
 
     private func currentDropModifier() -> DropModifier {
@@ -456,34 +512,101 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return .none
     }
 
+    private func rejectionMessage(for info: NSDraggingInfo) -> String {
+        let urls = draggedURLs(from: info)
+        if urls.isEmpty { return "Nothing to drop" }
+        guard let target = dropdownTarget(for: info) else {
+            return "Drop items on a folder, a favourite or the Trash"
+        }
+        switch target.node.kind {
+        case .section:
+            return "Drop items on a folder, a favourite or the Trash"
+        case .recents:
+            return "Recents is a saved view. Drop items on a folder instead"
+        case .tag:
+            return "Tags are saved views. Drop items on a folder instead"
+        case .favorite, .volume, .iCloud:
+            return "This sidebar item cannot receive drops"
+        case .trash:
+            return "Nothing to move to the Trash"
+        }
+    }
+
     private func handleDrag(_ info: NSDraggingInfo, entered: Bool) -> NSDragOperation {
         let urls = draggedURLs(from: info)
         guard !urls.isEmpty, let target = dropdownTarget(for: info), let destination = dropDestination(for: target.node) else {
             clearDropFeedback()
+            if let window = outlineView.window {
+                dragFeedback.show(
+                    message: rejectionMessage(for: info),
+                    allowed: false,
+                    at: info.draggingLocation,
+                    in: window
+                )
+            }
             return []
         }
         let modifier = currentDropModifier()
-        let operation = onValidateDrop?(urls, destination.url, modifier, destination.isTrash) ?? []
-        if operation.isEmpty {
-            clearDropFeedback()
-        } else {
-            outlineView.setDropRow(target.row, dropOperation: .on)
+        let decision = dropDecision(onRow: target.row, urls: urls, destination: destination, modifier: modifier)
+        if let window = outlineView.window {
+            return presentDropFeedback(decision, row: target.row, at: info.draggingLocation, window: window)
         }
-        return operation
+        outlineView.dropHighlightRow = decision.isAllowed && !decision.operation.isEmpty ? target.row : nil
+        return decision.operation
+    }
+
+    private func dropDecision(
+        onRow row: Int,
+        urls: [URL],
+        destination: (url: URL, isTrash: Bool),
+        modifier: DropModifier
+    ) -> DropDecision {
+        onValidateDrop?(urls, destination.url, modifier, destination.isTrash)
+            ?? DropDecision.rejected("Nothing to drop")
+    }
+
+    /// Updates the row highlight and floating label from one decision. Shared
+    /// by AppKit drag callbacks and the UI audit so both take the same path.
+    @discardableResult
+    private func presentDropFeedback(_ decision: DropDecision, row: Int?, at point: NSPoint, window: NSWindow) -> NSDragOperation {
+        if decision.isAllowed, !decision.operation.isEmpty {
+            outlineView.dropHighlightRow = row
+            dragFeedback.show(message: decision.message, allowed: true, at: point, in: window)
+        } else {
+            outlineView.dropHighlightRow = nil
+            dragFeedback.show(message: decision.message, allowed: false, at: point, in: window)
+        }
+        return decision.operation
+    }
+
+    private func prepareDrop(_ info: NSDraggingInfo) -> Bool {
+        prepareDrop(onRow: dropdownTarget(for: info)?.row, urls: draggedURLs(from: info), modifier: currentDropModifier())
+    }
+
+    private func prepareDrop(onRow row: Int?, urls: [URL], modifier: DropModifier) -> Bool {
+        guard !urls.isEmpty,
+              let row,
+              let node = outlineView.item(atRow: row) as? SidebarNode,
+              let destination = dropDestination(for: node) else { return false }
+        let decision = dropDecision(onRow: row, urls: urls, destination: destination, modifier: modifier)
+        return decision.isAllowed && !decision.operation.isEmpty
     }
 
     private func performDrop(_ info: NSDraggingInfo) -> Bool {
+        performDrop(onRow: dropdownTarget(for: info)?.row, urls: draggedURLs(from: info), modifier: currentDropModifier())
+    }
+
+    private func performDrop(onRow row: Int?, urls: [URL], modifier: DropModifier) -> Bool {
+        let node = row.flatMap { outlineView.item(atRow: $0) as? SidebarNode }
+        let destination = node.flatMap { dropDestination(for: $0) }
         clearDropFeedback()
-        let urls = draggedURLs(from: info)
-        guard !urls.isEmpty, let target = dropdownTarget(for: info), let destination = dropDestination(for: target.node) else {
-            return false
-        }
-        let modifier = currentDropModifier()
+        dragFeedback.hide()
+        guard !urls.isEmpty, let destination else { return false }
         return onPerformDrop?(urls, destination.url, modifier, destination.isTrash) ?? false
     }
 
     private func clearDropFeedback() {
-        outlineView.setDropRow(-1, dropOperation: .on)
+        outlineView.dropHighlightRow = nil
     }
 
     // MARK: Context menu
@@ -552,5 +675,84 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     @objc private func showTagClicked(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }
         onShowTag?(name)
+    }
+}
+
+extension SidebarViewController {
+    func auditRow(matching url: URL, trash: Bool = false) -> Int? {
+        let targetPath = url.standardizedFileURL.path
+        for row in 0..<outlineView.numberOfRows {
+            guard let node = outlineView.item(atRow: row) as? SidebarNode else { continue }
+            if trash {
+                if case .trash = node.kind { return row }
+            } else if let nodeURL = node.url, nodeURL.standardizedFileURL.path == targetPath {
+                return row
+            }
+        }
+        return nil
+    }
+
+    func auditRowCenterInWindow(_ row: Int) -> NSPoint? {
+        guard row >= 0, row < outlineView.numberOfRows else { return nil }
+        outlineView.scrollRowToVisible(row)
+        outlineView.layoutSubtreeIfNeeded()
+        let rect = outlineView.rect(ofRow: row)
+        return outlineView.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+    }
+
+    func auditHoverDrop(
+        onRow row: Int,
+        urls: [URL],
+        at windowPoint: NSPoint,
+        modifier: DropModifier = .none
+    ) -> DropDecision {
+        guard let node = outlineView.item(atRow: row) as? SidebarNode, let destination = dropDestination(for: node) else {
+            let decision = DropDecision.rejected("This sidebar item cannot receive drops")
+            if let window = outlineView.window {
+                _ = presentDropFeedback(decision, row: nil, at: windowPoint, window: window)
+            } else {
+                clearDropFeedback()
+            }
+            return decision
+        }
+        let decision = dropDecision(onRow: row, urls: urls, destination: destination, modifier: modifier)
+        if let window = outlineView.window {
+            _ = presentDropFeedback(decision, row: row, at: windowPoint, window: window)
+        } else if decision.isAllowed, !decision.operation.isEmpty {
+            outlineView.dropHighlightRow = row
+        } else {
+            outlineView.dropHighlightRow = nil
+        }
+        return decision
+    }
+
+    func auditPrepareDrop(onRow row: Int, urls: [URL], modifier: DropModifier = .none) -> Bool {
+        prepareDrop(onRow: row, urls: urls, modifier: modifier)
+    }
+
+    func auditPerformDrop(onRow row: Int, urls: [URL], modifier: DropModifier = .none) -> Bool {
+        performDrop(onRow: row, urls: urls, modifier: modifier)
+    }
+
+    func auditClearDropFeedback() {
+        clearDropFeedback()
+        dragFeedback.hide()
+    }
+
+    func auditHighlightedRow() -> Int? {
+        outlineView.dropHighlightRow
+    }
+
+    func auditRowCount() -> Int {
+        outlineView.numberOfRows
+    }
+
+    func auditRowTitle(_ row: Int) -> String? {
+        (outlineView.item(atRow: row) as? SidebarNode)?.title
+    }
+
+    func auditIsSidebarDropSource(_ row: Int) -> Bool {
+        guard let node = outlineView.item(atRow: row) as? SidebarNode else { return false }
+        return outlineView(self.outlineView, pasteboardWriterForItem: node) != nil
     }
 }

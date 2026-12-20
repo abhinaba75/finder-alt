@@ -21,6 +21,7 @@ final class PreviewPaneViewController: NSViewController {
     private var quickLookView: QLPreviewView?
     private var currentPreviewURL: URL?
     private var currentItems: [FileItem] = []
+    private let isAuditMode = CommandLine.arguments.contains("--ui-audit")
 
     override func loadView() {
         let root = NSView()
@@ -30,6 +31,8 @@ final class PreviewPaneViewController: NSViewController {
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
         headerLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         headerLabel.textColor = .secondaryLabelColor
+        headerLabel.lineBreakMode = .byTruncatingTail
+        headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         root.addSubview(headerLabel)
 
         previewContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -45,44 +48,55 @@ final class PreviewPaneViewController: NSViewController {
         placeholderIcon.imageScaling = .scaleProportionallyUpOrDown
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         placeholderLabel.alignment = .center
-        placeholderLabel.font = .systemFont(ofSize: 13)
+        placeholderLabel.font = .systemFont(ofSize: 12)
         placeholderLabel.textColor = .secondaryLabelColor
-        placeholderLabel.lineBreakMode = .byWordWrapping
-        placeholderLabel.maximumNumberOfLines = 3
+        placeholderLabel.lineBreakMode = .byTruncatingTail
+        placeholderLabel.maximumNumberOfLines = 2
         placeholderLabel.cell?.wraps = true
+        placeholderLabel.cell?.truncatesLastVisibleLine = true
+        placeholderLabel.preferredMaxLayoutWidth = 240
+        placeholderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        placeholderLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         placeholderView.addSubview(placeholderIcon)
         placeholderView.addSubview(placeholderLabel)
 
-        if let qlView = QLPreviewView(frame: NSRect(x: 0, y: 0, width: 280, height: 300), style: .normal) {
-            qlView.translatesAutoresizingMaskIntoConstraints = false
-            previewContainer.addSubview(qlView)
-            NSLayoutConstraint.activate([
-                qlView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
-                qlView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
-                qlView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
-                qlView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor)
-            ])
+        if !isAuditMode, let qlView = makeQuickLookView() {
             qlView.isHidden = true
-            quickLookView = qlView
         }
 
         metadataStack.translatesAutoresizingMaskIntoConstraints = false
         metadataStack.orientation = .vertical
         metadataStack.alignment = .leading
-        metadataStack.spacing = 4
-        nameLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-        nameLabel.lineBreakMode = .byTruncatingMiddle
+        metadataStack.spacing = 3
+        nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.maximumNumberOfLines = 2
         nameLabel.cell?.wraps = true
+        nameLabel.cell?.truncatesLastVisibleLine = true
+        nameLabel.cell?.isScrollable = false
+        nameLabel.preferredMaxLayoutWidth = 240
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         for label in [kindLabel, sizeLabel, modifiedLabel, tagsLabel, pathLabel] {
             label.font = .systemFont(ofSize: 11)
             label.textColor = .secondaryLabelColor
-            label.maximumNumberOfLines = 2
-            label.lineBreakMode = .byWordWrapping
-            label.cell?.wraps = true
+            label.maximumNumberOfLines = 1
+            label.lineBreakMode = .byTruncatingTail
+            label.cell?.usesSingleLineMode = true
+            label.cell?.wraps = false
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         }
         pathLabel.lineBreakMode = .byTruncatingMiddle
-        [nameLabel, kindLabel, sizeLabel, modifiedLabel, tagsLabel, pathLabel].forEach { metadataStack.addArrangedSubview($0) }
+        pathLabel.maximumNumberOfLines = 2
+        pathLabel.cell?.usesSingleLineMode = false
+        pathLabel.cell?.wraps = true
+        pathLabel.cell?.truncatesLastVisibleLine = true
+        pathLabel.preferredMaxLayoutWidth = 240
+        [nameLabel, kindLabel, sizeLabel, modifiedLabel, tagsLabel, pathLabel].forEach {
+            metadataStack.addArrangedSubview($0)
+            $0.widthAnchor.constraint(lessThanOrEqualTo: metadataStack.widthAnchor).isActive = true
+        }
         root.addSubview(metadataStack)
 
         NSLayoutConstraint.activate([
@@ -93,26 +107,46 @@ final class PreviewPaneViewController: NSViewController {
             previewContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             previewContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
             previewContainer.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 8),
-            previewContainer.bottomAnchor.constraint(equalTo: metadataStack.topAnchor, constant: -10),
+            previewContainer.bottomAnchor.constraint(equalTo: metadataStack.topAnchor, constant: -8),
 
             placeholderView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
             placeholderView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
             placeholderView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
             placeholderView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
             placeholderIcon.centerXAnchor.constraint(equalTo: placeholderView.centerXAnchor),
-            placeholderIcon.centerYAnchor.constraint(equalTo: placeholderView.centerYAnchor, constant: -14),
-            placeholderIcon.widthAnchor.constraint(equalToConstant: 112),
-            placeholderIcon.heightAnchor.constraint(equalToConstant: 112),
-            placeholderLabel.topAnchor.constraint(equalTo: placeholderIcon.bottomAnchor, constant: 10),
-            placeholderLabel.leadingAnchor.constraint(equalTo: placeholderView.leadingAnchor, constant: 12),
-            placeholderLabel.trailingAnchor.constraint(equalTo: placeholderView.trailingAnchor, constant: -12),
+            placeholderIcon.widthAnchor.constraint(equalToConstant: 92),
+            placeholderIcon.heightAnchor.constraint(equalToConstant: 92),
+            placeholderLabel.topAnchor.constraint(equalTo: placeholderIcon.bottomAnchor, constant: 8),
+            placeholderLabel.leadingAnchor.constraint(equalTo: placeholderView.leadingAnchor, constant: 10),
+            placeholderLabel.trailingAnchor.constraint(equalTo: placeholderView.trailingAnchor, constant: -10),
+            placeholderLabel.bottomAnchor.constraint(lessThanOrEqualTo: placeholderView.bottomAnchor, constant: -6),
 
-            metadataStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-            metadataStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
-            metadataStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12)
+            metadataStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            metadataStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            metadataStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10)
         ])
+        let placeholderCenterY = placeholderIcon.centerYAnchor.constraint(equalTo: placeholderView.centerYAnchor, constant: -10)
+        placeholderCenterY.priority = NSLayoutConstraint.Priority(750)
+        placeholderCenterY.isActive = true
+        let iconTop = placeholderIcon.topAnchor.constraint(greaterThanOrEqualTo: placeholderView.topAnchor, constant: 6)
+        iconTop.priority = NSLayoutConstraint.Priority(999)
+        iconTop.isActive = true
+        let metadataTop = metadataStack.topAnchor.constraint(greaterThanOrEqualTo: root.topAnchor, constant: 44)
+        metadataTop.priority = NSLayoutConstraint.Priority(999)
+        metadataTop.isActive = true
+        let previewMinimum = previewContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 72)
+        previewMinimum.priority = NSLayoutConstraint.Priority(750)
+        previewMinimum.isActive = true
 
         update(selection: [], currentFolder: nil)
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let width = max(120, view.bounds.width - 44)
+        placeholderLabel.preferredMaxLayoutWidth = width
+        nameLabel.preferredMaxLayoutWidth = width
+        pathLabel.preferredMaxLayoutWidth = width
     }
 
     func update(selection: [FileItem], currentFolder: URL?) {
@@ -163,7 +197,7 @@ final class PreviewPaneViewController: NSViewController {
         placeholderLabel.stringValue = item.name
 
         let previewIsVisible = view.window != nil && !view.isHiddenOrHasHiddenAncestor
-        if !item.isDirectory, let qlView = quickLookView, previewIsVisible {
+        if !isAuditMode, !item.isDirectory, previewIsVisible, let qlView = makeQuickLookView() {
             placeholderView.isHidden = true
             qlView.isHidden = false
             if currentPreviewURL != item.url {
@@ -177,6 +211,28 @@ final class PreviewPaneViewController: NSViewController {
         }
     }
 
+    /// Creates the Quick Look view on demand. A closed QLPreviewView can be
+    /// left in a deactivated state by Quick Look; setting a new preview item on
+    /// that instance trips a framework assertion. Closing therefore discards
+    /// the view and the next preview starts with a fresh one.
+    private func makeQuickLookView() -> QLPreviewView? {
+        if let quickLookView { return quickLookView }
+        guard let qlView = QLPreviewView(frame: NSRect(x: 0, y: 0, width: 280, height: 300), style: .normal) else {
+            return nil
+        }
+        qlView.translatesAutoresizingMaskIntoConstraints = false
+        previewContainer.addSubview(qlView, positioned: .below, relativeTo: placeholderView)
+        NSLayoutConstraint.activate([
+            qlView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
+            qlView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
+            qlView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
+            qlView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor)
+        ])
+        qlView.isHidden = true
+        quickLookView = qlView
+        return qlView
+    }
+
     /// QLPreviewView only tolerates close() after it has an active preview
     /// item. Closing an untouched view trips a Quick Look assertion.
     private func closePreviewIfNeeded() {
@@ -184,7 +240,8 @@ final class PreviewPaneViewController: NSViewController {
             if currentPreviewURL != nil {
                 qlView.close()
             }
-            qlView.isHidden = true
+            qlView.removeFromSuperview()
+            quickLookView = nil
         }
         currentPreviewURL = nil
     }

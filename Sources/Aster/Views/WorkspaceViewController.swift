@@ -20,6 +20,8 @@ final class BrowserSplitViewController: NSSplitViewController {
     private var balanceGeneration = 0
     private var preferredPreviewWidth: CGFloat = 300
     private var pendingPreviewVisibility: Bool?
+    private var wantsPreviewVisible = false
+    private var lastLayoutWidth: CGFloat = 0
 
     init(left: FilePaneViewController, right: FilePaneViewController, preview: PreviewPaneViewController) {
         self.leftPane = left
@@ -38,18 +40,21 @@ final class BrowserSplitViewController: NSSplitViewController {
         splitView.dividerStyle = .thin
         splitView.autosaveName = nil
 
+        // The minimum thickness values are deliberately below the final
+        // LayoutMath minimums. They only absorb transient sizes during a fast
+        // window resize, before the preview collapses and panes rebalance.
         leftItem = NSSplitViewItem(viewController: leftPane)
-        leftItem.minimumThickness = 250
+        leftItem.minimumThickness = 40
         leftItem.holdingPriority = NSLayoutConstraint.Priority(250)
         leftItem.canCollapse = false
 
         rightItem = NSSplitViewItem(viewController: rightPane)
-        rightItem.minimumThickness = 250
+        rightItem.minimumThickness = 40
         rightItem.holdingPriority = NSLayoutConstraint.Priority(250)
         rightItem.canCollapse = false
 
         previewItem = NSSplitViewItem(viewController: previewPane)
-        previewItem.minimumThickness = 240
+        previewItem.minimumThickness = 120
         previewItem.maximumThickness = 400
         previewItem.holdingPriority = NSLayoutConstraint.Priority(260)
         previewItem.canCollapse = true
@@ -65,7 +70,8 @@ final class BrowserSplitViewController: NSSplitViewController {
 
         if let pending = pendingPreviewVisibility {
             pendingPreviewVisibility = nil
-            previewItem.isCollapsed = !pending
+            wantsPreviewVisible = pending
+            updateLayout(forBrowserWidth: splitView.bounds.width)
             if pending {
                 DispatchQueue.main.async { [weak self] in
                     self?.userAdjustedPanes = false
@@ -84,28 +90,46 @@ final class BrowserSplitViewController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        if !userAdjustedPanes && !isBalancing {
-            balancePanes()
-        }
+        updateLayout(forBrowserWidth: splitView.bounds.width)
     }
 
     func setPreviewVisible(_ visible: Bool) {
+        wantsPreviewVisible = visible
         guard isViewLoaded else {
             pendingPreviewVisibility = visible
             return
         }
-        let collapsed = previewItem.isCollapsed
-        if visible == !collapsed { return }
-        if visible {
-            previewItem.isCollapsed = false
+        updatePreviewVisibility(forBrowserWidth: splitView.bounds.width)
+        if visible && !previewItem.isCollapsed {
             userAdjustedPanes = false
             DispatchQueue.main.async { [weak self] in
                 self?.balancePanes()
             }
         } else {
-            previewItem.isCollapsed = true
             userAdjustedPanes = false
             balancePanes()
+        }
+    }
+
+    /// Updates preview visibility for the available browser width. The preview
+    /// collapses automatically when it would squeeze either file pane.
+    func updateLayout(forBrowserWidth width: CGFloat) {
+        guard isViewLoaded, previewItem != nil else { return }
+        lastLayoutWidth = width
+        updatePreviewVisibility(forBrowserWidth: width)
+        if !userAdjustedPanes && !isBalancing {
+            balancePanes()
+        }
+    }
+
+    private func updatePreviewVisibility(forBrowserWidth width: CGFloat) {
+        guard previewItem != nil else { return }
+        let canShow = wantsPreviewVisible
+            && LayoutMath.previewWidth(browserWidth: Double(width), preferred: Double(preferredPreviewWidth)) != nil
+        let targetCollapsed = !canShow
+        if previewItem.isCollapsed != targetCollapsed {
+            previewItem.isCollapsed = targetCollapsed
+            if canShow { userAdjustedPanes = false }
         }
     }
 
@@ -114,6 +138,7 @@ final class BrowserSplitViewController: NSSplitViewController {
     func rebalancePanes() {
         userAdjustedPanes = false
         guard isViewLoaded else { return }
+        updatePreviewVisibility(forBrowserWidth: splitView.bounds.width)
         balancePanes()
     }
 
@@ -126,12 +151,12 @@ final class BrowserSplitViewController: NSSplitViewController {
 
         let total = splitView.bounds.width
         let previewWidth: CGFloat
-        if previewVisible {
-            let current = arranged.last?.frame.width ?? 0
-            if current >= 220 && abs(current - preferredPreviewWidth) > 1 {
-                preferredPreviewWidth = min(400, max(240, current))
-            }
-            previewWidth = current > 1 ? min(400, max(240, current)) : preferredPreviewWidth
+        if previewVisible,
+           let fitted = LayoutMath.previewWidth(
+               browserWidth: Double(total),
+               preferred: Double(preferredPreviewWidth)
+           ) {
+            previewWidth = CGFloat(fitted)
         } else {
             previewWidth = 0
         }
@@ -149,6 +174,10 @@ final class BrowserSplitViewController: NSSplitViewController {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.balanceGeneration == generation else { return }
             self.isBalancing = false
+            let width = self.splitView.bounds.width
+            if abs(width - self.lastLayoutWidth) > 0.5 {
+                self.updateLayout(forBrowserWidth: width)
+            }
         }
     }
 
@@ -156,16 +185,13 @@ final class BrowserSplitViewController: NSSplitViewController {
         guard !isBalancing else { return }
         let arranged = splitView.arrangedSubviews
         guard !previewItem.isCollapsed, arranged.count >= 3 else { return }
-        let previewWidth = arranged[arranged.count - 1].frame.width
-        if previewWidth >= 230 && previewWidth <= 410 {
-            preferredPreviewWidth = previewWidth
-            // If the user dragged the preview divider, the panes may no longer
-            // be equal; keep their new balance instead of snapping back.
-            let leftWidth = leftPane.view.frame.width
-            let rightWidth = rightPane.view.frame.width
-            if abs(leftWidth - rightWidth) > 36 {
-                userAdjustedPanes = true
-            }
+        // A divider drag shows up as unequal file panes. Programmatic
+        // balancing keeps the panes equal and must not overwrite the saved
+        // preview width.
+        let leftWidth = leftPane.view.frame.width
+        let rightWidth = rightPane.view.frame.width
+        if abs(leftWidth - rightWidth) > 36 {
+            userAdjustedPanes = true
         }
     }
 }
@@ -190,6 +216,8 @@ final class WorkspaceViewController: NSSplitViewController {
     private var cancellables = Set<AnyCancellable>()
     private var didApplyInitialLayout = false
     private var isApplyingSidebarWidth = false
+    private var lastSidebarRequestWidth: CGFloat = -1
+    private var lastSidebarRequestWindowWidth: CGFloat = -1
     private var sidebarObserverGeneration = 0
 
     init(initialURL: URL, context: AppContext) {
@@ -206,7 +234,7 @@ final class WorkspaceViewController: NSSplitViewController {
         let rightModel = makeModel(initialURL)
         self.leftPane = FilePaneViewController(model: leftModel, context: context, title: "Left Pane")
         self.rightPane = FilePaneViewController(model: rightModel, context: context, title: "Right Pane")
-        self.sidebarController = SidebarViewController(favorites: context.favorites)
+        self.sidebarController = SidebarViewController(favorites: context.favorites, dragFeedback: context.dragFeedback)
         self.previewController = PreviewPaneViewController()
         self.browserController = BrowserSplitViewController(left: leftPane, right: rightPane, preview: previewController)
         self.activePane = leftPane
@@ -223,14 +251,17 @@ final class WorkspaceViewController: NSSplitViewController {
         splitView.dividerStyle = .thin
         splitView.autosaveName = nil
 
+        // Final sidebar and browser widths are enforced by LayoutMath. Lower
+        // split-view item minimums let the window resize through intermediate
+        // widths without an Auto Layout conflict before the adaptive pass.
         sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarController)
-        sidebarItem.minimumThickness = 190
+        sidebarItem.minimumThickness = 100
         sidebarItem.maximumThickness = 320
         sidebarItem.canCollapse = true
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(270)
 
         browserItem = NSSplitViewItem(viewController: browserController)
-        browserItem.minimumThickness = 520
+        browserItem.minimumThickness = 120
         browserItem.holdingPriority = NSLayoutConstraint.Priority(200)
         browserItem.canCollapse = false
 
@@ -256,7 +287,7 @@ final class WorkspaceViewController: NSSplitViewController {
         super.viewDidAppear()
         guard !didApplyInitialLayout else { return }
         didApplyInitialLayout = true
-        applySidebarWidth(animated: false)
+        applySidebarWidth(targetSidebarWidth(), animated: false)
         DispatchQueue.main.async { [weak self] in
             self?.browserController.rebalancePanes()
             self?.updateChromeForActivePane()
@@ -265,13 +296,41 @@ final class WorkspaceViewController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        if !didApplyInitialLayout { return }
-        let width = sidebarController.view.frame.width
-        if !sidebarItem.isCollapsed, !isApplyingSidebarWidth, width >= 190, width <= 320 {
-            let rounded = Double(width.rounded())
-            if abs(context.settings.sidebarWidth - rounded) >= 1 {
+        guard didApplyInitialLayout else { return }
+        applyAdaptiveLayout()
+    }
+
+    private func targetSidebarWidth() -> CGFloat {
+        let total = splitView.bounds.width
+        let preferred = min(320, max(190, context.settings.sidebarWidth))
+        let width = LayoutMath.sidebarWidth(windowWidth: Double(total), preferred: preferred)
+        return CGFloat(width)
+    }
+
+    private func applyAdaptiveLayout() {
+        guard isViewLoaded, sidebarItem != nil, splitView.bounds.width > 0 else { return }
+        let total = splitView.bounds.width
+        if abs(total - lastSidebarRequestWindowWidth) > 0.5 {
+            lastSidebarRequestWindowWidth = total
+            lastSidebarRequestWidth = -1
+        }
+        let currentWidth = sidebarController.view.frame.width
+        // Persist a user-dragged sidebar width only when the window has enough
+        // room for the normal 190-320 range. Compact widths are temporary.
+        if total >= 720, !sidebarItem.isCollapsed, !isApplyingSidebarWidth {
+            let rounded = Double(currentWidth.rounded())
+            if rounded >= 190, rounded <= 320, abs(context.settings.sidebarWidth - rounded) >= 1 {
                 context.settings.sidebarWidth = rounded
             }
+        }
+        guard !sidebarItem.isCollapsed, !isApplyingSidebarWidth else { return }
+        let target = targetSidebarWidth()
+        // If the split view clamps a request (for example at a compact width),
+        // do not retry the same target on every layout pass. Retrying creates
+        // a feedback loop with the browser rebalance.
+        if abs(currentWidth - target) > 1, abs(lastSidebarRequestWidth - target) > 0.5 {
+            lastSidebarRequestWidth = target
+            applySidebarWidth(target, animated: false)
         }
     }
 
@@ -318,7 +377,8 @@ final class WorkspaceViewController: NSSplitViewController {
             self?.showTag(tag)
         }
         sidebarController.onValidateDrop = { [weak self] urls, destination, modifier, toTrash in
-            self?.activePane.validateDrop(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash) ?? []
+            self?.activePane.dropDecision(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash)
+                ?? .rejected("This window is not ready for drops.")
         }
         sidebarController.onPerformDrop = { [weak self] urls, destination, modifier, toTrash in
             self?.activePane.performDrop(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash) ?? false
@@ -507,9 +567,10 @@ final class WorkspaceViewController: NSSplitViewController {
         guard let sidebarItem else { return }
         if sidebarItem.isCollapsed {
             sidebarItem.isCollapsed = false
+            applySidebarWidth(targetSidebarWidth(), animated: false)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.applySidebarWidth(animated: false)
+                self.applySidebarWidth(self.targetSidebarWidth(), animated: false)
                 self.browserController.rebalancePanes()
                 self.onSidebarVisibilityChanged?()
             }
@@ -527,9 +588,9 @@ final class WorkspaceViewController: NSSplitViewController {
         context.settings.showPreviewPane.toggle()
     }
 
-    private func applySidebarWidth(animated: Bool) {
+    private func applySidebarWidth(_ width: CGFloat, animated: Bool) {
         guard isViewLoaded, !sidebarItem.isCollapsed else { return }
-        let target = min(320, max(190, CGFloat(context.settings.sidebarWidth)))
+        let target = min(320, max(140, width))
         isApplyingSidebarWidth = true
         splitView.setPosition(target, ofDividerAt: 0)
         sidebarObserverGeneration += 1
@@ -537,6 +598,8 @@ final class WorkspaceViewController: NSSplitViewController {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.sidebarObserverGeneration == generation else { return }
             self.isApplyingSidebarWidth = false
+            self.applyAdaptiveLayout()
+            self.browserController.rebalancePanes()
         }
         _ = animated
     }
@@ -555,7 +618,54 @@ extension BrowserSplitViewController {
     /// Rebalances the panes when the enclosing workspace changed width and the
     /// user has not chosen a custom split.
     func rebalancePanesIfNeeded() {
-        guard isViewLoaded, !userAdjustedPanes, !isBalancing else { return }
-        balancePanes()
+        guard isViewLoaded, !isBalancing else { return }
+        updateLayout(forBrowserWidth: splitView.bounds.width)
+    }
+
+    var auditPreviewIsCollapsed: Bool {
+        previewItem?.isCollapsed ?? true
+    }
+}
+
+extension WorkspaceViewController {
+    func auditSetSidebar(width: Double, collapsed: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            sidebarItem.isCollapsed = collapsed
+        }
+        if !collapsed {
+            context.settings.sidebarWidth = min(320, max(190, width))
+            applySidebarWidth(targetSidebarWidth(), animated: false)
+        } else {
+            browserController.rebalancePanes()
+        }
+    }
+
+    func auditSidebarWidth() -> CGFloat {
+        sidebarItem.isCollapsed ? 0 : sidebarController.view.frame.width
+    }
+
+    func auditPreviewCollapsed() -> Bool {
+        browserController.auditPreviewIsCollapsed
+    }
+
+    func auditSetPreviewVisible(_ visible: Bool) {
+        context.settings.showPreviewPane = visible
+        browserController.setPreviewVisible(visible)
+    }
+
+    func auditSelectPane(_ pane: FilePaneViewController) {
+        setActivePane(pane)
+    }
+
+    func auditPaneFrames() -> (left: NSRect, right: NSRect, browser: NSRect, sidebar: NSRect, preview: NSRect) {
+        (
+            leftPane.view.frame,
+            rightPane.view.frame,
+            browserController.view.frame,
+            sidebarController.view.frame,
+            previewController.view.frame
+        )
     }
 }

@@ -13,6 +13,18 @@ private extension NSToolbarItem.Identifier {
     static let asterSearch = NSToolbarItem.Identifier("Aster.Search")
 }
 
+/// Workspace window. In `--ui-audit` mode AppKit's screen constraint is
+/// bypassed so CI can lay out and capture 1280 and 1600 point windows on a
+/// smaller runner display.
+final class AsterWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        if CommandLine.arguments.contains("--ui-audit") {
+            return frameRect
+        }
+        return super.constrainFrameRect(frameRect, to: screen)
+    }
+}
+
 @MainActor
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, NSMenuItemValidation, NSSearchFieldDelegate {
     let workspace: WorkspaceViewController
@@ -22,7 +34,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var sidebarItem: NSToolbarItem?
     private var backItem: NSToolbarItem?
     private var forwardItem: NSToolbarItem?
-    private var viewModeControl: NSSegmentedControl?
+    private var viewModeItem: NSMenuToolbarItem?
     private var sortItem: NSMenuToolbarItem?
     private var searchItem: NSSearchToolbarItem?
     private let pathBar = PathBarView(frame: .zero)
@@ -35,14 +47,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         self.coordinator = coordinator
         self.workspace = WorkspaceViewController(initialURL: initialURL, context: coordinator.context)
 
-        let window = NSWindow(
+        let window = AsterWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1240, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Aster"
-        window.minSize = NSSize(width: 940, height: 600)
+        window.minSize = NSSize(width: 390, height: 480)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .automatic
         window.tabbingIdentifier = "Aster.Workspace"
@@ -93,9 +105,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     /// is room. The panes split whatever width is available.
     private func fitWindowToScreen(_ window: NSWindow) {
         let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first
-        guard let visible = screen?.visibleFrame else { return }
-        let width = min(1280, max(940, visible.width - 16))
-        let height = min(800, max(600, visible.height - 8))
+        guard         let visible = screen?.visibleFrame else { return }
+        let width = min(1280, max(390, visible.width - 16))
+        let height = min(800, max(480, visible.height - 8))
         let frame = NSRect(
             x: visible.midX - width / 2,
             y: visible.midY - height / 2,
@@ -127,14 +139,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     private func installPathBar() {
         guard let window else { return }
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 42))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 36))
         container.autoresizingMask = [.width]
         container.addSubview(pathBar)
         NSLayoutConstraint.activate([
-            pathBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            pathBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            pathBar.topAnchor.constraint(equalTo: container.topAnchor, constant: 4),
-            pathBar.heightAnchor.constraint(equalToConstant: 30)
+            pathBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            pathBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+            pathBar.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
+            pathBar.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -2)
         ])
         let accessory = NSTitlebarAccessoryViewController()
         accessory.view = container
@@ -150,6 +162,26 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         pathBar.onInvalidInput = { [weak self] message in
             self?.presentPathError(message)
         }
+    }
+
+    func auditToolbarInfo() -> (total: Int, visible: Int, customViewOverflow: Bool) {
+        guard let toolbar = window?.toolbar else { return (0, 0, false) }
+        let visible = toolbar.visibleItems ?? []
+        var overflow = false
+        if let window {
+            for item in visible {
+                guard let itemView = item.view else { continue }
+                let rect = itemView.convert(itemView.bounds, to: nil)
+                if !window.frame.insetBy(dx: -1, dy: -1).contains(rect) {
+                    overflow = true
+                }
+            }
+        }
+        return (toolbar.items.count, visible.count, overflow)
+    }
+
+    func auditPathBarView() -> PathBarView {
+        pathBar
     }
 
     private func presentPathError(_ message: String) {
@@ -198,11 +230,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         backItem?.isEnabled = model.canGoBack
         forwardItem?.isEnabled = model.canGoForward
 
-        let modes: [PaneViewMode] = [.icons, .list, .columns, .gallery]
-        if let control = viewModeControl, let index = modes.firstIndex(of: model.viewMode), control.selectedSegment != index {
-            control.selectedSegment = index
-        }
-
+        updateViewModeToolbarItem(model.viewMode)
         sortItem?.menu = makeSortMenu(order: model.sortOrder)
 
         if let field = searchItem?.searchField {
@@ -252,6 +280,44 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             defaultAction: #selector(sortUseAsDefaultChosen(_:)),
             viewOptionsAction: #selector(showViewOptions(_:))
         )
+    }
+
+    private func makeViewModeMenu() -> NSMenu {
+        let menu = NSMenu(title: "View")
+        let entries: [(String, Selector, String)] = [
+            ("as Icons", #selector(viewAsIcons(_:)), "1"),
+            ("as List", #selector(viewAsList(_:)), "2"),
+            ("as Columns", #selector(viewAsColumns(_:)), "3"),
+            ("as Gallery", #selector(viewAsGallery(_:)), "4")
+        ]
+        for (title, action, key) in entries {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = self
+            item.keyEquivalentModifierMask = [.command]
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func updateViewModeToolbarItem(_ mode: PaneViewMode) {
+        let symbol: String
+        let name: String
+        switch mode {
+        case .icons:
+            symbol = "square.grid.2x2"
+            name = "Icons"
+        case .list:
+            symbol = "list.bullet"
+            name = "List"
+        case .columns:
+            symbol = "rectangle.split.3x1"
+            name = "Columns"
+        case .gallery:
+            symbol = "photo.on.rectangle"
+            name = "Gallery"
+        }
+        viewModeItem?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "View: \(name)")
+        viewModeItem?.toolTip = "View: \(name)"
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -310,23 +376,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return item
 
         case .asterViewMode:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "View"
             item.paletteLabel = "View"
             item.toolTip = "View Mode"
-            let names = ["square.grid.2x2", "list.bullet", "rectangle.split.3x1", "photo.on.rectangle"]
-            let tips = ["as Icons (⌘1)", "as List (⌘2)", "as Columns (⌘3)", "as Gallery (⌘4)"]
-            let images = names.compactMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-            let control = NSSegmentedControl(images: images, trackingMode: .selectOne, target: self, action: #selector(viewModeChanged(_:)))
-            control.segmentStyle = .automatic
-            control.controlSize = .regular
-            control.selectedSegment = 1
-            for index in 0..<images.count {
-                control.setWidth(34, forSegment: index)
-                control.setToolTip(tips[index], forSegment: index)
-            }
-            item.view = control
-            viewModeControl = control
+            item.image = NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "View Mode")
+            item.isBordered = true
+            item.showsIndicator = true
+            item.menu = makeViewModeMenu()
+            viewModeItem = item
             return item
 
         case .asterSort:

@@ -13,7 +13,7 @@ struct SettingsView: View {
             StorageSettingsView(settings: settings, thumbnails: thumbnails)
                 .tabItem { Label("Storage", systemImage: "internaldrive") }
         }
-        .frame(width: 540, height: 340)
+        .frame(minWidth: 480, idealWidth: 540, minHeight: 320, idealHeight: 360)
     }
 }
 
