@@ -1,0 +1,1186 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import AsterCore
+
+private struct AuditIssue: Codable {
+    let kind: String
+    let context: String
+    let detail: String
+}
+
+private struct MatrixRow: Codable {
+    let name: String
+    let view: String
+    let action: String
+    let expected: String
+    let observed: String
+    let passed: Bool
+    let proof: String
+}
+
+private struct ScreenshotRecord: Codable {
+    let name: String
+    let file: String
+    let requestedWidth: Int
+    let requestedHeight: Int
+    let actualWidth: Int
+    let actualHeight: Int
+    let pixelWidth: Int
+    let pixelHeight: Int
+    let mode: String
+    let phase: String
+    let captured: Bool
+    let captureMethod: String
+    let windowNumber: Int
+    let windowVisible: Bool
+}
+
+private struct AuditReport: Codable {
+    var passed: Bool = false
+    var generatedAt: String = ""
+    var screen: String = ""
+    var outputDirectory: String = ""
+    var checks: [String: Bool] = [:]
+    var issues: [AuditIssue] = []
+    var matrix: [MatrixRow] = []
+    var screenshots: [ScreenshotRecord] = []
+    var notes: [String] = []
+}
+
+/// Drives the running app through the same pane, sidebar, workspace and
+/// transfer methods that the AppKit event handlers call. It resizes the real
+/// window, renders the window frame view hierarchy offscreen into PNG
+/// screenshots, checks every visible frame against its superview and runs a
+/// drag/drop matrix on real files in a temporary fixture folder.
+@MainActor
+final class UIAuditRunner {
+    private let coordinator: AppCoordinator
+    private let context: AppContext
+    private let outputDirectory: URL
+    private let fileManager = FileManager.default
+
+    private var window: NSWindow?
+    private var windowController: WorkspaceWindowController?
+    private var workspace: WorkspaceViewController?
+    private var left: FilePaneViewController?
+    private var right: FilePaneViewController?
+
+    private var report = AuditReport()
+    private var issueKeys = Set<String>()
+    private let maxIssueCount = 240
+
+    // Fixture layout
+    private var fixtureRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    private var sourceDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    private var targetDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    private var destinationFolder = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    private var otherFolder = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    private var favoriteDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    private var deepDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    private var longFileName = "Quarterly Financial Report for International Expansion — Final Approved Version with Supporting Documentation and Notes.txt"
+    private var anchorFile = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+
+    init(coordinator: AppCoordinator, outputDirectory: URL) {
+        self.coordinator = coordinator
+        self.context = coordinator.context
+        self.outputDirectory = outputDirectory
+    }
+
+    // MARK: - Entry
+
+    func run() async -> Bool {
+        let formatter = ISO8601DateFormatter()
+        report.generatedAt = formatter.string(from: Date())
+        report.outputDirectory = outputDirectory.path
+        do {
+            try fileManager.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        } catch {
+            addIssue(kind: "setup", context: "output", detail: "Cannot create output directory: \(error.localizedDescription)")
+            return finish()
+        }
+
+        guard let controller = coordinator.activeWorkspaceWindow(),
+              let window = controller.window else {
+            addIssue(kind: "setup", context: "window", detail: "No workspace window is available")
+            return finish()
+        }
+        let workspace = controller.workspace
+        self.window = window
+        self.windowController = controller
+        self.workspace = workspace
+        self.left = workspace.leftPane
+        self.right = workspace.rightPane
+        report.screen = describeScreen(window.screen ?? NSScreen.main)
+
+        do {
+            try setUpFixture()
+        } catch {
+            addIssue(kind: "setup", context: "fixture", detail: "Cannot create fixture: \(error.localizedDescription)")
+            return finish()
+        }
+
+        await settle(0.7)
+        context.settings.copyVerifiesContents = false
+        context.settings.showHiddenFiles = false
+        workspace.auditSetPreviewVisible(true)
+
+        let addedFavorite = context.favorites.add(favoriteDir)
+        report.notes.append(addedFavorite ? "Added fixture favorite to the sidebar" : "Fixture favorite was already present")
+        await settle(0.45)
+
+        guard let left, let right else {
+            addIssue(kind: "setup", context: "panes", detail: "Panes are missing")
+            return finish()
+        }
+
+        // The fixture folder starts in both panes for layout checks.
+        let deepOK = await navigate(left, to: deepDir)
+        let targetOK = await navigate(right, to: targetDir)
+        report.checks["setup.leftPane"] = deepOK
+        report.checks["setup.rightPane"] = targetOK
+        if !deepOK || !targetOK {
+            addIssue(kind: "setup", context: "panes", detail: "Fixture folders did not finish loading")
+            return finish()
+        }
+        workspace.auditSelectPane(left)
+        if let longItem = left.model.items.first(where: { $0.name == longFileName }) {
+            left.auditSetSelection([longItem.id])
+        } else {
+            addIssue(kind: "setup", context: "fixture", detail: "Long file name item is missing from the deep folder")
+        }
+        await settle(0.3)
+
+        let toolbar = controller.auditToolbarInfo()
+        report.checks["toolbar.exists"] = toolbar.total > 0
+        report.checks["toolbar.hasVisibleItems"] = toolbar.visible > 0
+        report.checks["toolbar.noCustomViewOverflow"] = !toolbar.customViewOverflow
+        if toolbar.customViewOverflow {
+            addIssue(kind: "toolbar", context: "toolbar", detail: "A custom toolbar item view extends outside the window")
+        }
+        report.notes.append("Toolbar items: \(toolbar.total), visible at initial size: \(toolbar.visible)")
+
+        await runLayoutMatrix()
+        await runScreenshotSuite()
+        await runDragScreenshotSuite()
+        await runDragMatrix()
+        await runSidebarMatrix()
+        await runTransferFeedbackChecks()
+
+        context.favorites.remove(id: favoriteDir.standardizedFileURL.path)
+        workspace.auditSetSidebar(width: 320, collapsed: false)
+        workspace.auditSetPreviewVisible(true)
+        _ = await resizeWindow(width: 1280, height: 660)
+        await settle(0.3)
+
+        report.checks["noLayoutIssues"] = report.issues.isEmpty
+        report.checks["allDragMatrixRowsPassed"] = !report.matrix.isEmpty && report.matrix.allSatisfy { $0.passed }
+        report.checks["allScreenshotsCaptured"] = !report.screenshots.isEmpty && report.screenshots.allSatisfy { $0.captured }
+        report.notes.append("Layout and drag issues recorded: \(report.issues.count)")
+
+        try? fileManager.removeItem(at: fixtureRoot)
+        return finish()
+    }
+
+    // MARK: - Fixture
+
+    private func setUpFixture() throws {
+        let base = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("AsterUIAudit-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        fixtureRoot = base
+        sourceDir = base.appendingPathComponent("Source", isDirectory: true)
+        targetDir = base.appendingPathComponent("Target", isDirectory: true)
+        destinationFolder = targetDir.appendingPathComponent("Destination Folder", isDirectory: true)
+        otherFolder = targetDir.appendingPathComponent("Other Folder", isDirectory: true)
+        favoriteDir = base.appendingPathComponent("A Very Long Favorite Folder Name That Should Truncate Cleanly", isDirectory: true)
+        deepDir = base
+            .appendingPathComponent("Projects", isDirectory: true)
+            .appendingPathComponent("2026", isDirectory: true)
+            .appendingPathComponent("Client Deliverables", isDirectory: true)
+            .appendingPathComponent("International Expansion", isDirectory: true)
+            .appendingPathComponent("Quarterly Reports and Supporting Documentation", isDirectory: true)
+            .appendingPathComponent("Final Versions", isDirectory: true)
+        let dirs = [sourceDir, targetDir, destinationFolder, otherFolder, favoriteDir, deepDir]
+        for dir in dirs {
+            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        anchorFile = targetDir.appendingPathComponent("drop-anchor.txt")
+        try writeFile(anchorFile, text: "anchor")
+        let longURL = deepDir.appendingPathComponent(longFileName)
+        try writeFile(longURL, text: String(repeating: "Quarterly report data. ", count: 80))
+        for name in ["Deep Notes.md", "Summary.txt", "Budget.csv"] {
+            try writeFile(deepDir.appendingPathComponent(name), text: "sample \(name)")
+        }
+        report.notes.append("Fixture root: \(base.path)")
+    }
+
+    private func writeFile(_ url: URL, text: String) throws {
+        try Data(text.utf8).write(to: url, options: .atomic)
+    }
+
+    @discardableResult
+    private func makeSourceFile(_ name: String, bytes: Int = 1024) -> URL {
+        let url = sourceDir.appendingPathComponent(name)
+        let data = Data(repeating: 0x41, count: bytes)
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            addIssue(kind: "fixture", context: "source", detail: "Cannot write \(name): \(error.localizedDescription)")
+        }
+        return url
+    }
+
+    private func exists(_ url: URL) -> Bool {
+        fileManager.fileExists(atPath: url.path)
+    }
+
+    // MARK: - Window, timing and navigation helpers
+
+    private func settle(_ seconds: Double = 0.2) async {
+        let ns = UInt64(max(0.01, seconds) * 1_000_000_000)
+        try? await Task.sleep(nanoseconds: ns)
+    }
+
+    @discardableResult
+    private func resizeWindow(width: CGFloat, height: CGFloat) async -> (width: CGFloat, height: CGFloat) {
+        guard let window else { return (0, 0) }
+        window.setFrame(NSRect(x: 10, y: 20, width: width, height: height), display: true, animate: false)
+        window.makeKeyAndOrderFront(nil)
+        await settle(0.35)
+        window.layoutIfNeeded()
+        await settle(0.15)
+        return (window.frame.width, window.frame.height)
+    }
+
+    private func navigate(_ pane: FilePaneViewController, to url: URL) async -> Bool {
+        pane.model.navigate(to: url)
+        let deadline = Date().addingTimeInterval(6)
+        while Date() < deadline {
+            if pane.model.currentURL.standardizedFileURL.path == url.standardizedFileURL.path,
+               pane.model.state == .loaded {
+                await settle(0.25)
+                return true
+            }
+            await settle(0.08)
+        }
+        return false
+    }
+
+    private func waitForTransfers(timeout: Double = 12) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if context.transfers.activeJobCount == 0 {
+                await settle(0.3)
+                return true
+            }
+            await settle(0.06)
+        }
+        return false
+    }
+
+    private func itemID(in pane: FilePaneViewController, url: URL) -> FileItem.ID? {
+        let path = url.standardizedFileURL.path
+        return pane.model.items.first(where: { $0.url.standardizedFileURL.path == path })?.id
+    }
+
+    private func waitForItem(in pane: FilePaneViewController, url: URL, timeout: Double = 4) async -> FileItem.ID? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let id = itemID(in: pane, url: url) { return id }
+            await settle(0.08)
+        }
+        return nil
+    }
+
+    private func describeScreen(_ screen: NSScreen?) -> String {
+        guard let screen else { return "unknown" }
+        let f = screen.frame
+        let v = screen.visibleFrame
+        return "frame \(Int(f.width))x\(Int(f.height)) visible \(Int(v.width))x\(Int(v.height)) scale \(screen.backingScaleFactor)"
+    }
+
+    // MARK: - Reporting helpers
+
+    private func addIssue(kind: String, context: String, detail: String) {
+        let key = "\(kind)|\(context)|\(detail)"
+        guard !issueKeys.contains(key) else { return }
+        issueKeys.insert(key)
+        guard report.issues.count < maxIssueCount else { return }
+        report.issues.append(AuditIssue(kind: kind, context: context, detail: detail))
+    }
+
+    private func addRow(
+        _ name: String,
+        view: String,
+        action: String,
+        expected: String,
+        observed: String,
+        passed: Bool,
+        proof: String
+    ) {
+        report.matrix.append(MatrixRow(
+            name: name,
+            view: view,
+            action: action,
+            expected: expected,
+            observed: observed,
+            passed: passed,
+            proof: proof
+        ))
+        if !passed {
+            addIssue(kind: "drag", context: name, detail: "Expected \(expected); observed \(observed)")
+        }
+    }
+
+    private func finish() -> Bool {
+        report.passed = report.issues.isEmpty
+            && !report.matrix.isEmpty
+            && report.matrix.allSatisfy { $0.passed }
+            && !report.screenshots.isEmpty
+            && report.screenshots.allSatisfy { $0.captured }
+            && report.checks.values.allSatisfy { $0 }
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let reportURL = outputDirectory.appendingPathComponent("ui-audit-report.json")
+        do {
+            let data = try encoder.encode(report)
+            try data.write(to: reportURL, options: .atomic)
+        } catch {
+            print("UIAUDIT could not write report: \(error.localizedDescription)")
+        }
+
+        var summary: [String] = []
+        summary.append("passed=\(report.passed)")
+        summary.append("issues=\(report.issues.count)")
+        summary.append("matrix=\(report.matrix.count) passed=\(report.matrix.filter { $0.passed }.count)")
+        summary.append("screenshots=\(report.screenshots.count) captured=\(report.screenshots.filter { $0.captured }.count)")
+        for issue in report.issues.prefix(40) {
+            summary.append("ISSUE [\(issue.kind)] \(issue.context): \(issue.detail)")
+        }
+        for row in report.matrix where !row.passed {
+            summary.append("FAILED ROW \(row.name): \(row.observed)")
+        }
+        for key in report.checks.keys.sorted() where report.checks[key] == false {
+            summary.append("FAILED CHECK \(key)")
+        }
+        for line in summary {
+            print("UIAUDIT \(line)")
+        }
+        fflush(stdout)
+        return report.passed
+    }
+
+    // MARK: - Layout inspection
+
+    private func runLayoutMatrix() async {
+        guard let workspace, let left, let right, let windowController else { return }
+        workspace.auditSetPreviewVisible(true)
+        let sizes: [(CGFloat, CGFloat)] = [
+            (390, 480), (390, 600), (600, 600), (600, 800),
+            (900, 600), (900, 800), (1280, 600), (1280, 800),
+            (1600, 600), (1600, 800)
+        ]
+        var minWindowWidth: CGFloat = .greatestFiniteMagnitude
+        for (width, height) in sizes {
+            let actual = await resizeWindow(width: width, height: height)
+            minWindowWidth = min(minWindowWidth, actual.width)
+            if abs(actual.width - width) > 1 || abs(actual.height - height) > 1 {
+                addIssue(
+                    kind: "windowSize",
+                    context: "layout-\(Int(width))x\(Int(height))",
+                    detail: "Requested \(Int(width))x\(Int(height)) but window became \(Int(actual.width))x\(Int(actual.height))"
+                )
+            }
+            workspace.auditSetSidebar(width: 320, collapsed: false)
+            await settle(0.45)
+            for mode in PaneViewMode.allCases {
+                left.model.viewMode = mode
+                right.model.viewMode = mode
+                left.auditExitDrop()
+                await settle(0.28)
+                let label = "\(Int(width))x\(Int(height))-\(mode.rawValue)"
+                inspectLayout(label: label)
+                checkPaneGeometry(label: label, expectedBrowserMinimum: 200)
+            }
+            if width <= 600 {
+                workspace.auditSetSidebar(width: 320, collapsed: true)
+                left.model.viewMode = .list
+                right.model.viewMode = .list
+                await settle(0.35)
+                let label = "\(Int(width))x\(Int(height))-sidebar-collapsed"
+                inspectLayout(label: label)
+                checkPaneGeometry(label: label, expectedBrowserMinimum: 200)
+                workspace.auditSetSidebar(width: 320, collapsed: false)
+                await settle(0.35)
+            }
+            let toolbar = windowController.auditToolbarInfo()
+            if toolbar.total == 0 || toolbar.visible == 0 {
+                addIssue(kind: "toolbar", context: "width-\(Int(width))", detail: "Toolbar has no visible items at \(Int(width)) wide")
+            }
+            if toolbar.customViewOverflow {
+                addIssue(kind: "toolbar", context: "width-\(Int(width))", detail: "A custom toolbar item view extends outside the window")
+            }
+        }
+        report.notes.append("Minimum window width observed during layout matrix: \(Int(minWindowWidth))")
+        report.checks["layout.minimumWindowWidth"] = minWindowWidth <= 391
+    }
+
+    private func inspectLayout(label: String) {
+        guard let window, let workspace, let windowController, let left, let right else { return }
+        window.layoutIfNeeded()
+        window.contentView?.layoutSubtreeIfNeeded()
+        // Let each pane finish its own column/grid fitting before walking the
+        // view tree, so frames are measured in the settled state.
+        for (pane, name) in [(left, "left"), (right, "right")] {
+            for problem in pane.auditLayoutViolations() {
+                addIssue(kind: "overflow", context: "\(label) \(name)", detail: problem)
+            }
+        }
+        let content = window.contentView
+        if let content {
+            inspectTree(root: content, rootName: "WindowContent", label: label, isRoot: true)
+        }
+        for accessory in window.titlebarAccessoryViewControllers {
+            inspectTree(root: accessory.view, rootName: "TitlebarAccessory", label: label, isRoot: true)
+        }
+        let toolbar = windowController.auditToolbarInfo()
+        if toolbar.customViewOverflow {
+            addIssue(kind: "toolbar", context: label, detail: "Custom toolbar item view extends past the window frame")
+        }
+        let pathBar = windowController.auditPathBarView()
+        let pathFrame = pathBar.convert(pathBar.bounds, to: pathBar.superview)
+        if let container = pathBar.superview,
+           !container.bounds.insetBy(dx: -1.5, dy: -1.5).contains(pathFrame) {
+            addIssue(kind: "overflow", context: label, detail: "Path bar frame \(NSStringFromRect(pathFrame)) exceeds titlebar container \(NSStringFromRect(container.bounds))")
+        }
+        _ = workspace
+    }
+
+    private func inspectTree(root: NSView, rootName: String, label: String, isRoot: Bool) {
+        func visit(_ view: NSView, path: String, isRootView: Bool) {
+            guard !view.isHidden, view.alphaValue > 0.01 else { return }
+            if !isRootView, let superview = view.superview, !(superview is NSClipView), !(view is NSScroller) {
+                // Controls report frames that include their cell drawing padding
+                // (about 2 pt around a text field). Auto Layout constrains the
+                // alignment rectangle, so check that rectangle instead.
+                let frame: NSRect
+                if view is NSControl {
+                    frame = view.alignmentRect(forFrame: view.frame)
+                } else {
+                    frame = view.frame
+                }
+                let bounds = superview.bounds
+                let tolerance: CGFloat = 1.5
+                if frame.minX < bounds.minX - tolerance || frame.minY < bounds.minY - tolerance ||
+                    frame.maxX > bounds.maxX + tolerance || frame.maxY > bounds.maxY + tolerance {
+                    let detail = "\(path) frame \(NSStringFromRect(frame)) exceeds \(String(describing: type(of: superview))) bounds \(NSStringFromRect(bounds))"
+                    addIssue(kind: "overflow", context: label, detail: detail)
+                }
+            }
+            if let field = view as? NSTextField, !field.isEditable, !field.stringValue.isEmpty,
+               field.lineBreakMode == .byClipping, !(view is NSSearchField) {
+                let needed = ceil(field.intrinsicContentSize.width)
+                if needed > view.bounds.width + 2 {
+                    addIssue(
+                        kind: "labelOverflow",
+                        context: label,
+                        detail: "\(path) text \"\(field.stringValue.prefix(60))\" needs \(Int(needed))pt but has \(Int(view.bounds.width))pt and clips"
+                    )
+                }
+            }
+            // NSButton draws its title through a private text field that is
+            // wider than the button frame by the bezel padding. It is system
+            // owned, so do not inspect the button's internals.
+            if view is NSButton || view is NSSearchField { return }
+            for sub in view.subviews {
+                visit(sub, path: path + "/" + String(describing: type(of: sub)), isRootView: false)
+            }
+        }
+        visit(root, path: rootName, isRootView: isRoot)
+    }
+
+    private func checkPaneGeometry(label: String, expectedBrowserMinimum: CGFloat) {
+        guard let workspace else { return }
+        let frames = workspace.auditPaneFrames()
+        let collapsed = workspace.auditPreviewCollapsed()
+        let sidebarWidth = workspace.auditSidebarWidth()
+        let browserWidth = frames.browser.width
+        let workspaceWidth = workspace.view.bounds.width
+        if sidebarWidth > 0.5 {
+            if sidebarWidth < 139 || sidebarWidth > 321 {
+                addIssue(kind: "layout", context: label, detail: "Sidebar width \(Int(sidebarWidth)) is outside 140...320")
+            }
+            if frames.sidebar.maxX > workspaceWidth + 1.5 {
+                addIssue(kind: "layout", context: label, detail: "Sidebar frame \(NSStringFromRect(frames.sidebar)) exceeds workspace width \(Int(workspaceWidth))")
+            }
+        }
+        if browserWidth < expectedBrowserMinimum - 1 {
+            addIssue(kind: "layout", context: label, detail: "Browser width \(Int(browserWidth)) is below \(Int(expectedBrowserMinimum))")
+        }
+        if frames.browser.maxX > workspaceWidth + 1.5 {
+            addIssue(kind: "layout", context: label, detail: "Browser frame \(NSStringFromRect(frames.browser)) exceeds workspace width \(Int(workspaceWidth))")
+        }
+        let leftWidth = frames.left.width
+        let rightWidth = frames.right.width
+        if leftWidth < 79 {
+            addIssue(kind: "layout", context: label, detail: "Left pane width \(Int(leftWidth)) is below 80")
+        }
+        if rightWidth < 79 {
+            addIssue(kind: "layout", context: label, detail: "Right pane width \(Int(rightWidth)) is below 80")
+        }
+        if frames.left.maxX > browserWidth + 1.5 {
+            addIssue(kind: "layout", context: label, detail: "Left pane frame \(NSStringFromRect(frames.left)) exceeds browser width \(Int(browserWidth))")
+        }
+        if frames.right.maxX > browserWidth + 1.5 {
+            addIssue(kind: "layout", context: label, detail: "Right pane frame \(NSStringFromRect(frames.right)) exceeds browser width \(Int(browserWidth))")
+        }
+        if !collapsed {
+            if frames.preview.width < 199 || frames.preview.width > 401 {
+                addIssue(kind: "layout", context: label, detail: "Preview width \(Int(frames.preview.width)) is outside 200...400")
+            }
+            if frames.preview.maxX > browserWidth + 1.5 {
+                addIssue(kind: "layout", context: label, detail: "Preview frame \(NSStringFromRect(frames.preview)) exceeds browser width \(Int(browserWidth))")
+            }
+        }
+        let canFitPreview = LayoutMath.previewWidth(browserWidth: Double(browserWidth), preferred: 300) != nil
+        if !canFitPreview && !collapsed {
+            addIssue(kind: "layout", context: label, detail: "Preview stayed visible at browser width \(Int(browserWidth)) below 600")
+        }
+        if browserWidth >= 720 && collapsed {
+            addIssue(kind: "layout", context: label, detail: "Preview collapsed at browser width \(Int(browserWidth)) even though it fits")
+        }
+    }
+
+    // MARK: - Screenshots
+
+    @discardableResult
+    private func capture(
+        _ name: String,
+        mode: String,
+        requestedWidth: Int,
+        requestedHeight: Int,
+        phase: String
+    ) async -> Bool {
+        guard let window else { return false }
+        await positionWindowForCapture()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        workspace?.focusActivePane()
+        await settle(0.2)
+        let url = outputDirectory.appendingPathComponent("\(name).png")
+        try? fileManager.removeItem(at: url)
+        let windowNumber = window.windowNumber
+        let visible = window.isVisible
+        var method = "none"
+
+        func imageMetrics() -> (pixels: Int, width: Int, height: Int) {
+            let bytes = ((try? fileManager.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.intValue ?? 0
+            var width = 0
+            var height = 0
+            if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+                width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
+                height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
+            }
+            return (bytes, width, height)
+        }
+
+        // The runner window server gives no usable screen capture in the app
+        // context, so render the real window frame and its view tree offscreen.
+        // This also covers windows wider than the runner display.
+        var target = window.contentView?.superview ?? window.contentView
+        if let candidate = target, !renderView(candidate, to: url) {
+            target = nil
+        } else if target != nil {
+            method = "view-cache"
+        }
+        if method == "none", let content = window.contentView, renderView(content, to: url) {
+            method = "content-cache"
+        }
+
+        let metrics = imageMetrics()
+        let captured = method != "none" && metrics.pixels > 1000 && metrics.width > 0 && metrics.height > 0
+        let record = ScreenshotRecord(
+            name: name,
+            file: url.path,
+            requestedWidth: requestedWidth,
+            requestedHeight: requestedHeight,
+            actualWidth: Int(window.frame.width),
+            actualHeight: Int(window.frame.height),
+            pixelWidth: metrics.width,
+            pixelHeight: metrics.height,
+            mode: mode,
+            phase: phase,
+            captured: captured,
+            captureMethod: method,
+            windowNumber: windowNumber,
+            windowVisible: visible
+        )
+        report.screenshots.append(record)
+        if !captured {
+            addIssue(
+                kind: "screenshot",
+                context: name,
+                detail: "All capture methods failed for window \(windowNumber) visible \(visible), bytes \(metrics.pixels), pixels \(metrics.width)x\(metrics.height)"
+            )
+        }
+        return captured
+    }
+
+    private func renderView(_ target: NSView, to url: URL) -> Bool {
+        guard let rep = target.bitmapImageRepForCachingDisplay(in: target.bounds) else { return false }
+        target.cacheDisplay(in: target.bounds, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return false }
+        do {
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func positionWindowForCapture() async {
+        guard let window, let screen = window.screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        var frame = window.frame
+        if frame.width <= screen.frame.width - 8 {
+            frame.origin.x = max(screen.frame.minX + 4, min(frame.origin.x, screen.frame.maxX - frame.width - 4))
+            frame.origin.y = visible.minY + max(0, (visible.height - frame.height) / 2)
+            window.setFrame(frame, display: true, animate: false)
+        } else {
+            frame.origin.x = screen.frame.minX + 8
+            frame.origin.y = visible.minY
+            window.setFrame(frame, display: true, animate: false)
+        }
+        await settle(0.15)
+    }
+
+    private func runScreenshotSuite() async {
+        guard let workspace, let left, let right else { return }
+        workspace.auditSetPreviewVisible(true)
+        workspace.auditSetSidebar(width: 320, collapsed: false)
+        guard await navigate(left, to: deepDir), await navigate(right, to: targetDir) else {
+            addIssue(kind: "screenshot", context: "setup", detail: "Could not navigate panes for screenshots")
+            return
+        }
+        workspace.auditSelectPane(left)
+        if let longItem = left.model.items.first(where: { $0.name == longFileName }) {
+            left.auditSetSelection([longItem.id])
+        }
+        for width in [900, 1280, 1600] {
+            _ = await resizeWindow(width: CGFloat(width), height: 660)
+            workspace.auditSetSidebar(width: 320, collapsed: false)
+            await settle(0.5)
+            for mode in [PaneViewMode.list, .icons] {
+                left.model.viewMode = mode
+                right.model.viewMode = mode
+                await settle(0.4)
+                inspectLayout(label: "shot-\(width)-\(mode.rawValue)")
+                await capture("shot-\(width)-\(mode.rawValue)", mode: mode.rawValue, requestedWidth: width, requestedHeight: 660, phase: "idle-long-path-widest-sidebar")
+                if width == 1280 && mode == .list {
+                    await capture("shot-sidebar-widest-1280", mode: "list", requestedWidth: 1280, requestedHeight: 660, phase: "sidebar-widest")
+                }
+            }
+        }
+        _ = await resizeWindow(width: 390, height: 480)
+        workspace.auditSetSidebar(width: 320, collapsed: false)
+        left.model.viewMode = .icons
+        right.model.viewMode = .icons
+        await settle(0.45)
+        inspectLayout(label: "shot-compact-390")
+        await capture("shot-compact-390-icons", mode: "icons", requestedWidth: 390, requestedHeight: 480, phase: "minimum-size")
+    }
+
+    private func runDragScreenshotSuite() async {
+        guard let workspace, let left, let right, let windowController else { return }
+        _ = await resizeWindow(width: 1280, height: 660)
+        workspace.auditSetPreviewVisible(true)
+        workspace.auditSetSidebar(width: 320, collapsed: false)
+        await settle(0.35)
+        for mode in [PaneViewMode.icons, .list] {
+            guard await navigate(left, to: sourceDir), await navigate(right, to: targetDir) else { continue }
+            left.model.viewMode = mode
+            right.model.viewMode = mode
+            await settle(0.35)
+            let urls = [
+                makeSourceFile("drag-shot-\(mode.rawValue)-1.txt"),
+                makeSourceFile("drag-shot-\(mode.rawValue)-2.txt")
+            ]
+            left.model.refresh()
+            await settle(0.35)
+            let ids = Set(urls.compactMap { itemID(in: left, url: $0) })
+            left.auditSetSelection(ids)
+            await settle(0.2)
+            guard let destID = await waitForItem(in: right, url: destinationFolder),
+                  let point = right.auditWindowPoint(forItemID: destID) else {
+                addIssue(kind: "screenshot", context: "drag-\(mode.rawValue)", detail: "Destination folder item not found for drag screenshots")
+                continue
+            }
+            await capture("shot-drag-\(mode.rawValue)-before", mode: mode.rawValue, requestedWidth: 1280, requestedHeight: 660, phase: "before")
+            let op = right.auditHoverDrop(urls: urls, at: point, sourceMask: [.copy, .move], modifier: .move)
+            if op.isEmpty {
+                addIssue(kind: "screenshot", context: "drag-\(mode.rawValue)", detail: "Hover over destination folder was rejected before capture")
+            }
+            await settle(0.12)
+            await capture("shot-drag-\(mode.rawValue)-during", mode: mode.rawValue, requestedWidth: 1280, requestedHeight: 660, phase: "during")
+            let prepared = right.auditPrepareDrop(urls: urls, at: point, sourceMask: [.copy, .move], modifier: .move)
+            let performed = right.auditPerformDrop(urls: urls, at: point, sourceMask: [.copy, .move], modifier: .move)
+            let finished = await waitForTransfers()
+            await settle(0.35)
+            let allAtDestination = urls.allSatisfy { exists(destinationFolder.appendingPathComponent($0.lastPathComponent)) }
+            if !prepared || !performed || !finished || !allAtDestination {
+                addIssue(
+                    kind: "screenshot",
+                    context: "drag-\(mode.rawValue)",
+                    detail: "Drag screenshot flow did not complete: prepared \(prepared), performed \(performed), finished \(finished), atDestination \(allAtDestination)"
+                )
+            }
+            await navigate(right, to: targetDir)
+            await capture("shot-drag-\(mode.rawValue)-after", mode: mode.rawValue, requestedWidth: 1280, requestedHeight: 660, phase: "after")
+        }
+        _ = windowController
+    }
+
+    // MARK: - Pane drag/drop matrix
+
+    private func runDragMatrix() async {
+        guard let workspace, let left, let right else { return }
+        _ = await resizeWindow(width: 1280, height: 660)
+        workspace.auditSetPreviewVisible(true)
+        workspace.auditSetSidebar(width: 320, collapsed: false)
+        await settle(0.35)
+        for mode in [PaneViewMode.list, .icons, .columns, .gallery] {
+            await runPaneModeMatrix(mode)
+        }
+        // Pane navigation after spring loading must be restored.
+        _ = await navigate(right, to: targetDir)
+        // List insertion line check.
+        await listInsertionLineCheck()
+        // Spring loading in every view mode.
+        for mode in [PaneViewMode.list, .icons, .columns, .gallery] {
+            await springLoadCheck(mode)
+        }
+        // External pasteboard import checks.
+        await externalPasteboardChecks()
+    }
+
+    private func prepareMode(_ mode: PaneViewMode) async -> Bool {
+        guard let left, let right else { return false }
+        left.model.viewMode = mode
+        right.model.viewMode = mode
+        let leftOK = await navigate(left, to: sourceDir)
+        let rightOK = await navigate(right, to: targetDir)
+        await settle(0.3)
+        return leftOK && rightOK
+    }
+
+    private func runPaneModeMatrix(_ mode: PaneViewMode) async {
+        guard let left, let right else { return }
+        let modeName = mode.rawValue
+        guard await prepareMode(mode) else {
+            addRow("prepare-\(modeName)", view: modeName, action: "navigate", expected: "panes loaded", observed: "navigation failed", passed: false, proof: "")
+            return
+        }
+
+        // 1. Source URLs from the active view's real data-source helpers.
+        let sourceNames = (1...3).map { "source-\(modeName)-\($0).txt" }
+        let sourceURLs = sourceNames.map { makeSourceFile($0) }
+        left.model.refresh()
+        await settle(0.35)
+        let sourceIDs = Set(sourceURLs.compactMap { itemID(in: left, url: $0) })
+        left.auditSetSelection(sourceIDs)
+        await settle(0.35)
+        let returnedURLs = Set(left.auditSourceURLsForSelection().map { $0.standardizedFileURL.path })
+        let expectedURLs = Set(sourceURLs.map { $0.standardizedFileURL.path })
+        let registered = left.auditDestinationAcceptsFileURLs() && right.auditDestinationAcceptsFileURLs()
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("Aster.UIAudit.\(modeName).source"))
+        pasteboard.clearContents()
+        let wrote = pasteboard.writeObjects(sourceURLs.map { $0 as NSURL })
+        let roundTrip = Set(DraggedFileURLs.read(from: pasteboard).map { $0.standardizedFileURL.path })
+        let hasFileURLType = pasteboard.types?.contains(.fileURL) ?? false
+        let sourceOK = returnedURLs == expectedURLs && registered && wrote && roundTrip == expectedURLs && hasFileURLType
+        addRow(
+            "source-\(modeName)",
+            view: modeName,
+            action: "collect 3 selected source URLs and write .fileURL pasteboard",
+            expected: "3 URLs, registered .fileURL destination, pasteboard .fileURL types",
+            observed: "urls \(returnedURLs.count)/3, registered \(registered), types \(pasteboard.types?.map(\.rawValue) ?? [])",
+            passed: sourceOK,
+            proof: "Data-source writers and icon drag helper return \(sourceNames.joined(separator: ", "))"
+        )
+
+        // 2. Single move onto a folder item.
+        let singleURL = makeSourceFile("move-\(modeName)-single.txt")
+        left.model.refresh()
+        await settle(0.25)
+        guard let destID = await waitForItem(in: right, url: destinationFolder),
+              let point = right.auditWindowPoint(forItemID: destID) else {
+            addRow("move-single-\(modeName)", view: modeName, action: "drop on folder item", expected: ".move", observed: "destination item not found or has no window point", passed: false, proof: "")
+            return
+        }
+        let rejectURL = destinationFolder
+        let rejectOp = right.auditHoverDrop(urls: [rejectURL], at: point, sourceMask: [.copy, .move], modifier: .move)
+        let rejectMessage = context.dragFeedback.lastMessage ?? ""
+        let rejectAllowed = context.dragFeedback.lastAllowed ?? true
+        let rejectPrepare = right.auditPrepareDrop(urls: [rejectURL], at: point, sourceMask: [.copy, .move], modifier: .move)
+        let rejectPerform = right.auditPerformDrop(urls: [rejectURL], at: point, sourceMask: [.copy, .move], modifier: .move)
+        right.auditExitDrop()
+        let rejectOK = rejectOp.isEmpty && !rejectAllowed && !rejectMessage.isEmpty && !rejectPrepare && !rejectPerform && exists(destinationFolder)
+        addRow(
+            "reject-folder-into-itself-\(modeName)",
+            view: modeName,
+            action: "hover destination folder onto itself",
+            expected: "no-drop with a short reason, prepare false, perform false",
+            observed: "op \(rejectOp.rawValue), allowed \(rejectAllowed), message \"\(rejectMessage)\", prepare \(rejectPrepare), perform \(rejectPerform)",
+            passed: rejectOK,
+            proof: "Floating label showed \"\(rejectMessage)\" and no transfer was enqueued"
+        )
+
+        let op = right.auditHoverDrop(urls: [singleURL], at: point, sourceMask: [.copy, .move], modifier: .move)
+        let message = context.dragFeedback.lastMessage ?? ""
+        let allowed = context.dragFeedback.lastAllowed ?? false
+        let paneHighlight = right.auditPaneBorderIsHighlighted()
+        let overlayFeedback = right.auditDropOverlayHasFeedback()
+        let cellHighlight = right.auditDropOverlayHasCellHighlight()
+        let prepare = right.auditPrepareDrop(urls: [singleURL], at: point, sourceMask: [.copy, .move], modifier: .move)
+        let perform = right.auditPerformDrop(urls: [singleURL], at: point, sourceMask: [.copy, .move], modifier: .move)
+        let moved = await waitForTransfers()
+        let landed = exists(destinationFolder.appendingPathComponent(singleURL.lastPathComponent)) && !exists(singleURL)
+        let singleOK = op == .move && allowed && message == "Move 1 item to Destination Folder" && paneHighlight && overlayFeedback && cellHighlight && prepare && perform && moved && landed
+        addRow(
+            "move-single-\(modeName)",
+            view: modeName,
+            action: "hover, prepare and perform move of 1 file onto Destination Folder item",
+            expected: ".move, HUD \"Move 1 item to Destination Folder\", pane + cell highlight, file in destination",
+            observed: "op \(op.rawValue), allowed \(allowed), message \"\(message)\", paneHighlight \(paneHighlight), overlay \(overlayFeedback), cellHighlight \(cellHighlight), prepare \(prepare), perform \(perform), landed \(landed)",
+            passed: singleOK,
+            proof: "Moved \(singleURL.lastPathComponent) into Destination Folder"
+        )
+
+        // 3. Multi-file move.
+        let multiURLs = (1...3).map { makeSourceFile("multi-\(modeName)-\($0).txt") }
+        left.model.refresh()
+        await settle(0.25)
+        let multiOp = right.auditHoverDrop(urls: multiURLs, at: point, sourceMask: [.copy, .move], modifier: .move)
+        let multiMessage = context.dragFeedback.lastMessage ?? ""
+        let multiAllowed = context.dragFeedback.lastAllowed ?? false
+        let multiPrepare = right.auditPrepareDrop(urls: multiURLs, at: point, sourceMask: [.copy, .move], modifier: .move)
+        let multiPerform = right.auditPerformDrop(urls: multiURLs, at: point, sourceMask: [.copy, .move], modifier: .move)
+        let multiFinished = await waitForTransfers()
+        let multiLanded = multiURLs.allSatisfy {
+            exists(destinationFolder.appendingPathComponent($0.lastPathComponent)) && !exists($0)
+        }
+        let multiOK = multiOp == .move && multiAllowed && multiMessage == "Move 3 items to Destination Folder" && multiPrepare && multiPerform && multiFinished && multiLanded
+        addRow(
+            "move-multi-\(modeName)",
+            view: modeName,
+            action: "hover, prepare and perform move of 3 files onto Destination Folder item",
+            expected: ".move, HUD \"Move 3 items to Destination Folder\", all 3 files in destination",
+            observed: "op \(multiOp.rawValue), message \"\(multiMessage)\", prepare \(multiPrepare), perform \(multiPerform), landed \(multiLanded)",
+            passed: multiOK,
+            proof: "Moved 3 files in one session"
+        )
+
+        // 4. Option/copy drop.
+        let copyURL = makeSourceFile("copy-\(modeName)-single.txt")
+        left.model.refresh()
+        await settle(0.25)
+        let copyOp = right.auditHoverDrop(urls: [copyURL], at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let copyMessage = context.dragFeedback.lastMessage ?? ""
+        let copyAllowed = context.dragFeedback.lastAllowed ?? false
+        let copyPrepare = right.auditPrepareDrop(urls: [copyURL], at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let copyPerform = right.auditPerformDrop(urls: [copyURL], at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let copyFinished = await waitForTransfers()
+        let copied = exists(destinationFolder.appendingPathComponent(copyURL.lastPathComponent)) && exists(copyURL)
+        let copyOK = copyOp == .copy && copyAllowed && copyMessage == "Copy 1 item to Destination Folder" && copyPrepare && copyPerform && copyFinished && copied
+        addRow(
+            "copy-single-\(modeName)",
+            view: modeName,
+            action: "hover, prepare and perform Option-copy of 1 file onto Destination Folder item",
+            expected: ".copy, HUD \"Copy 1 item to Destination Folder\", source kept and copy in destination",
+            observed: "op \(copyOp.rawValue), allowed \(copyAllowed), message \"\(copyMessage)\", prepare \(copyPrepare), perform \(copyPerform), copied \(copied)",
+            passed: copyOK,
+            proof: "Copied \(copyURL.lastPathComponent) while keeping the original"
+        )
+        _ = left.auditExitDrop
+    }
+
+    private func listInsertionLineCheck() async {
+        guard let left, let right else { return }
+        guard await prepareMode(.list) else { return }
+        let url = makeSourceFile("list-insertion-line.txt")
+        left.model.refresh()
+        await settle(0.25)
+        guard let anchorID = await waitForItem(in: right, url: anchorFile),
+              let point = right.auditWindowPoint(forItemID: anchorID) else {
+            addRow("list-insertion-line", view: "list", action: "hover between list rows", expected: "insertion line indicator", observed: "anchor row missing", passed: false, proof: "")
+            return
+        }
+        let op = right.auditHoverDrop(urls: [url], at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let line = right.auditDropOverlayHasInsertionLine()
+        let highlight = right.auditDropOverlayHasCellHighlight()
+        let paneHighlight = right.auditPaneBorderIsHighlighted()
+        let message = context.dragFeedback.lastMessage ?? ""
+        let prepare = right.auditPrepareDrop(urls: [url], at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let perform = right.auditPerformDrop(urls: [url], at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let finished = await waitForTransfers()
+        let landed = exists(targetDir.appendingPathComponent(url.lastPathComponent)) && exists(url)
+        let ok = op == .copy && line && !highlight && paneHighlight && message == "Copy 1 item to Target" && prepare && perform && finished && landed
+        addRow(
+            "list-insertion-line",
+            view: "list",
+            action: "hover file row and drop to copy into the open folder",
+            expected: "insertion line between rows, pane highlight, HUD \"Copy 1 item to Target\", file copied",
+            observed: "op \(op.rawValue), line \(line), cellHighlight \(highlight), paneHighlight \(paneHighlight), message \"\(message)\", prepare \(prepare), perform \(perform), landed \(landed)",
+            passed: ok,
+            proof: "Insertion line drawn by PaneDropOverlayView and drop landed in Target"
+        )
+    }
+
+    private func springLoadCheck(_ mode: PaneViewMode) async {
+        guard let left, let right else { return }
+        guard await prepareMode(mode) else { return }
+        guard let destID = await waitForItem(in: right, url: destinationFolder),
+              let point = right.auditWindowPoint(forItemID: destID) else {
+            addRow("spring-load-\(mode.rawValue)", view: mode.rawValue, action: "hover folder item for 1.2s", expected: "pane navigates into folder", observed: "folder item missing", passed: false, proof: "")
+            return
+        }
+        let url = makeSourceFile("spring-\(mode.rawValue).txt")
+        let op = right.auditHoverDrop(urls: [url], at: point, sourceMask: [.copy, .move], modifier: .move)
+        await settle(1.35)
+        await settle(0.3)
+        let navigated = right.model.currentURL.standardizedFileURL.path == destinationFolder.standardizedFileURL.path
+        right.auditExitDrop()
+        _ = left
+        _ = await navigate(right, to: targetDir)
+        addRow(
+            "spring-load-\(mode.rawValue)",
+            view: mode.rawValue,
+            action: "hold hover over Destination Folder item",
+            expected: "hover accepted and pane spring-loads into Destination Folder",
+            observed: "op \(op.rawValue), currentURL \(right.model.currentURL.lastPathComponent), navigated \(navigated)",
+            passed: op == .move && navigated,
+            proof: "Pane navigated into Destination Folder after the 0.9s hover delay"
+        )
+    }
+
+    private func externalPasteboardChecks() async {
+        guard let right, let left else { return }
+        guard await prepareMode(.icons) else { return }
+        let url = makeSourceFile("external-import.txt")
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("Aster.UIAudit.external"))
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
+        let read = DraggedFileURLs.read(from: pasteboard)
+        guard let destID = await waitForItem(in: right, url: destinationFolder),
+              let point = right.auditWindowPoint(forItemID: destID) else { return }
+        let op = right.auditHoverDrop(urls: read, at: point, sourceMask: [.copy], modifier: .copy)
+        let prepare = right.auditPrepareDrop(urls: read, at: point, sourceMask: [.copy], modifier: .copy)
+        let perform = right.auditPerformDrop(urls: read, at: point, sourceMask: [.copy], modifier: .copy)
+        let finished = await waitForTransfers()
+        let landed = exists(destinationFolder.appendingPathComponent(url.lastPathComponent)) && exists(url)
+        let importOK = read == [url.standardizedFileURL] && op == .copy && prepare && perform && finished && landed
+        addRow(
+            "external-import-pasteboard",
+            view: "icons",
+            action: "read .fileURL NSPasteboard like another app and drop onto Destination Folder",
+            expected: "URL read from pasteboard and copied with source operation mask [.copy]",
+            observed: "read \(read.map(\.lastPathComponent)), op \(op.rawValue), prepare \(prepare), perform \(perform), landed \(landed)",
+            passed: importOK,
+            proof: "Pasteboard import moved through DraggedFileURLs.read and the pane drop path"
+        )
+        // Legacy NSFilenamesPboardType fallback.
+        let legacyURL = makeSourceFile("legacy-filenames.txt")
+        let legacy = NSPasteboard(name: NSPasteboard.Name("Aster.UIAudit.legacy"))
+        legacy.clearContents()
+        legacy.setPropertyList([legacyURL.path], forType: DraggedFileURLs.filenameType)
+        let legacyRead = DraggedFileURLs.read(from: legacy)
+        addRow(
+            "external-filename-list-fallback",
+            view: "pasteboard",
+            action: "read NSFilenamesPboardType property list",
+            expected: "fallback reader returns file URL",
+            observed: "\(legacyRead.map(\.lastPathComponent))",
+            passed: legacyRead == [legacyURL.standardizedFileURL],
+            proof: "DraggedFileURLs fallback for older apps"
+        )
+        _ = left
+    }
+
+    // MARK: - Sidebar drag/drop matrix
+
+    private func runSidebarMatrix() async {
+        guard let workspace, let left, let right else { return }
+        let sidebar = workspace.sidebarController
+        _ = await resizeWindow(width: 1280, height: 660)
+        workspace.auditSetSidebar(width: 320, collapsed: false)
+        workspace.auditSetPreviewVisible(true)
+        guard await prepareMode(.icons) else { return }
+        workspace.auditSelectPane(right)
+        await settle(0.3)
+
+        guard let favoriteRow = sidebar.auditRow(matching: favoriteDir) else {
+            addRow("sidebar-favorite-move", view: "sidebar", action: "favorite row hover/drop", expected: "favorite row exists", observed: "row missing", passed: false, proof: "")
+            return
+        }
+        let favoriteName = sidebar.auditRowTitle(favoriteRow) ?? favoriteDir.lastPathComponent
+        let favoriteSource = makeSourceFile("sidebar-favorite-move.txt")
+        let favoritePoint = sidebar.auditRowCenterInWindow(favoriteRow) ?? .zero
+        let favoriteDecision = sidebar.auditHoverDrop(onRow: favoriteRow, urls: [favoriteSource], at: favoritePoint, modifier: .move)
+        let favoriteHighlight = sidebar.auditHighlightedRow()
+        let favoriteHUD = context.dragFeedback.lastMessage ?? ""
+        let favoriteAllowed = context.dragFeedback.lastAllowed ?? false
+        let favoritePrepare = sidebar.auditPrepareDrop(onRow: favoriteRow, urls: [favoriteSource], modifier: .move)
+        let favoritePerform = sidebar.auditPerformDrop(onRow: favoriteRow, urls: [favoriteSource], modifier: .move)
+        let favoriteFinished = await waitForTransfers()
+        let favoriteLanded = exists(favoriteDir.appendingPathComponent(favoriteSource.lastPathComponent)) && !exists(favoriteSource)
+        let favoriteOK = favoriteDecision.operation == .move && favoriteDecision.isAllowed && favoriteHighlight == favoriteRow && favoriteAllowed && favoriteHUD == favoriteDecision.message && favoritePrepare && favoritePerform && favoriteFinished && favoriteLanded
+        addRow(
+            "sidebar-favorite-move",
+            view: "sidebar",
+            action: "hover, prepare and move a file onto a favorite row",
+            expected: ".move, row highlight, HUD message, file in favorite folder",
+            observed: "op \(favoriteDecision.operation.rawValue), highlight \(String(describing: favoriteHighlight)) vs \(favoriteRow), HUD \"\(favoriteHUD)\", prepare \(favoritePrepare), perform \(favoritePerform), landed \(favoriteLanded)",
+            passed: favoriteOK,
+            proof: "Moved file into favorite \"\(favoriteName)\""
+        )
+
+        // Sidebar favorite rows are drag sources too.
+        let isSource = sidebar.auditIsSidebarDropSource(favoriteRow)
+        addRow(
+            "sidebar-row-source",
+            view: "sidebar",
+            action: "ask outline data source for pasteboard writer of favorite row",
+            expected: "non-nil URL writer",
+            observed: "isSource \(isSource)",
+            passed: isSource,
+            proof: "Favorite rows expose their folder URL as a drag source"
+        )
+
+        // Trash row move.
+        guard let trashRow = sidebar.auditRow(matching: FavoritesStore.trashURL, trash: true) else {
+            addRow("sidebar-trash-move", view: "sidebar", action: "hover Trash row", expected: "Trash row exists", observed: "row missing", passed: false, proof: "")
+            return
+        }
+        let trashSource = makeSourceFile("sidebar-trash-move-\(UUID().uuidString.prefix(6)).txt")
+        let trashName = trashSource.lastPathComponent
+        let trashPoint = sidebar.auditRowCenterInWindow(trashRow) ?? .zero
+        let trashDecision = sidebar.auditHoverDrop(onRow: trashRow, urls: [trashSource], at: trashPoint, modifier: .move)
+        let trashHighlight = sidebar.auditHighlightedRow()
+        let trashHUD = context.dragFeedback.lastMessage ?? ""
+        let trashPrepare = sidebar.auditPrepareDrop(onRow: trashRow, urls: [trashSource], modifier: .move)
+        let trashPerform = sidebar.auditPerformDrop(onRow: trashRow, urls: [trashSource], modifier: .move)
+        await settle(0.7)
+        let removedFromSource = !exists(trashSource)
+        let trashCandidate = FavoritesStore.trashURL.appendingPathComponent(trashName)
+        let inTrash = exists(trashCandidate)
+        var cleanupTrashPath: URL?
+        if inTrash { cleanupTrashPath = trashCandidate }
+        if !inTrash, let entries = try? fileManager.contentsOfDirectory(at: FavoritesStore.trashURL, includingPropertiesForKeys: nil) {
+            if let found = entries.first(where: { $0.lastPathComponent.hasPrefix(trashName) || $0.lastPathComponent.contains(trashName) }) {
+                cleanupTrashPath = found
+            }
+        }
+        let trashOK = trashDecision.operation == .move && trashDecision.isAllowed && trashHighlight == trashRow && context.dragFeedback.lastMessage == nil
+            && trashPrepare && trashPerform && removedFromSource && (inTrash || cleanupTrashPath != nil)
+        addRow(
+            "sidebar-trash-move",
+            view: "sidebar",
+            action: "hover, prepare and move a file onto the Trash row",
+            expected: ".move, row highlight, file leaves source and appears in Trash",
+            observed: "op \(trashDecision.operation.rawValue), allowed \(trashDecision.isAllowed), highlight \(String(describing: trashHighlight)), HUD \"\(trashHUD)\", prepare \(trashPrepare), perform \(trashPerform), removed \(removedFromSource), inTrash \(cleanupTrashPath != nil)",
+            passed: trashOK,
+            proof: "Moved \(trashName) to ~/.Trash"
+        )
+        if let cleanupTrashPath {
+            try? fileManager.removeItem(at: cleanupTrashPath)
+        }
+
+        // Reject dragging an item already in the Trash back onto Trash.
+        let alreadyTrash = FavoritesStore.trashURL.appendingPathComponent("aster-ui-audit-already-\(UUID().uuidString.prefix(6)).txt")
+        _ = try? Data("x".utf8).write(to: alreadyTrash, options: .atomic)
+        if exists(alreadyTrash) {
+            let rejectDecision = sidebar.auditHoverDrop(onRow: trashRow, urls: [alreadyTrash], at: trashPoint, modifier: .move)
+            let rejectHighlight = sidebar.auditHighlightedRow()
+            let rejectMessage = context.dragFeedback.lastMessage ?? ""
+            let rejectAllowed = context.dragFeedback.lastAllowed ?? true
+            let rejectPrepare = sidebar.auditPrepareDrop(onRow: trashRow, urls: [alreadyTrash], modifier: .move)
+            let rejectPerform = sidebar.auditPerformDrop(onRow: trashRow, urls: [alreadyTrash], modifier: .move)
+            let rejectOK = !rejectDecision.isAllowed && rejectDecision.operation.isEmpty && rejectHighlight == nil
+                && !rejectAllowed && !rejectMessage.isEmpty && !rejectPrepare && !rejectPerform && exists(alreadyTrash)
+            addRow(
+                "sidebar-trash-reject",
+                view: "sidebar",
+                action: "hover an item already in Trash onto Trash row",
+                expected: "no-drop with short reason, no row highlight, prepare/perform false",
+                observed: "allowed \(rejectDecision.isAllowed), op \(rejectDecision.operation.rawValue), highlight \(String(describing: rejectHighlight)), allowedHUD \(rejectAllowed), message \"\(rejectMessage)\", prepare \(rejectPrepare), perform \(rejectPerform)",
+                passed: rejectOK,
+                proof: "Rejected with \"\(rejectMessage)\""
+            )
+            try? fileManager.removeItem(at: alreadyTrash)
+        }
+        _ = left
+    }
+
+    // MARK: - Transfer feedback / cancel checks
+
+    private func runTransferFeedbackChecks() async {
+        guard let workspace, let left, let right else { return }
+        _ = await resizeWindow(width: 1280, height: 660)
+        workspace.auditSetPreviewVisible(true)
+        workspace.auditSetSidebar(width: 320, collapsed: false)
+        guard await prepareMode(.icons) else { return }
+        guard let destID = await waitForItem(in: right, url: destinationFolder),
+              let point = right.auditWindowPoint(forItemID: destID) else { return }
+
+        // Progress controls appear immediately after a copy is enqueued.
+        let progressURLs = [makeSourceFile("progress-copy-1.txt"), makeSourceFile("progress-copy-2.txt")]
+        _ = right.auditHoverDrop(urls: progressURLs, at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let progressPrepare = right.auditPrepareDrop(urls: progressURLs, at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let progressPerform = right.auditPerformDrop(urls: progressURLs, at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let controlsVisible = right.auditTransferControlsVisible()
+        let statusText = right.auditStatusText()
+        let activeCount = context.transfers.activeJobCount
+        let finished = await waitForTransfers()
+        let copied = progressURLs.allSatisfy {
+            exists(destinationFolder.appendingPathComponent($0.lastPathComponent)) && exists($0)
+        }
+        let progressOK = progressPrepare && progressPerform && controlsVisible && !statusText.isEmpty && activeCount > 0 && finished && copied
+        addRow(
+            "transfer-progress-status",
+            view: "status bar",
+            action: "enqueue a 2-file copy drop and inspect the pane status bar before it finishes",
+            expected: "progress indicator and Cancel button visible, non-empty status, job completes",
+            observed: "controlsVisible \(controlsVisible), status \"\(statusText)\", activeJobs \(activeCount), finished \(finished), copied \(copied)",
+            passed: progressOK,
+            proof: "Status bar showed transfer progress with a Cancel button while jobs were active"
+        )
+
+        // Cancel an in-flight copy before it gets a chance to run.
+        let bigURL = makeSourceFile("cancel-copy-big.bin", bytes: 8 * 1024 * 1024)
+        left.model.refresh()
+        await settle(0.25)
+        _ = right.auditHoverDrop(urls: [bigURL], at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let cancelPrepare = right.auditPrepareDrop(urls: [bigURL], at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let cancelPerform = right.auditPerformDrop(urls: [bigURL], at: point, sourceMask: [.copy, .move], modifier: .copy)
+        let controlsBeforeCancel = right.auditTransferControlsVisible()
+        right.auditCancelActiveTransfer()
+        let cancelledFinished = await waitForTransfers()
+        let destinationURL = destinationFolder.appendingPathComponent(bigURL.lastPathComponent)
+        let cancelledJob = context.transfers.jobs.first(where: { $0.sources.contains(bigURL) || $0.sources.contains(bigURL.standardizedFileURL) })
+        let cancelled = cancelledJob?.state == .cancelled
+        let sourceKept = exists(bigURL)
+        let cancelOK = cancelPrepare && cancelPerform && controlsBeforeCancel && cancelledFinished && cancelled && sourceKept
+        addRow(
+            "transfer-cancel",
+            view: "status bar",
+            action: "enqueue an 8 MB copy and press the pane Cancel button immediately",
+            expected: "job state cancelled, source kept, no active jobs",
+            observed: "controlsVisible \(controlsBeforeCancel), state \(cancelledJob.map { String(describing: $0.state) } ?? "missing"), sourceKept \(sourceKept), finished \(cancelledFinished), destinationExists \(exists(destinationURL))",
+            passed: cancelOK,
+            proof: "Cancel button stopped the job before it ran; the source was kept"
+        )
+    }
+}

@@ -107,46 +107,95 @@ jobs:
             dist/Aster-*-arm64.dmg.sha256
           if-no-files-found: error
 
-      - name: Launch app and capture a CI screenshot
+      - name: Run UI audit on the real app
         run: |
-          mkdir -p dist
-          open -n "$PWD/dist/Aster.app" > /tmp/aster-open.log 2>&1
-          sleep 6
+          AUDIT_DIR="$PWD/dist/ui-audit"
+          rm -rf "$AUDIT_DIR"
+          mkdir -p "$AUDIT_DIR"
+          rm -f /tmp/aster-ui-audit.stdout /tmp/aster-ui-audit.stderr /tmp/aster-ui-audit.open.log
+          open -n --stdout /tmp/aster-ui-audit.stdout --stderr /tmp/aster-ui-audit.stderr \
+            "$PWD/dist/Aster.app" --args --ui-audit "$AUDIT_DIR" > /tmp/aster-ui-audit.open.log 2>&1 || true
+          for i in $(seq 1 240); do
+            if [[ -s "$AUDIT_DIR/ui-audit-report.json" ]]; then break; fi
+            if ! pgrep -x Aster > /dev/null && [[ $i -gt 4 ]]; then break; fi
+            sleep 1
+          done
           echo "--- open output ---"
-          cat /tmp/aster-open.log || true
+          cat /tmp/aster-ui-audit.open.log || true
           echo "--- Aster processes ---"
           pgrep -lf Aster || true
-          if ! pgrep -x Aster > /dev/null; then
-            echo "::error::Aster exited during startup"
-            echo "--- Aster crash reports ---"
+          echo "--- app stdout tail ---"
+          tail -80 /tmp/aster-ui-audit.stdout 2>/dev/null || true
+          echo "--- app stderr tail ---"
+          tail -80 /tmp/aster-ui-audit.stderr 2>/dev/null || true
+          if [[ ! -s "$AUDIT_DIR/ui-audit-report.json" ]]; then
+            echo "::error::UI audit did not produce a report"
+            cp /tmp/aster-ui-audit.stdout "$AUDIT_DIR/app-stdout.log" 2>/dev/null || true
+            cp /tmp/aster-ui-audit.stderr "$AUDIT_DIR/app-stderr.log" 2>/dev/null || true
+            log show --last 4m --predicate 'process == "Aster"' --style compact > "$AUDIT_DIR/aster-unified.log" 2>/dev/null || true
             CRASH="$(ls -t "$HOME/Library/Logs/DiagnosticReports"/Aster* /Library/Logs/DiagnosticReports/Aster* 2>/dev/null | head -1 || true)"
             if [[ -n "$CRASH" ]]; then
               echo "Crash report: $CRASH"
+              cp "$CRASH" "$AUDIT_DIR/crash.log" 2>/dev/null || true
               sed -n '1,140p' "$CRASH" || true
             fi
-            echo "--- recent Aster log lines ---"
-            log show --last 30s --predicate 'process == "Aster"' --style compact 2>/dev/null | tail -60 || true
-            exit 1
-          fi
-          osascript -e 'tell application "Aster" to activate' >/dev/null 2>&1 || true
-          sleep 2
-          screencapture -x dist/aster-screenshot.png
-          if [[ ! -s dist/aster-screenshot.png ]]; then
-            echo "::error::No screenshot was produced on this runner"
+            tail -160 "$AUDIT_DIR/aster-unified.log" || true
             pkill -x Aster || true
             exit 1
           fi
+          sleep 2
           pkill -x Aster || true
-          ls -lh dist/aster-screenshot.png
+          log show --last 8m --predicate 'process == "Aster"' --style compact > "$AUDIT_DIR/aster-unified.log" 2>/dev/null || true
+          cp /tmp/aster-ui-audit.stdout "$AUDIT_DIR/app-stdout.log" 2>/dev/null || true
+          cp /tmp/aster-ui-audit.stderr "$AUDIT_DIR/app-stderr.log" 2>/dev/null || true
+          ls -lh "$AUDIT_DIR"
+          UI_AUDIT_FAILED=0
+          python3 - <<'PY' || UI_AUDIT_FAILED=1
+          import json
+          import sys
+          report_path = 'dist/ui-audit/ui-audit-report.json'
+          with open(report_path, 'r', encoding='utf-8') as handle:
+              report = json.load(handle)
+          print('UI audit passed:', report.get('passed'))
+          print('Issues:', len(report.get('issues', [])))
+          for issue in report.get('issues', [])[:60]:
+              print('  ISSUE', issue.get('kind'), issue.get('context'), '::', issue.get('detail'))
+          rows = report.get('matrix', [])
+          print('Drag matrix rows:', len(rows), 'passed:', sum(1 for row in rows if row.get('passed')))
+          for row in rows:
+              if not row.get('passed'):
+                  print('  FAILED ROW', row.get('name'), '::', row.get('observed'))
+          for shot in report.get('screenshots', []):
+              print('  SHOT', shot.get('name'), shot.get('requestedWidth'), 'x', shot.get('requestedHeight'),
+                    'window', shot.get('actualWidth'), 'x', shot.get('actualHeight'),
+                    'pixels', shot.get('pixelWidth'), 'x', shot.get('pixelHeight'), 'captured', shot.get('captured'))
+          failed_checks = [key for key, value in report.get('checks', {}).items() if not value]
+          for key in failed_checks:
+              print('  FAILED CHECK', key)
+          sys.exit(0 if report.get('passed') and not failed_checks else 1)
+          PY
+          CONSTRAINT_LOG=0
+          if grep -q "Unable to simultaneously satisfy constraints" "$AUDIT_DIR/app-stderr.log" "$AUDIT_DIR/app-stdout.log" "$AUDIT_DIR/aster-unified.log" 2>/dev/null; then
+            echo "::error::Auto Layout constraint conflict detected"
+            grep -n -A6 "Unable to simultaneously satisfy constraints" "$AUDIT_DIR/app-stderr.log" "$AUDIT_DIR/app-stdout.log" "$AUDIT_DIR/aster-unified.log" 2>/dev/null | head -120 || true
+            CONSTRAINT_LOG=1
+          fi
+          FLOW_LOG=0
+          if grep -q "UICollectionViewFlowLayout is not defined" "$AUDIT_DIR/app-stderr.log" "$AUDIT_DIR/app-stdout.log" 2>/dev/null; then
+            echo "::error::Collection flow layout warning detected"
+            FLOW_LOG=1
+          fi
+          if [[ "$UI_AUDIT_FAILED" -ne 0 || "$CONSTRAINT_LOG" -ne 0 || "$FLOW_LOG" -ne 0 ]]; then
+            exit 1
+          fi
 
-      - name: Upload CI screenshot
+      - name: Upload UI audit screenshots and report
         if: always()
-        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: Aster-ci-screenshot
-          path: dist/aster-screenshot.png
-          if-no-files-found: ignore
+          name: Aster-ui-audit
+          path: dist/ui-audit/
+          if-no-files-found: warn
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -170,12 +219,14 @@ jobs:
             fi
             echo ""
             echo "Highlights:"
-            echo "- Real Mac path bar with clickable breadcrumbs and editable paths (no fake drive letters)."
-            echo "- Native source-list sidebar with Favorites, iCloud, Locations, Volumes and Tags."
-            echo "- Drag and drop between panes and into sidebar folders or Trash, with copy/move progress and Undo."
-            echo "- Sort By menu, folders-on-top, per-folder sort memory and View Options."
-            echo "- List, icon, column and gallery views, Quick Look preview pane, Get Info, Compress, Open With and Reveal in Finder."
-            echo "- Hidden files, scoped search, live folder refresh and standard macOS shortcuts."
+            echo "- Responsive layout at 390, 600, 900, 1280 and 1600 point widths and at short heights, with proven minimum size."
+            echo "- Toolbar View and Sort menus collapse into the overflow menu on narrow windows; breadcrumbs truncate with ellipsis."
+            echo "- List columns, sidebar rows, pane header, status bar and preview pane adapt or truncate instead of spilling."
+            echo "- Drag feedback: accent border and tint on the destination pane, cell highlight or insertion line, copy/move label and no-drop reasons."
+            echo "- Icon/grid view drag sessions start from the collection item with the selected file URLs; list, column, gallery, pane-to-pane, sidebar and Trash drops are covered."
+            echo "- Transfer progress with Cancel in the pane status bar."
+            echo "- Automated UI audit on the macOS 15 runner: real window sizes, screenshots, frame overflow checks and drag/drop matrix."
+            echo "- Real Mac path bar with clickable breadcrumbs and editable paths, native sidebar, per-folder sort memory, Quick Look, Get Info and standard shortcuts."
             echo ""
             echo "SHA-256:"
             cat dist/Aster-*-arm64.dmg.sha256
