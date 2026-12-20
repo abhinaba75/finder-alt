@@ -732,3 +732,6 @@ public extension ConversionLanguage {
     static let english = ConversionLanguage.en
     var direction: ConversionTextDirection { isRightToLeft ? .rightToLeft : .leftToRight }
 }
+
+/// Short name used by the app layer for localized conversion strings.
+public typealias ConversionLocalizer = ConversionLocalization
