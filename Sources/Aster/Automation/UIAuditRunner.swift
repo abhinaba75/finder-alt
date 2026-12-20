@@ -2002,6 +2002,246 @@ final class UIAuditRunner {
             passed: settingsOK,
             proof: "conversion-audit"
         )
+
+        // 37-40. CLI: help/formats JSON, fake helper conversion, gates exit 3, SIGINT cancel.
+        let cliDir = engineAuditDir.appendingPathComponent("cli", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cliDir.appendingPathComponent("src", isDirectory: true), withIntermediateDirectories: true)
+        let cliPath = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/aster").path
+        let cliExists = FileManager.default.isExecutableFile(atPath: cliPath)
+        let cliSuite = "aster.audit.cli.\(UUID().uuidString)"
+        let cliDefaults = UserDefaults(suiteName: cliSuite) ?? .standard
+        cliDefaults.removePersistentDomain(forName: cliSuite)
+        let cliSettings = ConversionSettingsStore(defaults: cliDefaults)
+        let cliFakeHelper = cliDir.appendingPathComponent("fake-helper.py")
+        let cliHelperScript = """
+        #!/usr/bin/env python3
+        import sys, json, shutil, time, os
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except Exception:
+                continue
+            if req.get("type") == "cancel":
+                continue
+            job_id = req.get("id", "")
+            source = req.get("source", "")
+            output = req.get("output", "")
+            if "slow" in source:
+                time.sleep(5)
+            print(json.dumps({"type": "progress", "id": job_id, "fraction": 0.5}), flush=True)
+            if "fail" in source:
+                print(json.dumps({"type": "result", "id": job_id, "status": "failed", "error": "Fake helper failed.", "code": "conversion.invalid"}), flush=True)
+            else:
+                try:
+                    os.makedirs(os.path.dirname(output), exist_ok=True)
+                    shutil.copyfile(source, output)
+                    print(json.dumps({"type": "result", "id": job_id, "status": "succeeded", "output": output}), flush=True)
+                except Exception as exc:
+                    print(json.dumps({"type": "result", "id": job_id, "status": "failed", "error": str(exc), "code": "conversion.invalid"}), flush=True)
+        """
+        try? cliHelperScript.write(to: cliFakeHelper, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cliFakeHelper.path)
+        let cliPNG = cliDir.appendingPathComponent("src/photo.png")
+        let cliSlowPNG = cliDir.appendingPathComponent("src/slow.png")
+        let cliPDF = cliDir.appendingPathComponent("src/doc.pdf")
+        if let pngData = try? Data(contentsOf: pngURL) {
+            try? pngData.write(to: cliPNG)
+            try? pngData.write(to: cliSlowPNG)
+        }
+        try? "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n".write(to: cliPDF, atomically: true, encoding: .utf8)
+        func runAuditCLI(_ arguments: [String], interruptAfter: Double? = nil) -> (code: Int32, out: String, err: String) {
+            guard cliExists else { return (-1, "", "aster helper missing at \(cliPath)") }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: cliPath)
+            process.arguments = arguments
+            var procEnv = ProcessInfo.processInfo.environment
+            procEnv["ASTER_CLI_DEFAULTS_SUITE"] = cliSuite
+            procEnv["ASTER_CONVERT_HELPER"] = cliFakeHelper.path
+            process.environment = procEnv
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+            process.standardInput = FileHandle.nullDevice
+            do {
+                try process.run()
+            } catch {
+                return (-1, "", error.localizedDescription)
+            }
+            if let delay = interruptAfter {
+                Thread.sleep(forTimeInterval: delay)
+                process.interrupt()
+            }
+            process.waitUntilExit()
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            return (
+                process.terminationStatus,
+                String(data: outData, encoding: .utf8) ?? "",
+                String(data: errData, encoding: .utf8) ?? ""
+            )
+        }
+        func parseAuditJSONLines(_ text: String) -> [[String: Any]] {
+            text.split(separator: "\n").compactMap { line in
+                guard let data = line.data(using: .utf8) else { return nil }
+                return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            }
+        }
+        func setCLISwitch(_ key: String, _ on: Bool) {
+            cliSettings.set(on, forKey: key)
+            cliDefaults.synchronize()
+        }
+
+        let cliHelp = runAuditCLI(["help"])
+        let cliVersion = runAuditCLI(["version", "--json"])
+        let cliFormats = runAuditCLI(["formats", "--category", "image", "--json"])
+        let cliFormatLines = parseAuditJSONLines(cliFormats.out)
+        let cliFormatNonEmpty = cliFormats.out.split(separator: "\n").count
+        let cliHelpVersion = cliVersion.out
+        let cliHelpLines = parseAuditJSONLines(cliHelpVersion)
+        let cliInfoOK = cliExists
+            && cliHelp.code == 0 && cliHelp.out.contains("convert") && cliHelp.out.contains("watch") && cliHelp.out.contains("presets check")
+            && cliVersion.code == 0 && cliHelpLines.count == 1
+            && cliHelpLines.first?["event"] as? String == "version"
+            && cliHelpLines.first?["name"] as? String == "aster"
+            && cliFormats.code == 0 && !cliFormatLines.isEmpty
+            && cliFormatLines.count == cliFormatNonEmpty
+            && cliFormatLines.allSatisfy { ($0["event"] as? String) == "format" && ($0["category"] as? String) == "image" }
+        addRow(
+            "cli.help.formats",
+            view: "filee",
+            action: "Run the bundled aster help, version --json and formats --category image --json without touching settings or the helper",
+            expected: "Help lists commands; version is one JSON object with name aster; every formats line is one JSON object with event format and category image",
+            observed: "exists=\(cliExists) help=\(cliHelp.code)/\(cliHelp.out.contains("convert")) version=\(cliVersion.code)/\(cliHelpLines.count) formats=\(cliFormats.code)/\(cliFormatLines.count)/\(cliFormatNonEmpty)",
+            passed: cliInfoOK,
+            proof: "conversion-audit"
+        )
+
+        let cliOutDir = cliDir.appendingPathComponent("out", isDirectory: true)
+        let cliConvert = runAuditCLI(["convert", cliPNG.path, "--to", "jpeg", "-o", cliOutDir.path, "--json"])
+        let cliConvertLines = parseAuditJSONLines(cliConvert.out)
+        let cliConvertOutput = cliOutDir.appendingPathComponent("photo.jpg")
+        let cliConvertSummary = cliConvertLines.last
+        let cliConvertOK = cliConvert.code == 0
+            && FileManager.default.fileExists(atPath: cliConvertOutput.path)
+            && cliConvertLines.count == cliConvert.out.split(separator: "\n").count
+            && cliConvertSummary?["event"] as? String == "summary"
+            && cliConvertSummary?["ok"] as? Bool == true
+            && ((cliConvertSummary?["outputs"] as? [String]) == [cliConvertOutput.path])
+        addRow(
+            "cli.convert.fakeHelper",
+            view: "filee",
+            action: "Run aster convert with a fake helper script and an isolated settings suite, writing one PNG into a temp output folder",
+            expected: "Exit 0; every output line is JSON; the final summary has event summary, ok true and the output path; the output file exists",
+            observed: "code=\(cliConvert.code) lines=\(cliConvertLines.count) exists=\(FileManager.default.fileExists(atPath: cliConvertOutput.path)) event=\(cliConvertSummary?["event"] as? String ?? "none") ok=\(String(describing: cliConvertSummary?["ok"])) err=\(cliConvert.err.prefix(160))",
+            passed: cliConvertOK,
+            proof: "conversion-audit"
+        )
+
+        let cliPresets = runAuditCLI(["presets", "--json"])
+        let cliPresetLines = parseAuditJSONLines(cliPresets.out)
+        let cliValidFile = cliDir.appendingPathComponent("valid-settings.json")
+        if let validData = try? ConversionSettingsArchive.exportData(defaults: cliDefaults) {
+            try? validData.write(to: cliValidFile)
+        }
+        let cliInvalidFile = cliDir.appendingPathComponent("invalid-settings.json")
+        var cliBadArchive = ConversionSettingsArchive.capture(defaults: cliDefaults)
+        cliBadArchive.toggles["bogus.switch"] = true
+        if let badData = try? JSONEncoder().encode(cliBadArchive) {
+            try? badData.write(to: cliInvalidFile)
+        }
+        let cliPresetValid = runAuditCLI(["presets", "check", cliValidFile.path, "--json"])
+        let cliPresetInvalid = runAuditCLI(["presets", "check", cliInvalidFile.path, "--json"])
+        let cliPresetMissing = runAuditCLI(["presets", "check", cliDir.appendingPathComponent("missing.json").path, "--json"])
+        let cliEngines = runAuditCLI(["engines", "--json"])
+        let cliEngineLines = parseAuditJSONLines(cliEngines.out)
+        let cliPresetLines2 = cliPresetValid.out
+        let cliPresetsCheckOK = cliPresets.code == 0
+            && cliPresetLines.contains { ($0["event"] as? String) == "preset" && ($0["id"] as? String) == "builtin.images.pdf" }
+            && cliPresetValid.code == 0 && parseAuditJSONLines(cliPresetLines2).first?["ok"] as? Bool == true
+            && cliPresetInvalid.code == 1 && parseAuditJSONLines(cliPresetInvalid.out).first?["ok"] as? Bool == false
+            && cliPresetMissing.code == 2
+            && cliEngines.code == 0 && !cliEngineLines.isEmpty
+            && cliEngineLines.allSatisfy { ($0["event"] as? String) == "engine" }
+            && cliEngineLines.contains { ($0["collection"] as? String) == "ai" && ($0["state"] as? String) == "managedByAI" }
+        addRow(
+            "cli.presets.engines",
+            view: "filee",
+            action: "Run aster presets, presets check on valid, invalid and missing settings files, and engines --json",
+            expected: "Presets list built-ins; check exits 0 valid, 1 invalid, 2 missing; engines prints engine JSON lines including AI managed state; no install runs",
+            observed: "presets=\(cliPresets.code)/\(cliPresetLines.count) check=\(cliPresetValid.code)/\(cliPresetInvalid.code)/\(cliPresetMissing.code) engines=\(cliEngines.code)/\(cliEngineLines.count)",
+            passed: cliPresetsCheckOK,
+            proof: "conversion-audit"
+        )
+
+        setCLISwitch("enabled", false)
+        let cliGateMaster = runAuditCLI(["convert", cliPNG.path, "--to", "jpeg", "--json"])
+        setCLISwitch("enabled", true)
+        setCLISwitch("family.images", false)
+        let cliGateSourceFamily = runAuditCLI(["convert", cliPNG.path, "--to", "pdf", "--json"])
+        setCLISwitch("family.images", true)
+        setCLISwitch("family.pdf", false)
+        let cliGateTargetFamily = runAuditCLI(["convert", cliPNG.path, "--to", "pdf", "--json"])
+        setCLISwitch("family.pdf", true)
+        setCLISwitch("engines.optional", false)
+        let cliGateEngineSwitch = runAuditCLI(["convert", cliPDF.path, "--to", "docx", "--json"])
+        setCLISwitch("engines.optional", true)
+        setCLISwitch("output.location", false)
+        let cliGateOutput = runAuditCLI(["convert", cliPNG.path, "--to", "jpeg", "-o", cliOutDir.path, "--json"])
+        setCLISwitch("output.location", true)
+        setCLISwitch("ai.enabled", false)
+        let cliGateAI = runAuditCLI(["engines", "install", "whisper", "--from", cliDir.appendingPathComponent("whisper.zip").path, "--json"])
+        setCLISwitch("ai.enabled", true)
+        cliDefaults.set(true, forKey: "DisableEngineInstall")
+        cliDefaults.synchronize()
+        let cliGatePolicy = runAuditCLI(["engines", "install", "libreoffice", "--from", cliDir.appendingPathComponent("libreoffice.dmg").path, "--json"])
+        cliDefaults.removeObject(forKey: "DisableEngineInstall")
+        cliDefaults.synchronize()
+        let cliGateRuns = [cliGateMaster, cliGateSourceFamily, cliGateTargetFamily, cliGateEngineSwitch, cliGateOutput, cliGateAI, cliGatePolicy]
+        let cliGateCodes = cliGateRuns.map(\.code)
+        let cliGateJSON = cliGateRuns.allSatisfy { run in
+            let lines = parseAuditJSONLines(run.out)
+            return lines.count == 1 && lines.first?["event"] as? String == "error" && lines.first?["ok"] as? Bool == false
+        }
+        let cliGateMessage = parseAuditJSONLines(cliGateMaster.out).first?["message"] as? String ?? ""
+        let cliGatesOK = cliGateCodes == [3, 3, 3, 3, 3, 3, 3] && cliGateJSON && !cliGateMessage.isEmpty
+        addRow(
+            "cli.gates.exit3",
+            view: "filee",
+            action: "Run aster convert or engines install with the master, family, engine, output, AI or managed policy switch off in an isolated settings suite",
+            expected: "Every blocked run exits 3 and prints one JSON error object with ok false and a clear message; managed policy blocks install with no disk change",
+            observed: "codes=\(cliGateCodes) json=\(cliGateJSON) policy=\(parseAuditJSONLines(cliGatePolicy.out).first?["code"] as? String ?? "none")",
+            passed: cliGatesOK,
+            proof: "conversion-audit"
+        )
+
+        let cliCancelOut = cliDir.appendingPathComponent("cancel-out", isDirectory: true)
+        let cliCancel = runAuditCLI(["convert", cliSlowPNG.path, "--to", "jpeg", "-o", cliCancelOut.path, "--json"], interruptAfter: 0.6)
+        let cliCancelLines = parseAuditJSONLines(cliCancel.out)
+        let cliCancelSummary = cliCancelLines.last
+        let cliCancelPartial = FileManager.default.fileExists(atPath: cliCancelOut.appendingPathComponent("slow.jpg").path)
+        let cliCancelLeftovers = ((try? FileManager.default.contentsOfDirectory(atPath: cliCancelOut.path)) ?? []).filter { $0.hasPrefix(".aster-tmp-") }
+        let cliCancelOK = cliCancel.code == 1
+            && !cliCancelPartial
+            && cliCancelLeftovers.isEmpty
+            && cliCancelSummary?["event"] as? String == "summary"
+            && cliCancelSummary?["cancelled"] as? Bool == true
+            && cliCancelLines.allSatisfy { ($0["event"] as? String) != nil }
+        addRow(
+            "cli.sigint.cancel",
+            view: "filee",
+            action: "Run aster convert with a slow fake helper, send SIGINT, wait for exit, and check the output folder",
+            expected: "Exit 1; the partial output and temp files are removed; the final JSON summary has event summary and cancelled true",
+            observed: "code=\(cliCancel.code) partial=\(cliCancelPartial) temp=\(cliCancelLeftovers.count) event=\(cliCancelSummary?["event"] as? String ?? "none") cancelled=\(String(describing: cliCancelSummary?["cancelled"]))",
+            passed: cliCancelOK,
+            proof: "conversion-audit"
+        )
+
+        cliDefaults.removePersistentDomain(forName: cliSuite)
+        try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)
         try? FileManager.default.removeItem(at: engineAuditDir)
 
