@@ -16,6 +16,7 @@ public struct FileItem: Identifiable, Hashable, Sendable {
     public let size: Int64?
     public let modificationDate: Date?
     public let creationDate: Date?
+    public let dateAdded: Date?
     public let kind: String
     public let tags: [String]
 
@@ -35,6 +36,7 @@ public struct FileItem: Identifiable, Hashable, Sendable {
         size: Int64? = nil,
         modificationDate: Date? = nil,
         creationDate: Date? = nil,
+        dateAdded: Date? = nil,
         kind: String = "File",
         tags: [String] = []
     ) {
@@ -49,19 +51,33 @@ public struct FileItem: Identifiable, Hashable, Sendable {
         self.size = size
         self.modificationDate = modificationDate
         self.creationDate = creationDate
+        self.dateAdded = dateAdded
         self.kind = kind
         self.tags = tags
     }
 }
 
-public enum SortField: String, CaseIterable, Sendable {
+public enum SortField: String, CaseIterable, Codable, Hashable, Sendable {
     case name
-    case dateModified
-    case size
     case kind
+    case dateModified
+    case dateAdded
+    case size
+    case tags
+
+    public var title: String {
+        switch self {
+        case .name: return "Name"
+        case .kind: return "Kind"
+        case .dateModified: return "Date Modified"
+        case .dateAdded: return "Date Added"
+        case .size: return "Size"
+        case .tags: return "Tags"
+        }
+    }
 }
 
-public struct FileSortOrder: Equatable, Sendable {
+public struct FileSortOrder: Codable, Hashable, Sendable {
     public var field: SortField
     public var ascending: Bool
     public var foldersFirst: Bool

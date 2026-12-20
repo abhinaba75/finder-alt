@@ -76,9 +76,20 @@ public struct TransferIssue: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct TransferCompletion: Equatable, Sendable {
+    public let sourceURL: URL
+    public let destinationURL: URL
+
+    public init(sourceURL: URL, destinationURL: URL) {
+        self.sourceURL = sourceURL
+        self.destinationURL = destinationURL
+    }
+}
+
 public struct TransferSummary: Sendable {
     public let operation: TransferOperation
     public let completed: [URL]
+    public let completedPairs: [TransferCompletion]
     public let skipped: [URL]
     public let failures: [TransferIssue]
     public let warnings: [TransferIssue]
@@ -244,6 +255,7 @@ private actor TransferRun {
     private var currentName: String?
 
     private var completed: [URL] = []
+    private var completedPairs: [TransferCompletion] = []
     private var skipped: [URL] = []
     private var failures: [TransferIssue] = []
     private var warnings: [TransferIssue] = []
@@ -302,6 +314,7 @@ private actor TransferRun {
         return TransferSummary(
             operation: operation,
             completed: completed,
+            completedPairs: completedPairs,
             skipped: skipped,
             failures: failures,
             warnings: warnings,
@@ -365,6 +378,7 @@ private actor TransferRun {
             do {
                 try FileManager.default.moveItem(at: source, to: freeDestination)
                 completed.append(freeDestination)
+                completedPairs.append(TransferCompletion(sourceURL: source, destinationURL: freeDestination))
                 advance(items: plan.itemCount, bytes: plan.byteCount)
                 await emitProgress(force: true)
                 return
@@ -424,6 +438,7 @@ private actor TransferRun {
             advance(items: 1)
         }
         completed.append(finalDestination)
+        completedPairs.append(TransferCompletion(sourceURL: source, destinationURL: finalDestination))
         await emitProgress(force: true)
 
         if operation == .move {

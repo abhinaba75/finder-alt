@@ -38,7 +38,8 @@ public enum LocalFileSystem {
     #if canImport(Darwin)
     private static let resourceKeys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isHiddenKey,
-        .fileSizeKey, .contentModificationDateKey, .creationDateKey, .tagNamesKey
+        .fileSizeKey, .contentModificationDateKey, .creationDateKey,
+        .addedToDirectoryDateKey, .tagNamesKey
     ]
     #else
     private static let resourceKeys: [URLResourceKey] = [
@@ -63,13 +64,15 @@ public enum LocalFileSystem {
         }
 
         do {
-            let options: FileManager.DirectoryEnumerationOptions = includeHidden ? [] : [.skipsHiddenFiles]
-            let urls = try FileManager.default.contentsOfDirectory(
-                at: url,
-                includingPropertiesForKeys: resourceKeys,
-                options: options
-            )
-            let items = urls.map { makeItem(at: $0) }
+            let items = try CoordinatedFile.read(at: url) { () -> [FileItem] in
+                let options: FileManager.DirectoryEnumerationOptions = includeHidden ? [] : [.skipsHiddenFiles]
+                let urls = try FileManager.default.contentsOfDirectory(
+                    at: url,
+                    includingPropertiesForKeys: resourceKeys,
+                    options: options
+                )
+                return urls.map { makeItem(at: $0) }
+            }
             if includeHidden { return items }
             return items.filter { !$0.isHidden }
         } catch {
@@ -101,6 +104,13 @@ public enum LocalFileSystem {
         let rawSize: Int64? = (isDirectory && !isPackage) ? nil : sizeValue
         let modificationDate = values?.contentModificationDate ?? attributes?[.modificationDate] as? Date
         let creationDate = values?.creationDate ?? attributes?[.creationDate] as? Date
+        let dateAdded: Date? = {
+            #if canImport(Darwin)
+            return values?.addedToDirectoryDate ?? creationDate
+            #else
+            return creationDate
+            #endif
+        }()
         let isReadable = FileManager.default.isReadableFile(atPath: standardized.path)
         let isWritable = FileManager.default.isWritableFile(atPath: standardized.path)
         let tags: [String] = {
@@ -124,6 +134,7 @@ public enum LocalFileSystem {
             size: rawSize,
             modificationDate: modificationDate,
             creationDate: creationDate,
+            dateAdded: dateAdded,
             kind: kindDescription(url: standardized, isDirectory: isDirectory, isPackage: isPackage, isSymbolicLink: isLink),
             tags: tags
         )
@@ -171,6 +182,16 @@ public enum LocalFileSystem {
                     return compareNames(lhs, rhs, ascending: order.ascending)
                 }
                 return lhs.modificationDate != nil
+            case .dateAdded where lhs.dateAdded == nil || rhs.dateAdded == nil:
+                if lhs.dateAdded == nil && rhs.dateAdded == nil {
+                    return compareNames(lhs, rhs, ascending: order.ascending)
+                }
+                return lhs.dateAdded != nil
+            case .tags where lhs.tags.isEmpty || rhs.tags.isEmpty:
+                if lhs.tags.isEmpty && rhs.tags.isEmpty {
+                    return compareNames(lhs, rhs, ascending: order.ascending)
+                }
+                return !lhs.tags.isEmpty
             default:
                 break
             }
@@ -199,6 +220,12 @@ public enum LocalFileSystem {
             return lhs.kind.localizedCaseInsensitiveCompare(rhs.kind)
         case .dateModified:
             return (lhs.modificationDate ?? .distantPast).compare(rhs.modificationDate ?? .distantPast)
+        case .dateAdded:
+            return (lhs.dateAdded ?? .distantPast).compare(rhs.dateAdded ?? .distantPast)
+        case .tags:
+            let left = lhs.tags.sorted().joined(separator: ", ")
+            let right = rhs.tags.sorted().joined(separator: ", ")
+            return left.localizedCaseInsensitiveCompare(right)
         case .size:
             let left = lhs.size ?? 0
             let right = rhs.size ?? 0
