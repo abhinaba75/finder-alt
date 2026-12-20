@@ -13,6 +13,7 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
     var onRenameKey: (() -> Void)?
     var onQuickLookKey: (() -> Void)?
     var onInteract: (() -> Void)?
+    var conversionModifierMatches: ((NSEvent) -> Bool)?
     var onConversionMouseDown: ((NSEvent, [FileItem]) -> Bool)?
     var onConversionMouseDragged: ((NSEvent) -> Bool)?
     var onConversionMouseUp: ((NSEvent) -> Bool)?
@@ -228,8 +229,7 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
             let point = column.convert(event.locationInWindow, from: nil)
             let row = column.row(at: point)
             guard row >= 0, row < column.items.count else { return false }
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard flags.contains(.option), !flags.contains(.command), !flags.contains(.shift) else { return false }
+            guard self.conversionModifierMatches?(event) ?? false else { return false }
             if !column.selectedRowIndexes.contains(row) {
                 column.select(rows: IndexSet(integer: row), notify: true)
             }

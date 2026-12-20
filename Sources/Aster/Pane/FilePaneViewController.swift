@@ -102,6 +102,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         browser.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         browser.onRenameKey = { [weak self] in self?.beginRenameSelection() }
         browser.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        browser.conversionModifierMatches = { [weak self] event in
+            self?.auditGestureModifierMatches(event.modifierFlags) ?? false
+        }
         browser.onConversionMouseDown = { [weak self] event, items in
             self?.handleColumnConversionMouseDown(event, items: items) ?? false
         }
@@ -142,6 +145,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         gallery.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         gallery.onRenameKey = { [weak self] in self?.beginRenameSelection() }
         gallery.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        gallery.conversionModifierMatches = { [weak self] event in
+            self?.auditGestureModifierMatches(event.modifierFlags) ?? false
+        }
         gallery.onConversionMouseDown = { [weak self] event, pressed, selected in
             self?.handleGalleryConversionMouseDown(event, pressed: pressed, selected: selected) ?? false
         }
@@ -2200,19 +2206,22 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     // MARK: Conversion
 
-    /// Builds the Convert to submenu from the catalogue and the Filee
-    /// switches. Returns nil when the entry point is turned off.
-    private func convertMenuItem() -> NSMenuItem? {
-        guard let plan = context.conversion.menuPlan(for: model.selectedItems.map(\.url)) else { return nil }
-        let item = NSMenuItem(title: "Convert to…", action: nil, keyEquivalent: "")
-        let submenu = NSMenu(title: "Convert to…")
+    /// Sources for the Convert to menu item that is being shown. The context
+    /// menu uses the selection; the entry points and Finder Service set their
+    /// own file list.
+    private var convertMenuSources: [URL] = []
+
+    private func buildConvertSubmenu(plan: ConversionMenuPlan, title: String) -> NSMenu {
+        let submenu = NSMenu(title: title)
         submenu.autoenablesItems = false
         if plan.targets.isEmpty {
-            let title = plan.sources.isEmpty ? "Select Files to Convert" : "No Supported Conversions"
-            let placeholder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let placeholder = NSMenuItem(
+                title: plan.sources.isEmpty ? "Select Files to Convert" : "No Supported Conversions",
+                action: nil,
+                keyEquivalent: ""
+            )
             placeholder.isEnabled = false
             submenu.addItem(placeholder)
-            item.isEnabled = false
         } else {
             for target in plan.targets {
                 let targetItem = NSMenuItem(title: target.title, action: #selector(convertToAction(_:)), keyEquivalent: "")
@@ -2221,7 +2230,18 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                 submenu.addItem(targetItem)
             }
         }
-        item.submenu = submenu
+        return submenu
+    }
+
+    /// Builds the Convert to submenu from the catalogue and the Filee
+    /// switches. Returns nil when the entry point is turned off.
+    private func convertMenuItem() -> NSMenuItem? {
+        let sources = model.selectedItems.map(\.url)
+        guard let plan = context.conversion.menuPlan(for: sources) else { return nil }
+        convertMenuSources = plan.sources
+        let item = NSMenuItem(title: "Convert to…", action: nil, keyEquivalent: "")
+        item.submenu = buildConvertSubmenu(plan: plan, title: "Convert to…")
+        item.isEnabled = !plan.targets.isEmpty
         return item
     }
 
@@ -2275,7 +2295,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     @objc private func revealAction(_ sender: Any?) { revealSelectionInFinder() }
     @objc private func convertToAction(_ sender: NSMenuItem) {
         guard let formatID = sender.representedObject as? String else { return }
-        context.conversion.enqueue(sources: model.selectedItems.map(\.url), targetFormatID: formatID)
+        let sources = convertMenuSources.isEmpty ? model.selectedItems.map(\.url) : convertMenuSources
+        convertMenuSources = []
+        context.conversion.enqueue(sources: sources, targetFormatID: formatID)
     }
     @objc private func newFolderAction(_ sender: Any?) { newFolder() }
     @objc private func ejectVolumeFromMenuAction(_ sender: NSMenuItem) {
@@ -3591,10 +3613,21 @@ extension FilePaneViewController {
         return NSEvent.mouseLocation
     }
 
-    private func isOptionOnly(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        return flags.contains(.option) && !flags.contains(.command) && !flags.contains(.shift)
+    private func isGestureModifier(_ event: NSEvent) -> Bool {
+        auditGestureModifierMatches(event.modifierFlags)
     }
+
+    private func modifierFlag(for modifier: ConversionGestureModifier) -> NSEvent.ModifierFlags {
+        switch modifier {
+        case .option: return .option
+        case .control: return .control
+        case .command: return .command
+        case .shift: return .shift
+        }
+    }
+
+    /// Checks the modifier picker: the chosen modifier must be down and no
+    /// other chord modifier may be held.
 
     private func beginConversionGesture(at screenPoint: NSPoint, sources: [URL]) -> Bool {
         activate()
@@ -3602,7 +3635,7 @@ extension FilePaneViewController {
     }
 
     func handleListConversionMouseDown(_ event: NSEvent) -> Bool {
-        guard let window = view.window, isOptionOnly(event) else { return false }
+        guard let window = view.window, isGestureModifier(event) else { return false }
         let point = listTable.convert(event.locationInWindow, from: nil)
         let row = listTable.row(at: point)
         guard row >= 0, row < model.items.count else { return false }
@@ -3623,7 +3656,7 @@ extension FilePaneViewController {
     }
 
     func handleIconConversionMouseDown(indexPath: IndexPath, event: NSEvent) -> Bool {
-        guard let window = view.window, isOptionOnly(event), indexPath.item < model.items.count else { return false }
+        guard let window = view.window, isGestureModifier(event), indexPath.item < model.items.count else { return false }
         let item = model.items[indexPath.item]
         activate()
         window.makeFirstResponder(iconCollection)
@@ -3646,14 +3679,14 @@ extension FilePaneViewController {
     }
 
     func handleColumnConversionMouseDown(_ event: NSEvent, items: [FileItem]) -> Bool {
-        guard let window = view.window, let first = items.first else { return false }
+        guard let window = view.window, isGestureModifier(event), let first = items.first else { return false }
         window.makeFirstResponder(columnBrowser)
         conversionPendingCollapseID = items.count > 1 ? first.id : nil
         return beginConversionGesture(at: conversionScreenPoint(for: event), sources: items.map(\.url))
     }
 
     func handleGalleryConversionMouseDown(_ event: NSEvent, pressed: FileItem, selected: [FileItem]) -> Bool {
-        guard let window = view.window else { return false }
+        guard let window = view.window, isGestureModifier(event) else { return false }
         window.makeFirstResponder(galleryView)
         conversionPendingCollapseID = selected.count > 1 ? pressed.id : nil
         let sources = selected.isEmpty ? [pressed.url] : selected.map(\.url)
@@ -3674,7 +3707,7 @@ extension FilePaneViewController {
         }
         let outcome = context.conversion.endDonutGesture(
             atScreenPoint: conversionScreenPoint(for: event),
-            modifierHeld: event.modifierFlags.contains(.option)
+            modifierHeld: isGestureModifier(event)
         )
         finishConversionGesture(outcome)
         auditClearIconDragState()
@@ -3688,6 +3721,88 @@ extension FilePaneViewController {
             if model.viewMode == .icons { iconAnchorID = pending }
         }
         conversionPendingCollapseID = nil
+    }
+
+    /// True when the event flags contain the configured gesture modifier and
+    /// no other chord modifier.
+    func auditGestureModifierMatches(_ flags: NSEvent.ModifierFlags) -> Bool {
+        let modifier = context.conversion.options.gestureModifier
+        let cleaned = flags.intersection(.deviceIndependentFlagsMask)
+        let required = modifierFlag(for: modifier)
+        guard cleaned.contains(required) else { return false }
+        let others: [NSEvent.ModifierFlags] = [.option, .control, .command, .shift]
+        return !others.contains { $0 != required && cleaned.contains($0) }
+    }
+
+    enum ConvertEntryKind: String {
+        case donut
+        case menu
+        case none
+    }
+
+    /// Decides what the File menu, toolbar and shortcut do for the given
+    /// files: open the donut when it is on, otherwise show Convert to.
+    func convertEntryKind(for sources: [URL]) -> ConvertEntryKind {
+        guard context.conversion.isSwitchOn("enabled"),
+              context.conversion.isSwitchOn("entry.menuAndToolbar"),
+              !sources.isEmpty,
+              let plan = context.conversion.actionPlan(for: sources),
+              plan.isEnabled else { return .none }
+        if context.conversion.isSwitchOn("entry.dragGesture") {
+            let slots = DonutBuilder.slots(for: plan, groupsEnabled: context.conversion.isSwitchOn("ui.groups"))
+            if !slots.isEmpty { return .donut }
+        }
+        return .menu
+    }
+
+    func auditConvertEntryKind() -> String {
+        convertEntryKind(for: model.selectedItems.map(\.url)).rawValue
+    }
+
+    /// Runs the File menu, toolbar or shortcut entry for the selection.
+    func performConvertEntry() {
+        guard view.window != nil else { return }
+        activate()
+        let sources = model.selectedItems.map(\.url)
+        switch convertEntryKind(for: sources) {
+        case .donut:
+            openConversionDonut()
+        case .menu:
+            presentConvertMenu(for: sources, at: nil)
+        case .none:
+            NSSound.beep()
+        }
+    }
+
+    /// Shows the Convert to menu for an explicit file list. Used when the
+    /// donut is off and by the Finder Service handler.
+    func presentConvertMenu(for sources: [URL], at screenPoint: NSPoint?) {
+        guard context.conversion.isSwitchOn("enabled"),
+              context.conversion.isSwitchOn("entry.menuAndToolbar") || screenPoint != nil,
+              let plan = context.conversion.actionPlan(for: sources),
+              plan.isEnabled else {
+            NSSound.beep()
+            return
+        }
+        convertMenuSources = plan.sources
+        let menu = buildConvertSubmenu(plan: plan, title: "Convert to…")
+        guard !menu.items.isEmpty else { return }
+        let origin: NSPoint
+        if let screenPoint, let window = view.window {
+            origin = view.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
+        } else {
+            origin = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+        }
+        menu.popUp(positioning: nil, at: origin, in: view)
+    }
+
+    /// Audit helper: builds the Convert to menu the entry point would show
+    /// without opening a modal menu.
+    func auditConvertMenuTitles(for sources: [URL]) -> [String]? {
+        guard context.conversion.isSwitchOn("enabled"),
+              let plan = context.conversion.actionPlan(for: sources),
+              plan.isEnabled else { return nil }
+        return buildConvertSubmenu(plan: plan, title: "Convert to…").items.map(\.title)
     }
 
     /// Opens the donut for the current selection from the keyboard command.

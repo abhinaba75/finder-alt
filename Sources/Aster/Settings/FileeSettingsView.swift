@@ -1,19 +1,36 @@
+import AppKit
 import SwiftUI
 import AsterCore
 
-/// Publishes the Filee switches from `ConversionSettingsStore` to SwiftUI.
+/// Publishes the Filee switches and conversion options from UserDefaults to SwiftUI.
 final class FileePreferences: ObservableObject {
     private let store: ConversionSettingsStore
+    private let options: ConversionPreferences
     @Published private(set) var values: [String: Bool]
+    @Published private(set) var gestureModifier: ConversionGestureModifier
+    @Published private(set) var shortcut: ConversionShortcut
+    @Published private(set) var shortcutConflict: String?
 
     init(defaults: UserDefaults = .standard) {
         let store = ConversionSettingsStore(defaults: defaults)
+        let options = ConversionPreferences(defaults: defaults)
         self.store = store
+        self.options = options
         self.values = store.allValues
+        self.gestureModifier = options.gestureModifier
+        self.shortcut = options.resolvedShortcut
     }
 
     func isOn(_ toggle: ConversionToggle) -> Bool {
         values[toggle.key] ?? true
+    }
+
+    func isKeyOn(_ key: String) -> Bool {
+        values[key] ?? true
+    }
+
+    func clearShortcutConflict() {
+        shortcutConflict = nil
     }
 
     func set(_ isOn: Bool, for toggle: ConversionToggle) {
@@ -28,6 +45,30 @@ final class FileePreferences: ObservableObject {
         )
     }
 
+    func setGestureModifier(_ modifier: ConversionGestureModifier) {
+        options.gestureModifier = modifier
+        gestureModifier = options.gestureModifier
+        shortcut = options.resolvedShortcut
+    }
+
+    /// Records a shortcut. Returns the conflict text when the chord is refused.
+    @discardableResult
+    func recordShortcut(_ candidate: ConversionShortcut) -> String? {
+        if let conflict = options.setShortcut(candidate) {
+            shortcutConflict = conflict
+            return conflict
+        }
+        shortcutConflict = nil
+        shortcut = options.resolvedShortcut
+        return nil
+    }
+
+    func clearShortcut() {
+        options.clearShortcut()
+        shortcutConflict = nil
+        shortcut = options.resolvedShortcut
+    }
+
     func turnOffAll() {
         store.turnOffAll()
         values = store.allValues
@@ -40,13 +81,18 @@ final class FileePreferences: ObservableObject {
 
     func resetToDefaults() {
         store.resetToDefaults()
+        options.resetToDefaults()
         values = store.allValues
+        gestureModifier = options.gestureModifier
+        shortcut = options.resolvedShortcut
+        shortcutConflict = nil
     }
 }
 
 @MainActor
 struct FileeSettingsView: View {
     @StateObject private var preferences = FileePreferences()
+    @State private var recordingShortcut = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -60,13 +106,82 @@ struct FileeSettingsView: View {
                 Button("Master Only") { preferences.turnOffMasterOnly() }
                     .help("Turn off only the master switch and keep your choices.")
                 Button("Reset") { preferences.resetToDefaults() }
-                    .help("Turn every Filee tool back on.")
+                    .help("Turn every Filee tool back on and restore options to defaults.")
             }
             .controlSize(.small)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             Divider()
             List {
+                Section("Drag gesture and shortcut") {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Gesture modifier")
+                                .font(.system(size: 13))
+                            Text("Hold this key while dragging files to open the format donut.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        Picker("Gesture modifier", selection: Binding(
+                            get: { preferences.gestureModifier },
+                            set: { preferences.setGestureModifier($0) }
+                        )) {
+                            ForEach(ConversionGestureModifier.allCases, id: \.self) { modifier in
+                                Text("\(modifier.title) (\(modifier.symbol))").tag(modifier)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 140)
+                        .disabled(!preferences.isKeyOn("entry.dragGesture"))
+                        .accessibilityIdentifier("conversion.option.gestureModifier")
+                    }
+                    .padding(.vertical, 2)
+
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Convert Selection shortcut")
+                                .font(.system(size: 13))
+                            Text("Control-Option-Space by default. Control-click a chord to change it.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let conflict = preferences.shortcutConflict {
+                                Text(conflict)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color.red)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Button(recordingShortcut ? "Press Keys…" : preferences.shortcut.displayString) {
+                            preferences.clearShortcutConflict()
+                            recordingShortcut.toggle()
+                        }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("conversion.option.recordShortcut")
+                        .accessibilityLabel("Record Convert Selection shortcut, current \(preferences.shortcut.displayString)")
+                        if preferences.shortcut != ConversionShortcut(keyCode: ConversionShortcut.spaceKeyCode, modifiers: [.control, preferences.gestureModifier.modifierSet], keyEquivalent: " ") {
+                            Button("Reset") { preferences.clearShortcut() }
+                                .controlSize(.small)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .background(
+                        ShortcutRecorderMonitor(
+                            recording: $recordingShortcut,
+                            onRecord: { shortcut in
+                                let conflict = preferences.recordShortcut(shortcut)
+                                if conflict == nil {
+                                    recordingShortcut = false
+                                }
+                            },
+                            onCancel: { recordingShortcut = false }
+                        )
+                        .frame(width: 0, height: 0)
+                    )
+                }
                 ForEach(ConversionToggleGroup.allCases, id: \.self) { group in
                     Section(group.title) {
                         ForEach(ConversionSettingsKeys.toggles(in: group)) { toggle in
@@ -78,6 +193,83 @@ struct FileeSettingsView: View {
             .listStyle(.inset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Watches key events while the shortcut recorder is armed. Escape cancels;
+/// any other key with a strong modifier becomes a candidate chord.
+private struct ShortcutRecorderMonitor: NSViewRepresentable {
+    @Binding var recording: Bool
+    let onRecord: (ConversionShortcut) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        NSView(frame: .zero)
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.setRecording(recording)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.stop()
+    }
+
+    @MainActor
+    final class Coordinator {
+        var parent: ShortcutRecorderMonitor
+        private var monitor: Any?
+
+        init(_ parent: ShortcutRecorderMonitor) {
+            self.parent = parent
+        }
+
+        func setRecording(_ on: Bool) {
+            if on, monitor == nil {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+                    MainActor.assumeIsolated {
+                        guard let self else { return event }
+                        return self.handle(event) ? nil : event
+                    }
+                }
+            } else if !on {
+                stop()
+            }
+        }
+
+        func stop() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        private func handle(_ event: NSEvent) -> Bool {
+            // Ignore modifier-only presses.
+            if [54, 55, 56, 57, 58, 59, 60, 61, 62, 63].contains(Int(event.keyCode)) {
+                return true
+            }
+            if event.keyCode == 53 {
+                parent.onCancel()
+                return true
+            }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            var modifiers: ConversionModifierSet = []
+            if flags.contains(.option) { modifiers.insert(.option) }
+            if flags.contains(.control) { modifiers.insert(.control) }
+            if flags.contains(.shift) { modifiers.insert(.shift) }
+            if flags.contains(.command) { modifiers.insert(.command) }
+            let characters = event.charactersIgnoringModifiers ?? ""
+            let key = characters.isEmpty ? "" : String(characters.prefix(1)).lowercased()
+            let shortcut = ConversionShortcut(keyCode: Int(event.keyCode), modifiers: modifiers, keyEquivalent: key)
+            parent.onRecord(shortcut)
+            return true
+        }
     }
 }
 

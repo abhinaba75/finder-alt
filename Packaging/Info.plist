@@ -61,5 +61,23 @@
 	<string>Aster needs access to browse files on removable drives you open.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>Aster needs access to browse files on network volumes you open.</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Convert with Aster</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>convertWithAster</string>
+			<key>NSPortName</key>
+			<string>Aster</string>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

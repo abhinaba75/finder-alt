@@ -12,6 +12,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
     var onRenameKey: (() -> Void)?
     var onQuickLookKey: (() -> Void)?
     var onInteract: (() -> Void)?
+    var conversionModifierMatches: ((NSEvent) -> Bool)?
     var onConversionMouseDown: ((NSEvent, FileItem, [FileItem]) -> Bool)?
     var onConversionMouseDragged: ((NSEvent) -> Bool)?
     var onConversionMouseUp: ((NSEvent) -> Bool)?
@@ -355,8 +356,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         }
         tile.onConversionMouseDown = { [weak self] event in
             guard let self else { return false }
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard flags.contains(.option), !flags.contains(.command), !flags.contains(.shift) else { return false }
+            guard self.conversionModifierMatches?(event) ?? false else { return false }
             self.onInteract?()
             self.window?.makeFirstResponder(self)
             if !self.selectedIDs.contains(item.id) {

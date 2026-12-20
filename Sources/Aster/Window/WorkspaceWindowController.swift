@@ -9,6 +9,7 @@ private extension NSToolbarItem.Identifier {
     static let asterForward = NSToolbarItem.Identifier("Aster.Forward")
     static let asterViewMode = NSToolbarItem.Identifier("Aster.ViewMode")
     static let asterSort = NSToolbarItem.Identifier("Aster.Sort")
+    static let asterConvert = NSToolbarItem.Identifier("Aster.Convert")
     static let asterNewFolder = NSToolbarItem.Identifier("Aster.NewFolder")
     static let asterSearch = NSToolbarItem.Identifier("Aster.Search")
 }
@@ -265,6 +266,39 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         toolbar.allowsUserCustomization = false
         toolbar.autosavesConfiguration = false
         window?.toolbar = toolbar
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(conversionEntrySettingsChanged),
+            name: UserDefaults.didChangeNotification,
+            object: nil
+        )
+        syncConvertToolbarItem()
+    }
+
+    var showsConvertToolbarItem: Bool {
+        context.conversion.isSwitchOn("enabled") && context.conversion.isSwitchOn("entry.menuAndToolbar")
+    }
+
+    @objc private func conversionEntrySettingsChanged() {
+        if Thread.isMainThread {
+            syncConvertToolbarItem()
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.syncConvertToolbarItem() }
+        }
+    }
+
+    /// Adds or removes the Convert toolbar button for `entry.menuAndToolbar`.
+    func syncConvertToolbarItem() {
+        guard let toolbar = window?.toolbar else { return }
+        let exists = toolbar.items.contains { $0.itemIdentifier == .asterConvert }
+        if showsConvertToolbarItem, !exists {
+            let anchor = toolbar.items.firstIndex { $0.itemIdentifier == .asterSort }
+            let raw = (anchor ?? toolbar.items.count - 1) + 1
+            let index = max(0, min(raw, toolbar.items.count))
+            toolbar.insertItem(withItemIdentifier: .asterConvert, at: index)
+        } else if !showsConvertToolbarItem, exists {
+            toolbar.removeItem(withItemIdentifier: .asterConvert)
+        }
     }
 
     private func bindActivePane() {
@@ -503,6 +537,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             .asterForward,
             .asterViewMode,
             .asterSort,
+            .asterConvert,
             .asterNewFolder,
             .flexibleSpace,
             .asterSearch
@@ -575,6 +610,18 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             sortItem = item
             return item
 
+        case .asterConvert:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Convert"
+            item.paletteLabel = "Convert"
+            item.toolTip = "Convert Selection"
+            item.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: "Convert")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(convertFromToolbar(_:))
+            item.setAccessibilityLabel("Convert Selection")
+            return item
+
         case .asterNewFolder:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "New Folder"
@@ -610,7 +657,18 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         if item.itemIdentifier == .asterBack { return activePane.model.canGoBack }
         if item.itemIdentifier == .asterForward { return activePane.model.canGoForward }
+        if item.itemIdentifier == .asterConvert { return canRunConvertEntry() }
         return true
+    }
+
+    private func canRunConvertEntry() -> Bool {
+        let sources = activePane.model.selectedItems.map(\.url)
+        guard !sources.isEmpty else { return false }
+        return activePane.convertEntryKind(for: sources) != .none
+    }
+
+    func auditToolbarHasConvertItem() -> Bool {
+        window?.toolbar?.items.contains { $0.itemIdentifier == .asterConvert } ?? false
     }
 
     // MARK: Tabs and close handling
@@ -793,7 +851,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     @objc func convertSelection(_ sender: Any?) {
-        activePane.openConversionDonut()
+        activePane.performConvertEntry()
+    }
+
+    @objc func convertFromToolbar(_ sender: Any?) {
+        activePane.performConvertEntry()
     }
 
     @objc func moveSelectionToTrash(_ sender: Any?) {
@@ -1000,10 +1062,20 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return selectionCount > 0
         case #selector(compressSelection(_:)):
             return selectionCount > 0 && !model.isVirtual
-        case #selector(convertSelection(_:)):
-            guard selectionCount > 0,
-                  let plan = context.conversion.donutPlan(for: model.selectedItems.map(\.url)) else { return false }
-            return plan.isEnabled
+        case #selector(convertSelection(_:)), #selector(convertFromToolbar(_:)):
+            if menuItem.action == #selector(convertSelection(_:)) {
+                let shortcutOn = context.conversion.isSwitchOn("enabled")
+                    && context.conversion.isSwitchOn("entry.selectionShortcut")
+                if shortcutOn {
+                    let shortcut = context.conversion.options.resolvedShortcut
+                    menuItem.keyEquivalent = shortcut.keyEquivalent
+                    menuItem.keyEquivalentModifierMask = shortcut.modifiers.eventFlags
+                } else {
+                    menuItem.keyEquivalent = ""
+                    menuItem.keyEquivalentModifierMask = []
+                }
+            }
+            return canRunConvertEntry()
         case #selector(moveSelectionToTrash(_:)), #selector(deleteSelectionImmediately(_:)),
              #selector(getInfoSelection(_:)), #selector(revealSelectionInFinder(_:)):
             return selectionCount > 0

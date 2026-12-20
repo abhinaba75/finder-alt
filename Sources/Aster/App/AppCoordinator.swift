@@ -40,6 +40,24 @@ final class AppCoordinator {
         }
         conversion.onShowWindow = { [weak self] in self?.showConversions() }
         conversion.onRevealOutput = { [weak self] url in self?.selectInActivePane(url) ?? false }
+        conversion.onJobFinished = { [weak self] job in
+            self?.registerConversionUndo(for: job)
+        }
+    }
+
+    // MARK: Undo for finished conversions
+
+    private func registerConversionUndo(for job: ConversionJob) {
+        let output = job.outputURL
+        guard ConversionUndoPolicy.shouldRegisterUndo(
+            job: job,
+            outputExists: FileManager.default.fileExists(atPath: output.path)
+        ) else { return }
+        let undo = context.undo
+        undo.register(title: ConversionUndoPolicy.undoTitle(for: job)) {
+            guard FileManager.default.fileExists(atPath: output.path) else { return }
+            _ = try LocalFileSystem.moveToTrash(at: output)
+        }
     }
 
     var defaultStartURL: URL {
@@ -217,6 +235,65 @@ final class AppCoordinator {
         conversionsWindowController?.showWindow(nil)
         conversionsWindowController?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    // MARK: Conversions window actions
+
+    func cancelAllConversions() {
+        context.conversion.cancelAllJobs()
+    }
+
+    func clearFinishedConversions() {
+        context.conversion.clearFinishedJobs()
+    }
+
+    func revealLastConversionOutput() {
+        context.conversion.revealLastOutput()
+    }
+
+    func openLastConversionOutput() {
+        context.conversion.openLastOutput()
+    }
+
+    // MARK: Finder Service
+
+    private(set) var lastFinderServiceURLs: [URL] = []
+    private(set) var lastFinderServiceError: String?
+
+    func validateFinderService(urls: [URL]) -> Result<ConversionMenuPlan, FinderServiceError> {
+        let conversion = context.conversion
+        return ConversionFinderService.validate(urls: urls) { key in
+            conversion.isSwitchOn(key)
+        }
+    }
+
+    /// Queues files sent by the Finder Service. When `presentMenu` is true it
+    /// opens the Convert to menu in the active window; audit calls pass false.
+    @discardableResult
+    func handleFinderService(filenames: [String], presentMenu: Bool = true) -> String? {
+        let urls = ConversionFinderService.urls(fromFilenames: filenames)
+        switch validateFinderService(urls: urls) {
+        case .failure(let error):
+            lastFinderServiceError = error.errorDescription
+            lastFinderServiceURLs = []
+            return error.errorDescription
+        case .success(let plan):
+            lastFinderServiceError = nil
+            lastFinderServiceURLs = plan.sources
+            guard presentMenu else { return nil }
+            if activeWorkspaceWindow() == nil {
+                showInitialWindow()
+            }
+            NSApp.activate()
+            if let pane = activeWorkspaceWindow()?.workspace.activePane {
+                let point = NSEvent.mouseLocation
+                pane.activate()
+                DispatchQueue.main.async { [weak pane] in
+                    pane?.presentConvertMenu(for: plan.sources, at: point)
+                }
+            }
+            return nil
+        }
     }
 
     /// Selects a finished output when a visible pane shows its folder.

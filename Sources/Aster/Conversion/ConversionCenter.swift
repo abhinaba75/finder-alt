@@ -20,7 +20,11 @@ struct DonutAuditSnapshot: Equatable {
 @MainActor
 final class ConversionCenter: ObservableObject {
     @Published private(set) var jobs: [ConversionJob] = []
+    @Published private(set) var historyEntries: [ConversionHistoryEntry] = []
     let settings: ConversionSettingsStore
+    let options: ConversionPreferences
+    let history: ConversionHistoryStore
+    let onboarding: ConversionOnboardingController
     let donut = DonutController()
     private let client: ConversionClient
     private let queue: ConversionQueue
@@ -30,6 +34,8 @@ final class ConversionCenter: ObservableObject {
     /// Selects a finished output in a visible pane. Returns false when no pane
     /// shows its folder, so the caller can reveal it in Finder instead.
     var onRevealOutput: ((URL) -> Bool)?
+    /// Called once when a job ends, for Undo registration in the coordinator.
+    var onJobFinished: ((ConversionJob) -> Void)?
 
     // Donut gesture state.
     private var tracker = ConversionGestureTracker()
@@ -46,9 +52,15 @@ final class ConversionCenter: ObservableObject {
     private var progressOutputURL: URL?
     private var progressHideWorkItem: DispatchWorkItem?
 
-    init(defaults: UserDefaults = .standard, helperURL: URL? = nil) {
+    init(defaults: UserDefaults = .standard, helperURL: URL? = nil, historyURL: URL? = nil) {
         let settings = ConversionSettingsStore(defaults: defaults)
         self.settings = settings
+        let options = ConversionPreferences(defaults: defaults)
+        self.options = options
+        let history = ConversionHistoryStore(fileURL: historyURL)
+        self.history = history
+        self.onboarding = ConversionOnboardingController(preferences: options)
+        self.historyEntries = history.entries
         let client = ConversionClient(helperURL: helperURL)
         self.client = client
         let queue = ConversionQueue(transport: client, maxConcurrentJobs: 2)
@@ -74,6 +86,114 @@ final class ConversionCenter: ObservableObject {
         donut.onKey = { [weak self] command in
             MainActor.assumeIsolated { self?.handleDonutKey(command) ?? false }
         }
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: defaults,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.historySettingChanged()
+            }
+        }
+    }
+
+    private func historySettingChanged() {
+        let visible = showsHistory ? history.entries : []
+        if visible != historyEntries {
+            historyEntries = visible
+        }
+    }
+
+    // MARK: Switches, history and window actions
+
+    func isSwitchOn(_ key: String) -> Bool {
+        settings.isOn(key: key)
+    }
+
+    var showsHistory: Bool { settings.isOn(key: "ui.history") }
+
+    var activeJobCount: Int { jobs.filter { $0.state.isActive }.count }
+    var hasActiveJobs: Bool { activeJobCount > 0 }
+    var finishedJobs: [ConversionJob] { jobs.filter { !$0.state.isActive } }
+
+    /// Newest finished job that produced an output.
+    var lastSucceededJob: ConversionJob? {
+        jobs.last(where: { $0.state == .succeeded })
+    }
+
+    /// Plan for the File menu, toolbar and shortcut entry. It depends on the
+    /// master switch and family switches, not on the context menu switch.
+    func actionPlan(for sources: [URL]) -> ConversionMenuPlan? {
+        ConversionMenuBuilder.donutPlan(for: sources) { [settings] key in
+            settings.isOn(key: key)
+        }
+    }
+
+    func cancelAllJobs() {
+        queue.cancelAll()
+    }
+
+    func revealLastOutput() {
+        guard let job = lastSucceededJob else { return }
+        if !(onRevealOutput?(job.outputURL) ?? false) {
+            reveal(job)
+        }
+    }
+
+    func openLastOutput() {
+        guard let job = lastSucceededJob else { return }
+        open(job)
+    }
+
+    func clearFinishedJobs() {
+        queue.clearFinished()
+    }
+
+    /// Cancels every active job and waits briefly for the helper to answer,
+    /// used by the quit guard before the app terminates.
+    func cancelAllAndWait(timeout: TimeInterval = 5) async {
+        guard hasActiveJobs else { return }
+        queue.cancelAll()
+        let deadline = Date().addingTimeInterval(timeout)
+        while hasActiveJobs, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    /// Records a finished job in history when `ui.history` is on.
+    private func recordHistory(for job: ConversionJob) {
+        guard settings.isOn(key: "ui.history") else { return }
+        guard history.add(job: job) != nil else { return }
+        historyEntries = history.entries
+    }
+
+    func clearHistory() {
+        history.clear()
+        historyEntries = []
+    }
+
+    func revealHistoryEntry(_ entry: ConversionHistoryEntry) {
+        guard let path = entry.outputPath else { return }
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            NSSound.beep()
+            return
+        }
+        if !(onRevealOutput?(url) ?? false) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    func reloadHistory() {
+        history.reload()
+        historyEntries = showsHistory ? history.entries : []
+    }
+
+    /// Shows the first-use donut guide once when `ui.onboarding` is on.
+    func showOnboardingIfNeeded() {
+        guard settings.isOn(key: "enabled"), settings.isOn(key: "ui.onboarding"),
+              !options.onboardingSeen else { return }
+        onboarding.show(modifier: options.gestureModifier)
     }
 
     /// The Convert to submenu plan for a selection, or nil when the entry
@@ -116,6 +236,7 @@ final class ConversionCenter: ObservableObject {
             added.append(queue.enqueue(source: source, target: target))
         }
         guard !added.isEmpty else { return [] }
+        showOnboardingIfNeeded()
         if openWindow {
             onShowWindow?()
         }
@@ -142,10 +263,12 @@ final class ConversionCenter: ObservableObject {
     }
 
     private func handleFinished(_ job: ConversionJob) {
+        recordHistory(for: job)
         switch job.state {
         case .succeeded:
-            guard settings.isOn(key: "ui.revealResult") else { return }
-            if !(onRevealOutput?(job.outputURL) ?? false) {
+            onJobFinished?(job)
+            if settings.isOn(key: "ui.revealResult"),
+               !(onRevealOutput?(job.outputURL) ?? false) {
                 reveal(job)
             }
         case .failed:

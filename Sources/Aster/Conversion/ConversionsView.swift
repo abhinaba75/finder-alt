@@ -35,6 +35,8 @@ struct ConversionsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            header
+            Divider()
             if center.jobs.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "arrow.triangle.2.circlepath.circle")
@@ -48,8 +50,8 @@ struct ConversionsView: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 340)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(30)
+                .frame(maxWidth: .infinity, maxHeight: 180)
+                .padding(24)
             } else {
                 List(center.jobs) { job in
                     ConversionJobRow(
@@ -62,8 +64,124 @@ struct ConversionsView: View {
                 }
                 .listStyle(.inset)
             }
+            if center.showsHistory {
+                Divider()
+                historySection
+            }
         }
         .frame(minWidth: 480, minHeight: 320)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text(center.hasActiveJobs ? "\(center.activeJobCount) active" : "No active conversions")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Menu {
+                Button("Cancel All") { center.cancelAllJobs() }
+                    .disabled(!center.hasActiveJobs)
+                Button("Clear Finished") { center.clearFinishedJobs() }
+                    .disabled(center.finishedJobs.isEmpty)
+                Divider()
+                Button("Reveal Last Output") { center.revealLastOutput() }
+                    .disabled(center.lastSucceededJob == nil)
+                Button("Open Last Output") { center.openLastOutput() }
+                    .disabled(center.lastSucceededJob == nil)
+            } label: {
+                Label("Actions", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityLabel("Conversion actions")
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("History")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button("Clear History") { center.clearHistory() }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11))
+                    .disabled(center.historyEntries.isEmpty)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
+            if center.historyEntries.isEmpty {
+                Text("Finished conversions appear here for quick reference.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(center.historyEntries) { entry in
+                            ConversionHistoryRow(entry: entry, onReveal: {
+                                center.revealHistoryEntry(entry)
+                            })
+                            Divider()
+                        }
+                    }
+                }
+                .frame(maxHeight: 150)
+            }
+        }
+    }
+}
+
+@MainActor
+private struct ConversionHistoryRow: View {
+    let entry: ConversionHistoryEntry
+    let onReveal: () -> Void
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.jobName)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                Text(entry.sourcePath)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("\(entry.result.capitalized) · \(Self.timeFormatter.string(from: entry.timestamp))")
+                    .font(.system(size: 10))
+                    .foregroundStyle(entry.result == "failed" ? Color.red : Color.secondary)
+                    .lineLimit(1)
+                if let outputPath = entry.outputPath {
+                    Text(outputPath)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 6)
+            if entry.outputPath != nil {
+                Button("Reveal") { onReveal() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
     }
 }
 
