@@ -3,11 +3,18 @@
 import PackageDescription
 
 var products: [Product] = [
-    .library(name: "AsterCore", targets: ["AsterCore"])
+    .library(name: "AsterCore", targets: ["AsterCore"]),
+    .executable(name: "aster", targets: ["AsterCLI"])
 ]
 
 var targets: [Target] = [
     .target(name: "AsterCore", resources: [.copy("Resources/Localizable.xcstrings")]),
+    .executableTarget(
+        name: "AsterCLI",
+        dependencies: ["AsterCore"],
+        path: "Sources/AsterCLI",
+        swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
     .testTarget(name: "AsterCoreTests", dependencies: ["AsterCore"])
 ]
 
