@@ -88,6 +88,7 @@ final class ConversionCenter: ObservableObject {
         self.profileStore = DonutProfileStore(defaults: defaults)
         self.lookStore = DonutLookStore(defaults: defaults)
         self.languageStore = ConversionLanguageStore(defaults: defaults)
+        self.engineManager = engineManager ?? ConversionEngineManager(defaults: defaults)
         let client = ConversionClient(helperURL: helperURL)
         self.client = client
         let queue = ConversionQueue(transport: client, maxConcurrentJobs: 2)
