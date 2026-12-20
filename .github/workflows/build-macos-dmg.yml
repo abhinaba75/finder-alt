@@ -107,46 +107,84 @@ jobs:
             dist/Aster-*-arm64.dmg.sha256
           if-no-files-found: error
 
-      - name: Launch app and capture a CI screenshot
+      - name: Run UI audit on the real app
         run: |
-          mkdir -p dist
-          open -n "$PWD/dist/Aster.app" > /tmp/aster-open.log 2>&1
-          sleep 6
+          AUDIT_DIR="$PWD/dist/ui-audit"
+          rm -rf "$AUDIT_DIR"
+          mkdir -p "$AUDIT_DIR"
+          rm -f /tmp/aster-ui-audit.stdout /tmp/aster-ui-audit.stderr /tmp/aster-ui-audit.open.log
+          open -n --stdout /tmp/aster-ui-audit.stdout --stderr /tmp/aster-ui-audit.stderr \
+            "$PWD/dist/Aster.app" --args --ui-audit "$AUDIT_DIR" > /tmp/aster-ui-audit.open.log 2>&1 || true
+          for i in $(seq 1 240); do
+            if [[ -s "$AUDIT_DIR/ui-audit-report.json" ]]; then break; fi
+            if ! pgrep -x Aster > /dev/null && [[ $i -gt 4 ]]; then break; fi
+            sleep 1
+          done
           echo "--- open output ---"
-          cat /tmp/aster-open.log || true
+          cat /tmp/aster-ui-audit.open.log || true
           echo "--- Aster processes ---"
           pgrep -lf Aster || true
-          if ! pgrep -x Aster > /dev/null; then
-            echo "::error::Aster exited during startup"
-            echo "--- Aster crash reports ---"
+          echo "--- app stdout tail ---"
+          tail -80 /tmp/aster-ui-audit.stdout 2>/dev/null || true
+          echo "--- app stderr tail ---"
+          tail -80 /tmp/aster-ui-audit.stderr 2>/dev/null || true
+          if [[ ! -s "$AUDIT_DIR/ui-audit-report.json" ]]; then
+            echo "::error::UI audit did not produce a report"
+            cp /tmp/aster-ui-audit.stdout "$AUDIT_DIR/app-stdout.log" 2>/dev/null || true
+            cp /tmp/aster-ui-audit.stderr "$AUDIT_DIR/app-stderr.log" 2>/dev/null || true
+            log show --last 4m --predicate 'process == "Aster"' --style compact > "$AUDIT_DIR/aster-unified.log" 2>/dev/null || true
             CRASH="$(ls -t "$HOME/Library/Logs/DiagnosticReports"/Aster* /Library/Logs/DiagnosticReports/Aster* 2>/dev/null | head -1 || true)"
             if [[ -n "$CRASH" ]]; then
               echo "Crash report: $CRASH"
+              cp "$CRASH" "$AUDIT_DIR/crash.log" 2>/dev/null || true
               sed -n '1,140p' "$CRASH" || true
             fi
-            echo "--- recent Aster log lines ---"
-            log show --last 30s --predicate 'process == "Aster"' --style compact 2>/dev/null | tail -60 || true
-            exit 1
-          fi
-          osascript -e 'tell application "Aster" to activate' >/dev/null 2>&1 || true
-          sleep 2
-          screencapture -x dist/aster-screenshot.png
-          if [[ ! -s dist/aster-screenshot.png ]]; then
-            echo "::error::No screenshot was produced on this runner"
+            tail -160 "$AUDIT_DIR/aster-unified.log" || true
             pkill -x Aster || true
             exit 1
           fi
+          sleep 2
           pkill -x Aster || true
-          ls -lh dist/aster-screenshot.png
+          log show --last 8m --predicate 'process == "Aster"' --style compact > "$AUDIT_DIR/aster-unified.log" 2>/dev/null || true
+          cp /tmp/aster-ui-audit.stdout "$AUDIT_DIR/app-stdout.log" 2>/dev/null || true
+          cp /tmp/aster-ui-audit.stderr "$AUDIT_DIR/app-stderr.log" 2>/dev/null || true
+          ls -lh "$AUDIT_DIR"
+          UI_AUDIT_FAILED=0
+          python3 - <<'PY' || UI_AUDIT_FAILED=1
+          import json
+          import sys
+          report_path = 'dist/ui-audit/ui-audit-report.json'
+          with open(report_path, 'r', encoding='utf-8') as handle:
+              report = json.load(handle)
+          print('UI audit passed:', report.get('passed'))
+          print('Issues:', len(report.get('issues', [])))
+          for issue in report.get('issues', [])[:60]:
+              print('  ISSUE', issue.get('kind'), issue.get('context'), '::', issue.get('detail'))
+          rows = report.get('matrix', [])
+          print('Drag matrix rows:', len(rows), 'passed:', sum(1 for row in rows if row.get('passed')))
+          for row in rows:
+              if not row.get('passed'):
+                  print('  FAILED ROW', row.get('name'), '::', row.get('observed'))
+          for shot in report.get('screenshots', []):
+              print('  SHOT', shot.get('name'), shot.get('requestedWidth'), 'x', shot.get('requestedHeight'),
+                    'window', shot.get('actualWidth'), 'x', shot.get('actualHeight'),
+                    'pixels', shot.get('pixelWidth'), 'x', shot.get('pixelHeight'), 'captured', shot.get('captured'))
+          failed_checks = [key for key, value in report.get('checks', {}).items() if not value]
+          for key in failed_checks:
+              print('  FAILED CHECK', key)
+          sys.exit(0 if report.get('passed') and not failed_checks else 1)
+          PY
+          if [[ "$UI_AUDIT_FAILED" -ne 0 ]]; then
+            exit 1
+          fi
 
-      - name: Upload CI screenshot
+      - name: Upload UI audit screenshots and report
         if: always()
-        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: Aster-ci-screenshot
-          path: dist/aster-screenshot.png
-          if-no-files-found: ignore
+          name: Aster-ui-audit
+          path: dist/ui-audit/
+          if-no-files-found: warn
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
