@@ -66,11 +66,14 @@ public struct DonutSubSlot: Equatable, Hashable, Sendable, Identifiable {
     public let id: String
     public let title: String
     public let formatID: String
+    /// SF Symbol shown with the label.
+    public let icon: String
 
-    public init(id: String, title: String, formatID: String) {
+    public init(id: String, title: String, formatID: String, icon: String = DonutProfileSymbols.defaultSymbol) {
         self.id = id
         self.title = title
         self.formatID = formatID
+        self.icon = icon
     }
 }
 
@@ -80,14 +83,17 @@ public struct DonutSlot: Equatable, Hashable, Sendable, Identifiable {
     public let id: String
     public let title: String
     public var members: [DonutSubSlot]
+    /// SF Symbol shown with the label.
+    public let icon: String
 
     public var isGroup: Bool { !members.isEmpty }
     public var formatID: String? { isGroup ? nil : id }
 
-    public init(id: String, title: String, members: [DonutSubSlot] = []) {
+    public init(id: String, title: String, members: [DonutSubSlot] = [], icon: String = DonutProfileSymbols.defaultSymbol) {
         self.id = id
         self.title = title
         self.members = members
+        self.icon = icon
     }
 }
 
@@ -132,6 +138,8 @@ public struct DonutGeometry: Equatable, Sendable {
     public var strokePadding: Double
     public var maxGroupMembers: Int
     public var groupSpread: Double
+    /// Mirrors slice order and hit testing for right-to-left languages.
+    public var isRightToLeft: Bool
 
     public init(
         outerRadius: Double = 150,
@@ -141,7 +149,8 @@ public struct DonutGeometry: Equatable, Sendable {
         subRingGap: Double = 6,
         strokePadding: Double = 4,
         maxGroupMembers: Int = 6,
-        groupSpread: Double = 1.0
+        groupSpread: Double = 1.0,
+        isRightToLeft: Bool = false
     ) {
         self.outerRadius = outerRadius
         self.holeRatio = holeRatio
@@ -151,6 +160,7 @@ public struct DonutGeometry: Equatable, Sendable {
         self.strokePadding = strokePadding
         self.maxGroupMembers = maxGroupMembers
         self.groupSpread = groupSpread
+        self.isRightToLeft = isRightToLeft
     }
 
     public var innerRadius: Double { outerRadius * holeRatio }
@@ -182,12 +192,29 @@ public struct DonutGeometry: Equatable, Sendable {
         public let end: Double
     }
 
-    /// Equal slices clockwise from 12 o'clock. Slice 0 is centered on the top.
+    /// Maps a logical angle to the display angle. Right-to-left mirrors the
+    /// ring around 12 o'clock.
+    public func displayAngle(_ logical: Double) -> Double {
+        var normalized = logical.truncatingRemainder(dividingBy: 360)
+        if normalized < 0 { normalized += 360 }
+        guard isRightToLeft else { return normalized }
+        let mirrored = 360 - normalized
+        return mirrored >= 360 ? 0 : mirrored
+    }
+
+    /// Maps a display angle back to a logical angle.
+    public func logicalAngle(_ display: Double) -> Double {
+        displayAngle(display)
+    }
+
+    /// Equal slices clockwise from 12 o'clock, or counter-clockwise in a
+    /// right-to-left layout. Slice 0 is centered on the top.
     public func sliceAngles(count: Int) -> [SliceAngles] {
         guard count > 0 else { return [] }
         let span = 360.0 / Double(count)
         return (0..<count).map { index in
-            let center = Double(index) * span
+            let logicalCenter = Double(index) * span
+            let center = displayAngle(logicalCenter)
             return SliceAngles(index: index, center: center, start: center - span / 2, end: center + span / 2)
         }
     }
@@ -210,9 +237,8 @@ public struct DonutGeometry: Equatable, Sendable {
     public func slotIndex(forAngle angle: Double, count: Int) -> Int? {
         guard count > 0 else { return nil }
         let span = 360.0 / Double(count)
-        var normalized = angle.truncatingRemainder(dividingBy: 360)
-        if normalized < 0 { normalized += 360 }
-        let shifted = normalized + span / 2
+        let logical = logicalAngle(angle)
+        let shifted = logical + span / 2
         let index = Int(floor(shifted / span)) % count
         return index
     }
@@ -221,7 +247,7 @@ public struct DonutGeometry: Equatable, Sendable {
     public func memberAngles(groupIndex: Int, slotCount: Int, memberCount: Int) -> [SliceAngles]? {
         guard slotCount > 0, memberCount > 0, groupIndex >= 0, groupIndex < slotCount else { return nil }
         let sliceSpan = 360.0 / Double(slotCount)
-        let groupCenter = Double(groupIndex) * sliceSpan
+        let groupCenter = displayAngle(Double(groupIndex) * sliceSpan)
         let totalSpan = min(360.0, sliceSpan * max(0.1, groupSpread))
         let memberSpan = totalSpan / Double(memberCount)
         return (0..<memberCount).map { index in
@@ -321,29 +347,153 @@ public enum DonutBuilder {
             guard let format = FileFormatCatalogue.format(forID: target.formatID) else { continue }
             if let presetID = target.presetID {
                 guard result.count < maxSlots else { continue }
-                result.append(DonutSlot(id: "preset:\(presetID)", title: target.title))
+                result.append(DonutSlot(id: "preset:\(presetID)", title: target.title, icon: "arrow.triangle.2.circlepath"))
                 continue
             }
             let label = ConversionSupport.shortLabel(forFormatID: format.id)
+            let icon = DonutProfileSymbols.symbol(forFormatID: format.id)
             if let group = groupsEnabled ? group(for: format.category) : nil {
                 if let index = groupIndexByID[group.id] {
                     var existing = result[index]
                     guard existing.members.count < maxGroupMembers else { continue }
-                    existing.members.append(DonutSubSlot(id: format.id, title: label, formatID: format.id))
+                    existing.members.append(DonutSubSlot(id: format.id, title: label, formatID: format.id, icon: icon))
                     result[index] = existing
                 } else {
                     guard result.count < maxSlots else { continue }
                     groupIndexByID[group.id] = result.count
                     result.append(DonutSlot(id: group.id, title: group.title, members: [
-                        DonutSubSlot(id: format.id, title: label, formatID: format.id)
-                    ]))
+                        DonutSubSlot(id: format.id, title: label, formatID: format.id, icon: icon)
+                    ], icon: "folder"))
                 }
             } else {
                 guard result.count < maxSlots else { continue }
-                result.append(DonutSlot(id: format.id, title: label))
+                result.append(DonutSlot(id: format.id, title: label, icon: icon))
             }
         }
         return result
+    }
+
+    /// Builds slots from a profile and the selection's plan. Formats not in
+    /// the profile, or not valid for the selection, are omitted. Presets from
+    /// the plan follow the profile slots. When groups are off, group members
+    /// become single slots in profile order.
+    public static func profileSlots(
+        for plan: ConversionMenuPlan,
+        profile: DonutProfile,
+        groupsEnabled: Bool = true
+    ) -> [DonutSlot] {
+        guard profile.isValid else { return slots(for: plan, groupsEnabled: groupsEnabled) }
+        var targetByFormat: [String: ConversionTargetOption] = [:]
+        var presetTargets: [ConversionTargetOption] = []
+        for target in plan.targets {
+            if target.presetID != nil {
+                presetTargets.append(target)
+            } else if targetByFormat[target.formatID] == nil {
+                targetByFormat[target.formatID] = target
+            }
+        }
+        var result: [DonutSlot] = []
+        var used: Set<String> = []
+        for slot in profile.slots {
+            guard result.count < maxSlots else { break }
+            if slot.isGroup {
+                if groupsEnabled {
+                    var members: [DonutSubSlot] = []
+                    for member in slot.members {
+                        guard targetByFormat[member.formatID] != nil, !used.contains(member.formatID) else { continue }
+                        members.append(DonutSubSlot(
+                            id: member.formatID,
+                            title: member.displayLabel,
+                            formatID: member.formatID,
+                            icon: member.icon
+                        ))
+                        used.insert(member.formatID)
+                    }
+                    if !members.isEmpty {
+                        let title = slot.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                        result.append(DonutSlot(
+                            id: slot.id,
+                            title: title.isEmpty ? "Group" : title,
+                            members: members,
+                            icon: slot.icon
+                        ))
+                    }
+                } else {
+                    for member in slot.members {
+                        guard result.count < maxSlots else { break }
+                        guard targetByFormat[member.formatID] != nil, !used.contains(member.formatID) else { continue }
+                        result.append(DonutSlot(
+                            id: member.formatID,
+                            title: member.displayLabel,
+                            icon: member.icon
+                        ))
+                        used.insert(member.formatID)
+                    }
+                }
+            } else if let formatID = slot.formatID {
+                guard result.count < maxSlots else { break }
+                guard targetByFormat[formatID] != nil, !used.contains(formatID) else { continue }
+                result.append(DonutSlot(id: formatID, title: slot.displayLabel, icon: slot.icon))
+                used.insert(formatID)
+            }
+        }
+        for target in presetTargets {
+            guard result.count < maxSlots else { break }
+            let id = target.presetID ?? target.formatID
+            guard !used.contains("preset:\(id)") else { continue }
+            result.append(DonutSlot(id: "preset:\(id)", title: target.title, icon: "arrow.triangle.2.circlepath"))
+            used.insert("preset:\(id)")
+        }
+        return result
+    }
+
+    /// Builds preview slots for the editor. It shows every configured slot in
+    /// profile order, even when a format is not valid for a real selection.
+    public static func previewSlots(
+        for profile: DonutProfile,
+        groupsEnabled: Bool = true
+    ) -> [DonutSlot] {
+        var result: [DonutSlot] = []
+        var used: Set<String> = []
+        for slot in profile.slots {
+            guard result.count < maxSlots else { break }
+            if slot.isGroup {
+                let members = slot.members.compactMap { member -> DonutSubSlot? in
+                    guard DonutProfile.knownFormatIDs.contains(member.formatID), !used.contains(member.formatID) else { return nil }
+                    used.insert(member.formatID)
+                    return DonutSubSlot(
+                        id: member.formatID,
+                        title: member.displayLabel,
+                        formatID: member.formatID,
+                        icon: DonutProfileSymbols.isAllowed(member.icon) ? member.icon : DonutProfileSymbols.symbol(forFormatID: member.formatID)
+                    )
+                }
+                let usableMembers = Array(members.prefix(maxGroupMembers))
+                if groupsEnabled, !usableMembers.isEmpty {
+                    let title = slot.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                    result.append(DonutSlot(
+                        id: slot.id,
+                        title: title.isEmpty ? "Group" : title,
+                        members: usableMembers,
+                        icon: DonutProfileSymbols.isAllowed(slot.icon) ? slot.icon : "folder"
+                    ))
+                } else if !groupsEnabled {
+                    for member in usableMembers {
+                        guard result.count < maxSlots else { break }
+                        result.append(DonutSlot(id: member.formatID, title: member.title, icon: member.icon))
+                    }
+                }
+            } else if let formatID = slot.formatID {
+                guard DonutProfile.knownFormatIDs.contains(formatID), !used.contains(formatID) else { continue }
+                used.insert(formatID)
+                result.append(DonutSlot(
+                    id: formatID,
+                    title: slot.displayLabel,
+                    icon: DonutProfileSymbols.isAllowed(slot.icon) ? slot.icon : DonutProfileSymbols.symbol(forFormatID: formatID)
+                ))
+            }
+        }
+        return Array(result.prefix(maxSlots))
     }
 
     /// Resolves a selection to the format id it commits.

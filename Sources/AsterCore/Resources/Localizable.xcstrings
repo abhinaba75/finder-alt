@@ -1,0 +1,6156 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "convert": {
+      "comment": "Donut hub title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحويل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertir"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertieren"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "המר"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تبدیل"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertir"
+          }
+        }
+      }
+    },
+    "dragToFormat": {
+      "comment": "Donut hub subtitle",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag to a format"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اسحب إلى صيغة"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖到某个格式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Glissez vers un format"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu einem Format ziehen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "גרור לפורמט"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "形式へドラッグ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "به یک قالب بکشید"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Drag to a format"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrastra a un formato"
+          }
+        }
+      }
+    },
+    "convertTo": {
+      "comment": "Donut hub title when a format is highlighted",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert to"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحويل إلى"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转换为"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertir en"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertieren in"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "המר ל"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換先"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تبدیل به"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertir a"
+          }
+        }
+      }
+    },
+    "conversionFormats": {
+      "comment": "Donut accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion formats"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صيغ التحويل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转换格式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Formats de conversion"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertierungsformate"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פורמטי המרה"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換形式"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قالب‌های تبدیل"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion formats"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Formatos de conversión"
+          }
+        }
+      }
+    },
+    "reveal": {
+      "comment": "Progress face button and history button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إظهار"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anzeigen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הצג"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نمایش"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar"
+          }
+        }
+      }
+    },
+    "noFormats": {
+      "comment": "Donut ring summary when empty",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No formats"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا توجد صيغ"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有格式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun format"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Formate"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אין פורמטים"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "形式がありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هیچ قالبی نیست"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No formats"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin formatos"
+          }
+        }
+      }
+    },
+    "converting": {
+      "comment": "Progress accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converting"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ التحويل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在转换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion en cours"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird konvertiert"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ממיר"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در حال تبدیل"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convirtiendo"
+          }
+        }
+      }
+    },
+    "conversionFinished": {
+      "comment": "Progress accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion finished"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اكتمل التحويل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转换完成"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion terminée"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertierung beendet"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ההמרה הסתיימה"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換完了"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion finished"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversión terminada"
+          }
+        }
+      }
+    },
+    "conversionFailed": {
+      "comment": "Donut progress error",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion failed"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فشل التحويل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转换失败"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Échec de la conversion"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertierung fehlgeschlagen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ההמרה נכשלה"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換に失敗しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تبدیل ناموفق بود"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion failed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error al convertir"
+          }
+        }
+      }
+    },
+    "conversionCancelled": {
+      "comment": "Donut progress accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion cancelled"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أُلغي التحويل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转换已取消"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion annulée"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertierung abgebrochen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ההמרה בוטלה"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換をキャンセルしました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion cancelled"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversión cancelada"
+          }
+        }
+      }
+    },
+    "cancelled": {
+      "comment": "Progress and job status",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelled"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أُلغي"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annulé"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgebrochen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בוטל"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル済み"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لغو شد"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelled"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelado"
+          }
+        }
+      }
+    },
+    "filesReady": {
+      "comment": "Batch success detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "files ready"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ملفات جاهزة"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "个文件已就绪"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "fichiers prêts"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dateien bereit"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קבצים מוכנים"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル完了"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "files ready"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "archivos listos"
+          }
+        }
+      }
+    },
+    "doneOf": {
+      "comment": "Batch progress detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "of"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "من"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "/"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sur"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "von"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מתוך"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "/"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "of"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "de"
+          }
+        }
+      }
+    },
+    "done": {
+      "comment": "Batch progress detail",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "done"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "terminés"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "fertig"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בוצע"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "done"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hechos"
+          }
+        }
+      }
+    },
+    "conversionProgress": {
+      "comment": "Donut progress accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion progress"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تقدم التحويل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转换进度"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Progression de la conversion"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertierungsfortschritt"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "התקדמות ההמרה"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換の進行状況"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion progress"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Progreso de conversión"
+          }
+        }
+      }
+    },
+    "convertingTo": {
+      "comment": "Progress title prefix",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converting to"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "التحويل إلى"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在转换为"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion en"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertieren in"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ממיר ל"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換先"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Converting to"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convirtiendo a"
+          }
+        }
+      }
+    },
+    "noActiveConversions": {
+      "comment": "Conversions header",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No active conversions"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا توجد تحويلات نشطة"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有进行中的转换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucune conversion active"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine aktiven Konvertierungen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אין המרות פעילות"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行中の変換はありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No active conversions"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay conversiones activas"
+          }
+        }
+      }
+    },
+    "activeCount": {
+      "comment": "Conversions header count label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "active"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نشط"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进行中"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "actives"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "aktiv"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פעילות"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "active"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "activas"
+          }
+        }
+      }
+    },
+    "actions": {
+      "comment": "Conversions menu",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actions"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إجراءات"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktionen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פעולות"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اقدامات"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Actions"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acciones"
+          }
+        }
+      }
+    },
+    "cancelAll": {
+      "comment": "Conversions menu",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel All"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إلغاء الكل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部取消"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tout annuler"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle abbrechen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בטל הכל"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてキャンセル"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel All"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelar todo"
+          }
+        }
+      }
+    },
+    "clearFinished": {
+      "comment": "Conversions menu",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Finished"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مسح المنتهية"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除已完成"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Effacer les terminées"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgeschlossene löschen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נקה שהושלמו"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了をクリア"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear Finished"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Borrar terminadas"
+          }
+        }
+      }
+    },
+    "revealLastOutput": {
+      "comment": "Conversions menu",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal Last Output"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إظهار آخر ناتج"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher le dernier résultat"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzte Ausgabe anzeigen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal Last Output"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar último resultado"
+          }
+        }
+      }
+    },
+    "openLastOutput": {
+      "comment": "Conversions menu",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Last Output"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فتح آخر ناتج"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir le dernier résultat"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzte Ausgabe öffnen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open Last Output"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir último resultado"
+          }
+        }
+      }
+    },
+    "history": {
+      "comment": "Conversions history header",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "السجل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "历史记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Historique"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "היסטוריה"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "履歴"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تاریخچه"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "History"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Historial"
+          }
+        }
+      }
+    },
+    "clearHistory": {
+      "comment": "History button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear History"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مسح السجل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除历史记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Effacer l’historique"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verlauf löschen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נקה היסטוריה"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "履歴をクリア"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "پاک کردن تاریخچه"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Clear History"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Borrar historial"
+          }
+        }
+      }
+    },
+    "historyEmpty": {
+      "comment": "Conversions history empty state",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تظهر التحويلات المنتهية هنا للرجوع السريع."
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成的转换会显示在这里，便于快速查看。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les conversions terminées apparaissent ici pour référence rapide."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgeschlossene Konvertierungen erscheinen hier zur schnellen Übersicht."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "המרות שהסתיימו מופיעות כאן לעיון מהיר."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了した変換がここに表示されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Finished conversions appear here for quick reference."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las conversiones terminadas aparecen aquí para consultarlas rápido."
+          }
+        }
+      }
+    },
+    "waiting": {
+      "comment": "Job status",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "في الانتظار"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待中"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartet"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ממתין"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待機中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در انتظار"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waiting"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En espera"
+          }
+        }
+      }
+    },
+    "cancelling": {
+      "comment": "Job status",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelling…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ الإلغاء…"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在取消…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annulation…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird abgebrochen…"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "מבטל…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancelling…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelando…"
+          }
+        }
+      }
+    },
+    "doneStatus": {
+      "comment": "Job status",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminé"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fertig"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בוצע"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انجام شد"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Done"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hecho"
+          }
+        }
+      }
+    },
+    "failedStatus": {
+      "comment": "Job status",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فشل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失败"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Échec"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fehlgeschlagen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "נכשל"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失敗"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ناموفق"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Failed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falló"
+          }
+        }
+      }
+    },
+    "revealInFinder": {
+      "comment": "Job button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal in Finder"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إظهار في Finder"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher dans le Finder"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Im Finder zeigen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "הצג ב-Finder"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finder で表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Reveal in Finder"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar en Finder"
+          }
+        }
+      }
+    },
+    "open": {
+      "comment": "Job button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فتح"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "פתח"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開く"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "باز کردن"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Open"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir"
+          }
+        }
+      }
+    },
+    "cancel": {
+      "comment": "Job button",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إلغاء"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annuler"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ביטול"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لغو"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Cancel"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelar"
+          }
+        }
+      }
+    },
+    "mergeOrder": {
+      "comment": "Batch job row prefix",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge order"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ترتيب الدمج"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并顺序"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ordre de fusion"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zusammenführungsreihenfolge"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "סדר מיזוג"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結合順序"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Merge order"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orden de unión"
+          }
+        }
+      }
+    },
+    "selectFilesToConvert": {
+      "comment": "Menu placeholder",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Files to Convert"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختر ملفات للتحويل"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择要转换的文件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sélectionnez des fichiers à convertir"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dateien zum Konvertieren wählen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "בחר קבצים להמרה"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換するファイルを選択"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Select Files to Convert"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecciona archivos para convertir"
+          }
+        }
+      }
+    },
+    "noSupportedConversions": {
+      "comment": "Menu placeholder",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Supported Conversions"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا توجد تحويلات مدعومة"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有支持的转换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucune conversion prise en charge"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine unterstützten Konvertierungen"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "אין המרות נתמכות"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サポートされている変換はありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Supported Conversions"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay conversiones compatibles"
+          }
+        }
+      }
+    },
+    "convertToEllipsis": {
+      "comment": "Menu title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert to…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحويل إلى…"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转换为…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertir en…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertieren in…"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "המר ל…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変換…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تبدیل به…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Convert to…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertir a…"
+          }
+        }
+      }
+    },
+    "a11yHub": {
+      "comment": "Donut accessibility hint",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مركز التحويل. مرر إلى صيغة للاختيار."
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion hub. Move onto a format to choose."
+          }
+        }
+      }
+    },
+    "a11yOutside": {
+      "comment": "Donut accessibility hint",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خارج الصيغ. أفلت للإلغاء."
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Outside formats. Release to cancel."
+          }
+        }
+      }
+    },
+    "a11yGroup": {
+      "comment": "Donut group accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مجموعة {title}، {count} صيغ. توقف للفتح."
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title} group, {count} formats. Pause to open."
+          }
+        }
+      }
+    },
+    "a11ySub": {
+      "comment": "Donut group member accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{title}, {group} group"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{title}، مجموعة {group}"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "new",
+            "value": "{title}, {group} group"
+          }
+        }
+      }
+    }
+  }
+}

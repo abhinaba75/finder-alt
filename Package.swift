@@ -7,7 +7,7 @@ var products: [Product] = [
 ]
 
 var targets: [Target] = [
-    .target(name: "AsterCore"),
+    .target(name: "AsterCore", resources: [.copy("Resources/Localizable.xcstrings")]),
     .testTarget(name: "AsterCoreTests", dependencies: ["AsterCore"])
 ]
 
