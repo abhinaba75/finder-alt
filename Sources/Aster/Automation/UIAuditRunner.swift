@@ -366,7 +366,7 @@ final class UIAuditRunner {
     /// highlight, group dwell, keyboard commands, commit to the queue,
     /// progress face, reveal, cancel and both switches.
     private func runConversionAudit() async {
-        guard let right, let workspace else { return }
+        guard let right, let workspace, let windowController else { return }
         let center = context.conversion
         let settings = center.settings
         let originalOnboardingSeen = center.options.onboardingSeen
@@ -593,19 +593,19 @@ final class UIAuditRunner {
 
         // 8. File menu and toolbar Convert entry, gated by entry.menuAndToolbar.
         let kindOn = right.auditConvertEntryKind()
-        let enabledOn = convertItem.map { workspace.validateMenuItem($0) } ?? false
-        let toolbarOn = workspace.auditToolbarHasConvertItem()
+        let enabledOn = convertItem.map { windowController.validateMenuItem($0) } ?? false
+        let toolbarOn = windowController.auditToolbarHasConvertItem()
         settings.set(false, forKey: "entry.menuAndToolbar")
-        workspace.syncConvertToolbarItem()
+        windowController.syncConvertToolbarItem()
         await settle(0.08)
         let kindOff = right.auditConvertEntryKind()
-        let enabledOff = convertItem.map { workspace.validateMenuItem($0) } ?? false
-        let toolbarOff = workspace.auditToolbarHasConvertItem()
+        let enabledOff = convertItem.map { windowController.validateMenuItem($0) } ?? false
+        let toolbarOff = windowController.auditToolbarHasConvertItem()
         settings.set(true, forKey: "entry.menuAndToolbar")
-        workspace.syncConvertToolbarItem()
+        windowController.syncConvertToolbarItem()
         await settle(0.08)
         let kindBack = right.auditConvertEntryKind()
-        let toolbarBack = workspace.auditToolbarHasConvertItem()
+        let toolbarBack = windowController.auditToolbarHasConvertItem()
         let entryOK = kindOn == "donut" && enabledOn && toolbarOn
             && kindOff == "none" && !enabledOff && !toolbarOff
             && kindBack == "donut" && toolbarBack
@@ -654,7 +654,7 @@ final class UIAuditRunner {
         MainMenuBuilder.applyConversionShortcut()
         await settle(0.08)
         let offKey = convertItem?.keyEquivalent ?? ""
-        let offStillEnabled = convertItem.map { workspace.validateMenuItem($0) } ?? false
+        let offStillEnabled = convertItem.map { windowController.validateMenuItem($0) } ?? false
         settings.set(true, forKey: "entry.selectionShortcut")
         center.options.clearShortcut()
         MainMenuBuilder.applyConversionShortcut()
@@ -760,7 +760,7 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
         center.onboarding.hide()
-        workspace.window?.makeKey()
+        window?.makeKey()
         await settle(0.1)
 
         // 14. Persistent history: record, switch off keeps disk data, switch on restores, clear.
@@ -904,7 +904,7 @@ final class UIAuditRunner {
         center.options.clearShortcut()
         center.options.onboardingSeen = originalOnboardingSeen
         MainMenuBuilder.applyConversionShortcut()
-        workspace.syncConvertToolbarItem()
+        windowController.syncConvertToolbarItem()
         center.clearHistory()
         center.clearFinishedJobs()
         center.onboarding.hide()
