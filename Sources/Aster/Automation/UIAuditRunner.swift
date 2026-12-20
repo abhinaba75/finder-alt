@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import AsterCore
@@ -99,6 +100,30 @@ final class UIAuditRunner {
         self.outputDirectory = outputDirectory
     }
 
+    /// Writes a line to the unified log and to a plain file in the artifact
+    /// directory so the last completed stage is visible if the app exits.
+    private func auditStage(_ message: String) {
+        NSLog("AsterUIAudit stage: %@", message)
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        let url = outputDirectory.appendingPathComponent("audit-progress.log")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    private func writeAuditSnapshot(_ name: String) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(report) {
+            try? data.write(to: outputDirectory.appendingPathComponent(name), options: .atomic)
+        }
+    }
+
     // MARK: - Entry
 
     func run() async -> Bool {
@@ -172,14 +197,24 @@ final class UIAuditRunner {
         }
         report.notes.append("Toolbar items: \(toolbar.total), visible at initial size: \(toolbar.visible)")
 
+        auditStage("layout matrix")
         await runLayoutMatrix()
+        auditStage("screenshots")
         await runScreenshotSuite()
+        auditStage("drag screenshots")
         await runDragScreenshotSuite()
+        auditStage("drag matrix")
         await runDragMatrix()
+        auditStage("sidebar matrix")
         await runSidebarMatrix()
+        auditStage("transfer feedback")
         await runTransferFeedbackChecks()
+        auditStage("performance suite")
         await runPerformanceSuite()
+        auditStage("performance suite done")
+        writeAuditSnapshot("ui-audit-pre-eject.json")
         await runEjectChecks()
+        auditStage("eject checks done")
 
         context.favorites.remove(id: favoriteDir.standardizedFileURL.path)
         workspace.auditSetSidebar(width: 320, collapsed: false)
@@ -347,6 +382,7 @@ final class UIAuditRunner {
     }
 
     private func finish() -> Bool {
+        auditStage("finish: encoding report")
         report.passed = report.issues.isEmpty
             && !report.matrix.isEmpty
             && report.matrix.allSatisfy { $0.passed }
@@ -396,6 +432,7 @@ final class UIAuditRunner {
             print("UIAUDIT \(line)")
         }
         fflush(stdout)
+        auditStage("finish: report written, passed=\(report.passed)")
         return report.passed
     }
 
@@ -1647,27 +1684,70 @@ final class UIAuditRunner {
         let stderr: String
     }
 
-    private func runCommand(_ executable: String, _ arguments: [String]) -> CommandResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return CommandResult(status: -1, stdout: "", stderr: error.localizedDescription)
+    private final class CommandBuffers: @unchecked Sendable {
+        let lock = NSLock()
+        var out = Data()
+        var err = Data()
+        func setOut(_ data: Data) { lock.lock(); out = data; lock.unlock() }
+        func setErr(_ data: Data) { lock.lock(); err = data; lock.unlock() }
+        func snapshot() -> (Data, Data) { lock.lock(); defer { lock.unlock() }; return (out, err) }
+    }
+
+    private func runCommand(_ executable: String, _ arguments: [String], timeout: Double = 20) async -> CommandResult {
+        await withCheckedContinuation { (continuation: CheckedContinuation<CommandResult, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = arguments
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                process.standardOutput = outPipe
+                process.standardError = errPipe
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(returning: CommandResult(status: -1, stdout: "", stderr: error.localizedDescription))
+                    return
+                }
+                let buffers = CommandBuffers()
+                let group = DispatchGroup()
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    buffers.setOut(outPipe.fileHandleForReading.readDataToEndOfFile())
+                    group.leave()
+                }
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    buffers.setErr(errPipe.fileHandleForReading.readDataToEndOfFile())
+                    group.leave()
+                }
+                let deadline = Date().addingTimeInterval(timeout)
+                while process.isRunning && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.04)
+                }
+                var timedOut = false
+                if process.isRunning {
+                    timedOut = true
+                    process.terminate()
+                    let grace = Date().addingTimeInterval(2)
+                    while process.isRunning && Date() < grace {
+                        Thread.sleep(forTimeInterval: 0.04)
+                    }
+                    if process.isRunning {
+                        kill(process.processIdentifier, SIGKILL)
+                    }
+                }
+                process.waitUntilExit()
+                _ = group.wait(timeout: .now() + 3)
+                let (outData, errData) = buffers.snapshot()
+                let errText = String(data: errData, encoding: .utf8) ?? ""
+                continuation.resume(returning: CommandResult(
+                    status: timedOut ? -2 : process.terminationStatus,
+                    stdout: String(data: outData, encoding: .utf8) ?? "",
+                    stderr: timedOut ? "Timed out after \(Int(timeout))s: \(errText)" : errText
+                ))
+            }
         }
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        return CommandResult(
-            status: process.terminationStatus,
-            stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: String(data: errData, encoding: .utf8) ?? ""
-        )
     }
 
     private func mountPoint(fromAttachPlist data: Data) -> URL? {
@@ -1682,11 +1762,16 @@ final class UIAuditRunner {
     }
 
     private func runEjectChecks() async {
-        guard let window, let workspace, let left, let windowController else { return }
+        auditStage("eject: begin")
+        guard let window, let workspace, let left, let windowController else {
+            auditStage("eject: missing references")
+            return
+        }
         workspace.auditSetSidebar(width: 240, collapsed: false)
         workspace.auditSetPreviewVisible(false)
         window.layoutIfNeeded()
         await settle(0.25)
+        auditStage("eject: prepared window")
 
         let workDir = fixtureRoot.appendingPathComponent("EjectFixture", isDirectory: true)
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
@@ -1716,15 +1801,18 @@ final class UIAuditRunner {
             setupMessage = "Cannot create eject payload: \(error.localizedDescription)"
         }
 
+        auditStage("eject: payload \(setupMessage)")
         if setupMessage == "ok" {
-            let create = runCommand("/usr/bin/hdiutil", [
+            let create = await runCommand("/usr/bin/hdiutil", [
                 "create", "-volname", volumeName, "-srcfolder", payloadDir.path,
                 "-ov", "-format", "UDRW", dmgURL.path
             ])
+            auditStage("eject: create status=\(create.status) err=\(create.stderr.prefix(160))")
             if create.status != 0 {
                 setupMessage = "hdiutil create failed: \(create.stderr)"
             } else {
-                let attach = runCommand("/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-plist", dmgURL.path])
+                let attach = await runCommand("/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-plist", dmgURL.path])
+                auditStage("eject: attach status=\(attach.status) out=\(attach.stdout.prefix(120)) err=\(attach.stderr.prefix(120))")
                 if attach.status != 0 {
                     setupMessage = "hdiutil attach failed: \(attach.stderr)"
                 } else if let data = attach.stdout.data(using: .utf8), let mount = mountPoint(fromAttachPlist: data) {
@@ -1735,6 +1823,7 @@ final class UIAuditRunner {
             }
         }
 
+        auditStage("eject: mountedURL=\(mountedURL?.path ?? "nil")")
         if let mountURL = mountedURL {
             // The mount notification refreshes the volume center; poll until
             // the new volume is listed and the sidebar has its row.
@@ -1753,6 +1842,7 @@ final class UIAuditRunner {
                 context.volumes.refresh()
                 await settle(0.25)
             }
+            auditStage("eject: waited volume=\(volume?.name ?? "nil") row=\(row.map(String.init) ?? "nil")")
             if let volume, let row {
                 volumeID = volume.id
                 volumeRow = row
@@ -1767,6 +1857,7 @@ final class UIAuditRunner {
                     await settle(0.05)
                 }
                 await settle(0.2)
+                auditStage("eject: opened pane url=\(left.model.currentURL.path) state=\(left.model.state) items=\(left.model.items.count)")
                 window.layoutIfNeeded()
                 window.displayIfNeeded()
                 headerButtonVisible = left.auditEjectButtonVisible()
@@ -1787,8 +1878,10 @@ final class UIAuditRunner {
                         }
                     }
                 }
+                auditStage("eject: controls button=\(buttonVisible) header=\(headerButtonVisible) paneMenu=\(contextMenuHasEject) sidebarMenu=\(sidebarMenuHasEject) cmdE=\(fileMenuHasCommandE)")
                 if buttonVisible {
                     clicked = workspace.sidebarController.auditClickEjectButton(onRow: row)
+                    auditStage("eject: clicked sidebar button -> \(clicked)")
                 } else {
                     // Fallback to the File menu action so the unmount path is
                     // still exercised if the row cell was recycled mid-check.
@@ -1796,6 +1889,7 @@ final class UIAuditRunner {
                     clicked = true
                     failureMessage = "Sidebar eject button was not visible; used File menu action"
                 }
+                auditStage("eject: waiting for unmount")
                 let ejectDeadline = Date().addingTimeInterval(12)
                 while Date() < ejectDeadline {
                     unmounted = !context.volumes.volumes.contains(where: { $0.id == volume.id })
@@ -1816,8 +1910,10 @@ final class UIAuditRunner {
             }
         }
 
+        auditStage("eject: loop end unmounted=\(unmounted) rowRemoved=\(rowRemoved) pathGone=\(mountPathGone) paneLeft=\(paneLeftVolume) failure=\(failureMessage ?? "none")")
         if let mountURL = mountedURL, FileManager.default.fileExists(atPath: mountURL.path) {
-            _ = runCommand("/usr/bin/hdiutil", ["detach", "-force", mountURL.path])
+            let detach = await runCommand("/usr/bin/hdiutil", ["detach", "-force", mountURL.path])
+            auditStage("eject: force detach status=\(detach.status)")
         }
         try? fileManager.removeItem(at: dmgURL)
 
@@ -1842,7 +1938,9 @@ final class UIAuditRunner {
         report.notes.append("EJECT \(volumeName): \(observed)")
 
         workspace.auditSetSidebar(width: 240, collapsed: false)
+        auditStage("eject: returning to target folder")
         _ = await navigate(left, to: targetDir)
         await settle(0.2)
+        auditStage("eject: done")
     }
 }
