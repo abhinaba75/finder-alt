@@ -105,6 +105,10 @@ final class PaneModel: ObservableObject {
 
     // MARK: Derived values
 
+    func index(for id: FileItem.ID) -> Int? {
+        indexByID[id]
+    }
+
     var selectedItems: [FileItem] {
         guard !selectedIDs.isEmpty else { return [] }
         if selectedIDs.count == 1 {

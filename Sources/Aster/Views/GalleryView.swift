@@ -44,7 +44,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
     private var indexByID: [FileItem.ID: Int] = [:]
     private var selectedIDs: Set<FileItem.ID> = []
     private var lastConfiguredURL: URL?
-    private var lastClickedID: FileItem.ID?
+    private var lastItemIDs: [FileItem.ID] = []
     private var previewTask: Task<Void, Never>?
     private var previewGeneration = 0
 
@@ -157,6 +157,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         filmstripCollection.allowsMultipleSelection = false
         filmstripCollection.backgroundColors = [.clear]
         filmstripCollection.register(GalleryTileItem.self, forItemWithIdentifier: GalleryTileItem.identifier)
+        filmstripCollection.autoresizingMask = []
         filmstripCollection.frame = NSRect(x: 0, y: 0, width: 300, height: 106)
         filmstripScroll.documentView = filmstripCollection
         addSubview(filmstripScroll)
@@ -252,20 +253,23 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         defer { PerformanceProbe.shared.endPhase(phase) }
         let folderChanged = lastConfiguredURL?.standardizedFileURL != currentURL.standardizedFileURL
             || lastConfiguredURL == nil
-        let listChanged = items != self.items
+        let newIDs = items.map(\.id)
+        let sameItems = !folderChanged && newIDs == lastItemIDs && items.count == self.items.count
+        let listChanged = !sameItems
         self.items = items
         self.selectedIDs = selectedIDs
-        var indexes: [FileItem.ID: Int] = [:]
-        indexes.reserveCapacity(items.count)
-        for (index, item) in items.enumerated() {
-            indexes[item.id] = index
-        }
-        indexByID = indexes
-        lastConfiguredURL = currentURL
         if listChanged {
+            var indexes: [FileItem.ID: Int] = [:]
+            indexes.reserveCapacity(items.count)
+            for (index, item) in items.enumerated() {
+                indexes[item.id] = index
+            }
+            indexByID = indexes
+            lastItemIDs = newIDs
             filmstripCollection.reloadData()
             updateFilmstripFrame()
         }
+        lastConfiguredURL = currentURL
         if folderChanged {
             filmstripScroll.contentView.scroll(to: .zero)
             filmstripScroll.reflectScrolledClipView(filmstripScroll.contentView)
@@ -349,7 +353,6 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
 
     private func setSelection(_ ids: Set<FileItem.ID>, extending: Bool) {
         selectedIDs = ids
-        if ids.count == 1 { lastClickedID = ids.first }
         applySelectionToTiles()
         updatePreview()
         let selected: [FileItem]
@@ -536,9 +539,16 @@ final class GalleryFilmstripLayout: NSCollectionViewLayout {
         return max(insets.top, floor((height - itemSize.height) / 2))
     }
 
+    private var effectiveItemWidth: CGFloat {
+        let available = boundsSize.width - insets.left - insets.right
+        guard available > 0 else { return itemSize.width }
+        return max(40, min(itemSize.width, available))
+    }
+
     private func frame(for index: Int) -> NSRect {
-        let x = insets.left + CGFloat(index) * (itemSize.width + spacing)
-        return NSRect(x: x, y: verticalOrigin(), width: itemSize.width, height: itemSize.height)
+        let width = effectiveItemWidth
+        let x = insets.left + CGFloat(index) * (width + spacing)
+        return NSRect(x: x, y: verticalOrigin(), width: width, height: itemSize.height)
     }
 
     func frameForItem(at index: Int) -> NSRect? {
@@ -550,7 +560,7 @@ final class GalleryFilmstripLayout: NSCollectionViewLayout {
     func indexRange(for rect: NSRect, count: Int) -> ClosedRange<Int>? {
         guard count > 0 else { return nil }
         ensureGeometry()
-        let pitch = itemSize.width + spacing
+        let pitch = effectiveItemWidth + spacing
         let first = max(0, Int(floor((rect.minX - insets.left) / pitch)))
         let last = min(count - 1, Int(floor((rect.maxX - insets.left) / pitch)) + 1)
         guard first <= last else { return nil }
@@ -566,11 +576,12 @@ final class GalleryFilmstripLayout: NSCollectionViewLayout {
         ensureGeometry()
         let y = verticalOrigin()
         guard point.y >= y, point.y <= y + itemSize.height else { return nil }
-        let pitch = itemSize.width + spacing
+        let width = effectiveItemWidth
+        let pitch = width + spacing
         let raw = Int(floor((point.x - insets.left) / pitch))
         guard raw >= 0, raw < count else { return nil }
         let x = insets.left + CGFloat(raw) * pitch
-        guard point.x >= x, point.x <= x + itemSize.width else { return nil }
+        guard point.x >= x, point.x <= x + width else { return nil }
         return IndexPath(item: raw, section: 0)
     }
 

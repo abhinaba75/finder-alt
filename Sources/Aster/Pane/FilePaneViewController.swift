@@ -788,10 +788,17 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         let newLocationKey = currentLocationKey
         let locationChanged = renderedLocationKey != newLocationKey
         let modeChanged = renderedMode != model.viewMode
-        let oldIDs = renderedItems.map(\.id)
-        let newIDs = model.items.map(\.id)
-        let diff = ItemListDiff.make(old: oldIDs, new: newIDs)
-        let metadataChanged = !locationChanged && oldIDs == newIDs && renderedItems != model.items
+        let diff: ItemListDiff
+        let metadataChanged: Bool
+        if !locationChanged && !modeChanged {
+            let oldIDs = renderedItems.map(\.id)
+            let newIDs = model.items.map(\.id)
+            diff = ItemListDiff.make(old: oldIDs, new: newIDs)
+            metadataChanged = diff.isEmpty && renderedItems != model.items
+        } else {
+            diff = .unchanged
+            metadataChanged = false
+        }
 
         switch model.viewMode {
         case .list:
@@ -1283,17 +1290,29 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         isSyncingSelection = true
         defer { isSyncingSelection = false }
         let visible = model.items
+        let _ = visible
         switch model.viewMode {
         case .list:
-            let indexes = IndexSet(visible.indices.filter { model.selectedIDs.contains(visible[$0].id) })
+            var indexes = IndexSet()
+            for id in model.selectedIDs {
+                if let index = model.index(for: id) { indexes.insert(index) }
+            }
             if listTable.selectedRowIndexes != indexes {
                 listTable.selectRowIndexes(indexes, byExtendingSelection: false)
                 if let first = indexes.first {
-                    listTable.scrollRowToVisible(first)
+                    let visibleRows = listTable.rows(in: listTable.visibleRect)
+                    if first < visibleRows.location || first >= visibleRows.location + visibleRows.length {
+                        listTable.scrollRowToVisible(first)
+                    }
                 }
             }
         case .icons:
-            let indexPaths = Set(visible.indices.filter { model.selectedIDs.contains(visible[$0].id) }.map { IndexPath(item: $0, section: 0) })
+            var indexPaths = Set<IndexPath>()
+            for id in model.selectedIDs {
+                if let index = model.index(for: id) {
+                    indexPaths.insert(IndexPath(item: index, section: 0))
+                }
+            }
             if iconCollection.selectionIndexPaths != indexPaths {
                 iconCollection.selectionIndexPaths = indexPaths
             }
@@ -1383,13 +1402,11 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                 if let image {
                     self.iconThumbnails[itemID] = image
                     if self.model.viewMode == .icons,
-                       let index = self.model.items.firstIndex(where: { $0.id == itemID }) {
+                       let index = self.model.index(for: itemID) {
                         let layout = self.iconCollection.collectionViewLayout as? AdaptiveIconFlowLayout
                         let visible = layout?.visibleItemIndexes(in: self.iconScroll.contentView.bounds) ?? []
                         if visible.contains(index) {
-                            self.isSyncingSelection = true
                             self.iconCollection.reloadItems(at: Set([IndexPath(item: index, section: 0)]))
-                            self.isSyncingSelection = false
                         }
                     }
                 }

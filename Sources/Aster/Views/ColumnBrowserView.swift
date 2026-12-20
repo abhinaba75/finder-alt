@@ -139,9 +139,7 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
         guard let finalColumn = columns.last else { return }
         finalColumn.allowsMultipleSelection = true
-        if finalColumn.items != items {
-            finalColumn.items = items
-        }
+        finalColumn.items = items
         finalColumn.loadedFolder = folder
         finalColumn.select(ids: selectedIDs, notify: false)
         loadAncestorContents(ancestors: ancestors, generation: generation)
@@ -394,7 +392,11 @@ final class ColumnTableView: NSTableView {
     var loadedFolder: URL?
     var items: [FileItem] = [] {
         didSet {
-            if oldValue != items { reloadData() }
+            let same = oldValue.count == items.count && zip(oldValue, items).allSatisfy { old, new in
+                old.id == new.id && old.name == new.name && old.size == new.size
+                    && old.isDirectory == new.isDirectory && old.modificationDate == new.modificationDate
+            }
+            if !same { reloadData() }
         }
     }
     var onSelect: (([FileItem]) -> Void)?
