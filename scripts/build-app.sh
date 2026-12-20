@@ -21,6 +21,8 @@ HELPER_PRODUCT="AsterConvert"
 echo "Building $PRODUCT ($CONFIGURATION)..."
 swift build -c "$CONFIGURATION" --product "$PRODUCT"
 swift build -c "$CONFIGURATION" --product "$HELPER_PRODUCT"
+CLI_PRODUCT="aster"
+swift build -c "$CONFIGURATION" --product "$CLI_PRODUCT"
 BIN_DIR="$(swift build -c "$CONFIGURATION" --show-bin-path)"
 BIN="$BIN_DIR/$PRODUCT"
 if [[ ! -x "$BIN" ]]; then
@@ -32,11 +34,17 @@ if [[ ! -x "$HELPER_BIN" ]]; then
     echo "error: built helper not found at $HELPER_BIN" >&2
     exit 1
 fi
+CLI_BIN="$BIN_DIR/$CLI_PRODUCT"
+if [[ ! -x "$CLI_BIN" ]]; then
+    echo "error: built CLI not found at $CLI_BIN" >&2
+    exit 1
+fi
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Helpers" "$CONTENTS/Resources"
 cp "$BIN" "$CONTENTS/MacOS/$PRODUCT"
 cp "$HELPER_BIN" "$CONTENTS/Helpers/$HELPER_PRODUCT"
+cp "$CLI_BIN" "$CONTENTS/Helpers/$CLI_PRODUCT"
 cp "$ROOT/Packaging/Info.plist" "$CONTENTS/Info.plist"
 printf 'APPL????' > "$CONTENTS/PkgInfo"
 
@@ -59,13 +67,16 @@ done
 # scripts/build-dmg.sh packages the app as a DMG and adds optional notarization.
 IDENTITY="${CODE_SIGN_IDENTITY:--}"
 HELPER_PATH="$CONTENTS/Helpers/$HELPER_PRODUCT"
+CLI_PATH="$CONTENTS/Helpers/$CLI_PRODUCT"
 if [[ "$IDENTITY" == "-" ]]; then
     echo "Signing ad-hoc..."
     codesign --force --sign - "$HELPER_PATH"
+    codesign --force --sign - "$CLI_PATH"
     codesign --force --sign - "$APP_BUNDLE"
 else
     echo "Signing with $IDENTITY..."
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$HELPER_PATH"
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$CLI_PATH"
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP_BUNDLE"
 fi
 
