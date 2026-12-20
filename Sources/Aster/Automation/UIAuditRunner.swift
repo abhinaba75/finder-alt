@@ -900,6 +900,757 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // MARK: Slice 5 - output rules, batch joins, presets, prompts and archive
+
+        let slice5Dir = sourceDir.appendingPathComponent("slice5", isDirectory: true)
+        try? FileManager.default.createDirectory(at: slice5Dir, withIntermediateDirectories: true)
+        let pngA = slice5Dir.appendingPathComponent("alpha.png")
+        let pngB = slice5Dir.appendingPathComponent("beta.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: pngA, options: .atomic)
+            try? data.write(to: pngB, options: .atomic)
+        }
+        let txtA = slice5Dir.appendingPathComponent("one.txt")
+        let txtB = slice5Dir.appendingPathComponent("two.txt")
+        try? "First text".write(to: txtA, atomically: true, encoding: .utf8)
+        try? "Second text".write(to: txtB, atomically: true, encoding: .utf8)
+
+        let savedRule = center.ruleStore.rule
+        let savedOverwriteConfirmed = center.ruleStore.overwriteConfirmed
+        let savedTrashOriginalConfirmed = center.ruleStore.trashOriginalConfirmed
+        let savedPresets = center.presetStore.presets
+        let savedTrashHandler = center.trashOriginalHandler
+        let savedPromptProvider = center.prompts.responseProvider
+        center.prompts.responseProvider = nil
+        center.prompts.resetRequests()
+        center.ruleStore.overwriteConfirmed = false
+        center.ruleStore.trashOriginalConfirmed = false
+
+        // 18. Output location and naming pattern, gated by their switches.
+        settings.set(true, forKey: "output.location")
+        settings.set(true, forKey: "output.naming")
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .runFolder,
+            runFolderName: "Aster Audit Out",
+            namePattern: "{name}-{format}-{counter}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        let namingJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
+        let namingJobID = namingJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == namingJobID })?.state.isActive == false }
+        let namingDone = center.jobs.first(where: { $0.id == namingJobID })
+        let expectedName = ConversionNaming.fileName(
+            rule: center.ruleStore.rule,
+            source: pngA,
+            targetFormatID: "jpeg",
+            targetExtension: "jpg"
+        )
+        let expectedRunURL = slice5Dir.appendingPathComponent("Aster Audit Out").appendingPathComponent(expectedName)
+        let namingOK = namingDone?.state == .succeeded
+            && namingDone?.outputURL.standardizedFileURL.path == expectedRunURL.standardizedFileURL.path
+            && FileManager.default.fileExists(atPath: expectedRunURL.path)
+        settings.set(false, forKey: "output.naming")
+        settings.set(false, forKey: "output.location")
+        let switchOffJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
+        let switchOffJobID = switchOffJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == switchOffJobID })?.state.isActive == false }
+        let switchOffDone = center.jobs.first(where: { $0.id == switchOffJobID })
+        let expectedSameURL = slice5Dir.appendingPathComponent("alpha.jpg")
+        let switchOffOK = switchOffDone?.state == .succeeded
+            && switchOffDone?.outputURL.standardizedFileURL.path == expectedSameURL.standardizedFileURL.path
+            && FileManager.default.fileExists(atPath: expectedSameURL.path)
+        settings.set(true, forKey: "output.naming")
+        settings.set(true, forKey: "output.location")
+        addRow(
+            "output.locationNaming",
+            view: "filee",
+            action: "Set a per-run folder and a token name pattern, convert a PNG, then turn output.naming and output.location off",
+            expected: "Output lands in the run folder with the token name; switches off fall back to the same folder and {name}.{ext}",
+            observed: "naming=\(namingDone?.state.rawValue ?? "none") name=\(namingDone?.outputURL.lastPathComponent ?? "none") expectedMatch=\(namingDone?.outputURL.standardizedFileURL.path == expectedRunURL.standardizedFileURL.path) switchOff=\(switchOffDone?.state.rawValue ?? "none") sameFolder=\(switchOffDone?.outputURL.standardizedFileURL.path == expectedSameURL.standardizedFileURL.path)",
+            passed: namingOK && switchOffOK,
+            proof: "conversion-audit"
+        )
+
+        // 19. Prompt paths: name collision ask/add number/skip/overwrite and first-use overwrite confirmation.
+        let collide = slice5Dir.appendingPathComponent("collide.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: collide, options: .atomic)
+        }
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            chosenFolderPath: "",
+            runFolderName: "converted",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        let collideSeedJob = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
+        let collideSeedID = collideSeedJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == collideSeedID })?.state.isActive == false }
+        let collideURL = slice5Dir.appendingPathComponent("collide.jpg")
+        let collideSeedOK = center.jobs.first(where: { $0.id == collideSeedID })?.state == .succeeded
+            && FileManager.default.fileExists(atPath: collideURL.path)
+
+        var collisionAnswer: ConversionConflictDecision = .addNumber
+        var overwriteAnswer = false
+        center.prompts.responseProvider = { request in
+            switch request {
+            case .collision:
+                return .collision(collisionAnswer)
+            case .confirmOverwrite:
+                return .confirm(overwriteAnswer)
+            case .chooseFolder:
+                return .canceled
+            case .mergeOrder(let sources):
+                return .order(sources)
+            case .confirmTrashOriginals:
+                return .confirm(false)
+            }
+        }
+        center.prompts.resetRequests()
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .ask,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        collisionAnswer = .addNumber
+        let askAddJob = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
+        let askAddID = askAddJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == askAddID })?.state.isActive == false }
+        let askAddDone = center.jobs.first(where: { $0.id == askAddID })
+        let askAddURL = slice5Dir.appendingPathComponent("collide (2).jpg")
+        let askAddOK = askAddDone?.state == .succeeded
+            && askAddDone?.outputURL.standardizedFileURL.path == askAddURL.standardizedFileURL.path
+            && FileManager.default.fileExists(atPath: askAddURL.path)
+            && center.prompts.requests.contains(.collision(fileName: "collide.jpg"))
+
+        collisionAnswer = .skip
+        center.prompts.resetRequests()
+        let jobsBeforeSkip = center.jobs.count
+        let skipResult = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false)
+        let skipOK = skipResult.isEmpty && center.jobs.count == jobsBeforeSkip
+            && center.prompts.requests.contains(.collision(fileName: "collide.jpg"))
+
+        collisionAnswer = .overwrite
+        center.prompts.resetRequests()
+        let askOverwriteJob = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
+        let askOverwriteID = askOverwriteJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == askOverwriteID })?.state.isActive == false }
+        let askOverwriteDone = center.jobs.first(where: { $0.id == askOverwriteID })
+        let askOverwriteOK = askOverwriteDone?.state == .succeeded
+            && askOverwriteDone?.outputURL.standardizedFileURL.path == collideURL.standardizedFileURL.path
+            && FileManager.default.fileExists(atPath: collideURL.path)
+            && center.prompts.requests.contains(.collision(fileName: "collide.jpg"))
+
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .overwrite,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.ruleStore.overwriteConfirmed = false
+        overwriteAnswer = false
+        center.prompts.resetRequests()
+        let refusedOverwrite = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false)
+        let overwriteRefusedOK = refusedOverwrite.isEmpty
+            && !center.ruleStore.overwriteConfirmed
+            && center.prompts.requests.contains(.confirmOverwrite(["collide.jpg"]))
+        overwriteAnswer = true
+        center.prompts.resetRequests()
+        let acceptedOverwrite = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
+        let acceptedOverwriteID = acceptedOverwrite?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == acceptedOverwriteID })?.state.isActive == false }
+        let acceptedOverwriteDone = center.jobs.first(where: { $0.id == acceptedOverwriteID })
+        let overwriteAcceptedOK = acceptedOverwriteDone?.state == .succeeded
+            && center.ruleStore.overwriteConfirmed
+            && center.prompts.requests.contains(.confirmOverwrite(["collide.jpg"]))
+        addRow(
+            "prompt.collisionOverwrite",
+            view: "filee",
+            action: "Run a colliding output under ask Add Number, Skip, Overwrite, then under overwrite with first-use confirmation",
+            expected: "Ask prompts resolve to numbered, skipped and overwritten outputs; overwrite asks once, Cancel queues nothing, confirm sets the flag and replaces",
+            observed: "seed=\(collideSeedOK) addNumber=\(askAddDone?.state.rawValue ?? "none")/\(askAddDone?.outputURL.lastPathComponent ?? "none") skip=\(skipOK) askOverwrite=\(askOverwriteDone?.state.rawValue ?? "none") refused=\(overwriteRefusedOK) accepted=\(acceptedOverwriteDone?.state.rawValue ?? "none") flag=\(center.ruleStore.overwriteConfirmed) prompts=\(center.prompts.requests)",
+            passed: collideSeedOK && askAddOK && skipOK && askOverwriteOK && overwriteRefusedOK && overwriteAcceptedOK,
+            proof: "conversion-audit"
+        )
+
+        // 20. Prompt path: chosen folder picker at run time.
+        let chosenDir = slice5Dir.appendingPathComponent("Chosen Destination", isDirectory: true)
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .chosenFolder,
+            chosenFolderPath: "",
+            runFolderName: "converted",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.prompts.resetRequests()
+        center.prompts.responseProvider = { request in
+            if case .chooseFolder = request { return .folder(chosenDir) }
+            return .canceled
+        }
+        let folderJob = center.enqueue(sources: [pngB], targetFormatID: "jpeg", openWindow: false).first
+        let folderJobID = folderJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == folderJobID })?.state.isActive == false }
+        let folderDone = center.jobs.first(where: { $0.id == folderJobID })
+        let folderOutputOK = folderDone?.state == .succeeded
+            && folderDone?.outputURL.deletingLastPathComponent().standardizedFileURL.path == chosenDir.standardizedFileURL.path
+            && FileManager.default.fileExists(atPath: folderDone?.outputURL.path ?? "")
+            && center.prompts.requests.contains(.chooseFolder)
+            && center.ruleStore.rule.chosenFolderPath == chosenDir.path
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .chosenFolder,
+            chosenFolderPath: "",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.prompts.resetRequests()
+        center.prompts.responseProvider = { request in
+            if case .chooseFolder = request { return .canceled }
+            return .canceled
+        }
+        let jobsBeforeFolderCancel = center.jobs.count
+        let folderCancelled = center.enqueue(sources: [pngB], targetFormatID: "jpeg", openWindow: false)
+        let folderCancelOK = folderCancelled.isEmpty && center.jobs.count == jobsBeforeFolderCancel
+            && center.prompts.requests.contains(.chooseFolder)
+        addRow(
+            "prompt.folder",
+            view: "filee",
+            action: "Use a chosen-folder rule with no saved folder and answer the folder prompt, then cancel it",
+            expected: "Prompt opens; chosen folder receives the output and is saved; Cancel queues nothing",
+            observed: "folder=\(folderDone?.state.rawValue ?? "none") output=\(folderDone?.outputURL.path ?? "none") chosenMatch=\(folderDone?.outputURL.deletingLastPathComponent().standardizedFileURL.path == chosenDir.standardizedFileURL.path) cancel=\(folderCancelOK)",
+            passed: folderOutputOK && folderCancelOK,
+            proof: "conversion-audit"
+        )
+
+        // 21. Original handling: Trash confirmation, replace original and Trash failure notice.
+        let trashMe = slice5Dir.appendingPathComponent("trash-me.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: trashMe, options: .atomic)
+        }
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .moveOriginalToTrash,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.ruleStore.trashOriginalConfirmed = false
+        center.prompts.resetRequests()
+        var trashAnswer = false
+        center.prompts.responseProvider = { request in
+            if case .confirmTrashOriginals = request { return .confirm(trashAnswer) }
+            return .canceled
+        }
+        let refusedTrash = center.enqueue(sources: [trashMe], targetFormatID: "jpeg", openWindow: false)
+        let trashRefusedOK = refusedTrash.isEmpty
+            && FileManager.default.fileExists(atPath: trashMe.path)
+            && !center.ruleStore.trashOriginalConfirmed
+            && center.prompts.requests.contains(.confirmTrashOriginals(["trash-me.png"]))
+        trashAnswer = true
+        center.prompts.resetRequests()
+        let trashJob = center.enqueue(sources: [trashMe], targetFormatID: "jpeg", openWindow: false).first
+        let trashJobID = trashJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == trashJobID })?.state.isActive == false }
+        let trashDone = center.jobs.first(where: { $0.id == trashJobID })
+        let trashConfirmedOK = trashDone?.state == .succeeded
+            && center.ruleStore.trashOriginalConfirmed
+            && center.prompts.requests.contains(.confirmTrashOriginals(["trash-me.png"]))
+            && !FileManager.default.fileExists(atPath: trashMe.path)
+            && FileManager.default.fileExists(atPath: trashDone?.outputURL.path ?? "")
+
+        let trashFail = slice5Dir.appendingPathComponent("trash-fail.png")
+        let replaceMe = slice5Dir.appendingPathComponent("replace-me.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: trashFail, options: .atomic)
+            try? data.write(to: replaceMe, options: .atomic)
+        }
+        center.trashOriginalHandler = { _ in
+            throw NSError(domain: "audit", code: 1, userInfo: [NSLocalizedDescriptionKey: "simulated Trash failure"])
+        }
+        center.prompts.responseProvider = nil
+        let failJob = center.enqueue(sources: [trashFail], targetFormatID: "jpeg", openWindow: false).first
+        let failJobID = failJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == failJobID })?.state.isActive == false }
+        let failDone = center.jobs.first(where: { $0.id == failJobID })
+        let trashFailureOK = failDone?.state == .succeeded
+            && FileManager.default.fileExists(atPath: trashFail.path)
+            && FileManager.default.fileExists(atPath: failDone?.outputURL.path ?? "")
+            && (failDone?.notice?.contains("could not be moved to Trash") == true)
+
+        center.trashOriginalHandler = savedTrashHandler
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .replaceOriginal,
+            mergeOrder: .name,
+            quality: nil
+        )
+        let replaceJob = center.enqueue(sources: [replaceMe], targetFormatID: "jpeg", openWindow: false).first
+        let replaceJobID = replaceJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == replaceJobID })?.state.isActive == false }
+        let replaceDone = center.jobs.first(where: { $0.id == replaceJobID })
+        let replaceOK = replaceDone?.state == .succeeded
+            && !FileManager.default.fileExists(atPath: replaceMe.path)
+            && FileManager.default.fileExists(atPath: replaceDone?.outputURL.path ?? "")
+        addRow(
+            "output.originalTrash",
+            view: "filee",
+            action: "Use move-to-Trash with a first-use confirmation Cancel and confirm, simulate a Trash failure, then use replace original",
+            expected: "Cancel keeps the source and queues nothing; confirm trashes after success; failure keeps both files and shows a notice; replace removes the original after output",
+            observed: "refused=\(trashRefusedOK) trashed=\(trashDone?.state.rawValue ?? "none")/\(!FileManager.default.fileExists(atPath: trashMe.path)) failState=\(failDone?.state.rawValue ?? "none") notice=\(failDone?.notice ?? "none") replace=\(replaceOK)",
+            passed: trashRefusedOK && trashConfirmedOK && trashFailureOK && replaceOK,
+            proof: "conversion-audit"
+        )
+
+        // 22. Batch join targets in the menu and donut, gated by batch.enabled.
+        center.prompts.responseProvider = nil
+        center.trashOriginalHandler = savedTrashHandler
+        let joinSelection = [pngA, pngB]
+        let expectedPDFJoin = ConversionBatchJoin.title(sources: joinSelection, targetFormatID: "pdf")
+        let expectedTIFFJoin = ConversionBatchJoin.title(sources: joinSelection, targetFormatID: "tiff")
+        let joinMenuTitles = center.menuPlan(for: joinSelection)?.targets.map(\.title) ?? []
+        let joinDonutTitles = center.donutPlan(for: joinSelection)?.targets.map(\.title) ?? []
+        settings.set(false, forKey: "batch.enabled")
+        let disabledMenuTitles = center.menuPlan(for: joinSelection)?.targets.map(\.title) ?? []
+        settings.set(true, forKey: "batch.enabled")
+        let joinTargetsOK = joinMenuTitles.contains(expectedPDFJoin)
+            && joinMenuTitles.contains(expectedTIFFJoin)
+            && joinDonutTitles.contains(expectedPDFJoin)
+            && !disabledMenuTitles.contains(where: { $0.hasPrefix("Join as One") })
+            && ConversionBatchJoin.canJoin(sources: joinSelection, targetFormatID: "pdf")
+            && ConversionBatchJoin.canJoin(sources: joinSelection, targetFormatID: "tiff")
+            && ConversionBatchJoin.canJoin(sources: [txtA, txtB], targetFormatID: "markdown")
+            && !ConversionBatchJoin.canJoin(sources: [pngA, txtA], targetFormatID: "pdf")
+        addRow(
+            "batch.join.targets",
+            view: "filee",
+            action: "Select two images and check join targets in the menu and donut, turn batch.enabled off, and test text and mixed selections",
+            expected: "Join as One PDF and Join as One TIFF appear for images and in the donut; switch off hides joins; text joins and mixed files do not",
+            observed: "menu=\(joinMenuTitles) donut=\(joinDonutTitles) off=\(disabledMenuTitles) text=\(ConversionBatchJoin.canJoin(sources: [txtA, txtB], targetFormatID: "markdown")) mixed=\(ConversionBatchJoin.canJoin(sources: [pngA, txtA], targetFormatID: "pdf"))",
+            passed: joinTargetsOK,
+            proof: "conversion-audit"
+        )
+
+        // 23. Prompt path: manual merge order, one progress row, merge order shown, then cancel.
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .runFolder,
+            runFolderName: "Joined",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .manual,
+            quality: 0.7
+        )
+        center.prompts.resetRequests()
+        var orderResponse: ConversionPromptResponse = .order([pngB, pngA])
+        center.prompts.responseProvider = { request in
+            if case .mergeOrder = request { return orderResponse }
+            return .canceled
+        }
+        let jobsBeforeJoin = center.jobs.count
+        let joinJob = center.enqueue(sources: joinSelection, targetFormatID: "pdf", openWindow: false).first
+        let joinOneRow = center.jobs.count == jobsBeforeJoin + 1
+        let joinPromptOK = center.prompts.requests.contains(.mergeOrder(joinSelection))
+        let joinOrderText = joinJob?.mergeOrderText ?? ""
+        let betaPos = joinOrderText.range(of: "beta.png")?.lowerBound
+        let alphaPos = joinOrderText.range(of: "alpha.png")?.lowerBound
+        let orderTextOK = betaPos != nil && alphaPos != nil && betaPos! < alphaPos!
+        let joinFieldsOK = joinJob?.isBatch == true
+            && joinJob?.batchSources.map(\.lastPathComponent) == ["beta.png", "alpha.png"]
+            && (joinJob?.displayName.contains("2 files → ") == true)
+        let joinJobID = joinJob?.id ?? ""
+        _ = await waitFor(25) { center.jobs.first(where: { $0.id == joinJobID })?.state.isActive == false }
+        let joinDone = center.jobs.first(where: { $0.id == joinJobID })
+        let joinFileOK = joinDone?.state == .succeeded
+            && joinDone?.outputURL.path.contains("/Joined/") == true
+            && FileManager.default.fileExists(atPath: joinDone?.outputURL.path ?? "")
+        orderResponse = .canceled
+        center.prompts.resetRequests()
+        let jobsBeforeJoinCancel = center.jobs.count
+        let cancelledJoin = center.enqueue(sources: joinSelection, targetFormatID: "pdf", openWindow: false)
+        let joinCancelOK = cancelledJoin.isEmpty && center.jobs.count == jobsBeforeJoinCancel
+            && center.prompts.requests.contains(.mergeOrder(joinSelection))
+        addRow(
+            "prompt.mergeOrder",
+            view: "filee",
+            action: "Select two images, join as one PDF with manual merge order, answer with reversed order, then cancel the order prompt",
+            expected: "Order prompt opens; reversed order is kept in the one batch job and shown as Merge order; PDF is written; Cancel queues nothing",
+            observed: "prompt=\(joinPromptOK) oneRow=\(joinOneRow) batch=\(joinJob?.isBatch ?? false) sources=\(joinJob?.batchSources.map(\.lastPathComponent) ?? []) orderText=\(joinOrderText) state=\(joinDone?.state.rawValue ?? "none") file=\(joinFileOK) cancel=\(joinCancelOK)",
+            passed: joinPromptOK && joinOneRow && orderTextOK && joinFieldsOK && joinFileOK && joinCancelOK,
+            proof: "conversion-audit"
+        )
+
+        // 24. Joined outputs for images to TIFF and text to one Markdown document by name order.
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .runFolder,
+            runFolderName: "JoinedOrder",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.prompts.responseProvider = nil
+        let textJob = center.enqueue(sources: [txtB, txtA], targetFormatID: "markdown", openWindow: false).first
+        let tiffJob = center.enqueue(sources: [pngB, pngA], targetFormatID: "tiff", openWindow: false).first
+        let textJobID = textJob?.id ?? ""
+        let tiffJobID = tiffJob?.id ?? ""
+        _ = await waitFor(25) {
+            let textDone = center.jobs.first(where: { $0.id == textJobID })?.state.isActive == false
+            let tiffDone = center.jobs.first(where: { $0.id == tiffJobID })?.state.isActive == false
+            return textDone && tiffDone
+        }
+        let textDone = center.jobs.first(where: { $0.id == textJobID })
+        let tiffDone = center.jobs.first(where: { $0.id == tiffJobID })
+        let textOrderOK = textDone?.batchSources.map(\.lastPathComponent) == ["one.txt", "two.txt"]
+        let textContent = textDone?.outputURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        let textJoinOK = textDone?.state == .succeeded && textOrderOK
+            && textContent.contains("First text") && textContent.contains("Second text")
+            && FileManager.default.fileExists(atPath: textDone?.outputURL.path ?? "")
+        let tiffOrderOK = tiffDone?.batchSources.map(\.lastPathComponent) == ["alpha.png", "beta.png"]
+        let tiffSize = (tiffDone?.outputURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path) }?[.size] as? NSNumber)?.intValue ?? 0
+        let tiffJoinOK = tiffDone?.state == .succeeded && tiffOrderOK && tiffSize > 0
+        addRow(
+            "batch.join.outputs",
+            view: "filee",
+            action: "Join two text files as one Markdown document and two images as one TIFF with name merge order",
+            expected: "One job per batch; name order is one.txt before two.txt and alpha.png before beta.png; Markdown holds both texts and TIFF is written",
+            observed: "text=\(textDone?.state.rawValue ?? "none")/\(textOrderOK) content=\(textContent.contains("First text") && textContent.contains("Second text")) tiff=\(tiffDone?.state.rawValue ?? "none")/\(tiffOrderOK) size=\(tiffSize)",
+            passed: textJoinOK && tiffJoinOK,
+            proof: "conversion-audit"
+        )
+
+        // 25. Presets: defaults, save, menu and donut slots, apply, edit, validation, delete and reset.
+        settings.set(true, forKey: "presets.custom")
+        settings.set(true, forKey: "batch.enabled")
+        settings.set(true, forKey: "tools.mergeOrder")
+        center.resetPresets()
+        let defaultsRestoredFirst = center.presets == ConversionPreset.defaultPresets
+        var customPreset = ConversionPreset(
+            id: "audit.preset",
+            name: "Audit Small JPEG",
+            sourceFamily: "family.images",
+            targetFormatID: "jpeg",
+            outputRule: ConversionOutputRule(
+                locationKind: .runFolder,
+                runFolderName: "Preset Out",
+                namePattern: "{preset}-{name}.{ext}",
+                collisionPolicy: .addNumber,
+                originalHandling: .keep,
+                mergeOrder: .name,
+                quality: 0.55
+            )
+        )
+        let saveErrors = center.savePreset(customPreset)
+        let persisted = ConversionPresetStore(defaults: .standard).preset(id: "audit.preset")
+        let presetMenuTarget = center.menuPlan(for: [pngA])?.targets.first(where: { $0.presetID == "audit.preset" })
+        let presetDonutTarget = center.donutPlan(for: [pngA])?.targets.first(where: { $0.presetID == "audit.preset" })
+        let presetDonutOpened = center.openDonutKeyboard(sources: [pngA], anchorScreenPoint: anchor)
+        let presetDonutSlots = center.donutAuditSnapshot.slots
+        if presetDonutOpened {
+            _ = center.handleDonutKey(.escape)
+        }
+        right.auditResetConversionGesture()
+        let presetApplyJob = center.applyPreset(id: "audit.preset", sources: [pngA], openWindow: false).first
+        let presetApplyID = presetApplyJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == presetApplyID })?.state.isActive == false }
+        let presetApplyDone = center.jobs.first(where: { $0.id == presetApplyID })
+        let presetOutputPath = presetApplyDone?.outputURL.path ?? ""
+        let presetApplyOK = presetApplyDone?.state == .succeeded
+            && presetOutputPath.contains("/Preset Out/") == true
+            && presetApplyDone?.outputURL.lastPathComponent == "Audit Small JPEG-alpha.jpg"
+            && FileManager.default.fileExists(atPath: presetOutputPath)
+        customPreset.name = "Edited Audit Preset"
+        let editErrors = center.savePreset(customPreset)
+        let editedPersisted = ConversionPresetStore(defaults: .standard).preset(id: "audit.preset")?.name == "Edited Audit Preset"
+        let editedMenuTitle = center.menuPlan(for: [pngA])?.targets.first(where: { $0.presetID == "audit.preset" })?.title
+        var invalidPreset = customPreset
+        invalidPreset.id = "audit.bad"
+        invalidPreset.name = ""
+        let invalidErrors = center.savePreset(invalidPreset)
+        let invalidRejected = !invalidErrors.isEmpty && center.presetStore.preset(id: "audit.bad") == nil
+        center.deletePreset(id: "audit.preset")
+        let deleted = center.presetStore.preset(id: "audit.preset") == nil
+            && ConversionPresetStore(defaults: .standard).preset(id: "audit.preset") == nil
+        center.resetPresets()
+        let resetBack = center.presets == ConversionPreset.defaultPresets
+        let presetCoreOK = defaultsRestoredFirst && saveErrors.isEmpty
+            && persisted?.name == "Audit Small JPEG" && persisted?.quality == 0.55
+            && presetMenuTarget?.title == "Audit Small JPEG"
+            && presetDonutTarget?.title == "Audit Small JPEG"
+            && presetDonutOpened && presetDonutSlots.contains("Audit Small JPEG")
+            && presetApplyOK
+            && editErrors.isEmpty && editedPersisted && editedMenuTitle == "Edited Audit Preset"
+            && invalidRejected && deleted && resetBack
+        addRow(
+            "presets.menuDonutEditor",
+            view: "filee",
+            action: "Reset presets, add an images-to-JPEG preset, check the menu and donut, apply it, edit it, try an invalid name, delete it and reset",
+            expected: "Preset persists, appears in Convert to and the donut, applies its rule and name, edits update menu, invalid input is rejected, delete and reset restore defaults",
+            observed: "defaults=\(defaultsRestoredFirst) saved=\(saveErrors.isEmpty)/\(persisted?.name ?? "none") menu=\(presetMenuTarget?.title ?? "none") donut=\(presetDonutSlots.contains("Audit Small JPEG")) apply=\(presetApplyDone?.state.rawValue ?? "none")/\(presetApplyDone?.outputURL.lastPathComponent ?? "none") edit=\(editedPersisted)/\(editedMenuTitle ?? "none") invalid=\(invalidRejected) deleted=\(deleted) reset=\(resetBack)",
+            passed: presetCoreOK,
+            proof: "conversion-audit"
+        )
+
+        // 26. Output switches for collision, originals, merge order and preset visibility.
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .overwrite,
+            originalHandling: .moveOriginalToTrash,
+            mergeOrder: .manual,
+            quality: nil
+        )
+        center.ruleStore.overwriteConfirmed = false
+        center.ruleStore.trashOriginalConfirmed = true
+        center.prompts.resetRequests()
+        center.prompts.responseProvider = { request in
+            if case .mergeOrder(let sources) = request { return .order(sources.reversed()) }
+            if case .confirmOverwrite = request { return .confirm(false) }
+            if case .confirmTrashOriginals = request { return .confirm(false) }
+            return .canceled
+        }
+        settings.set(false, forKey: "output.collision")
+        let collisionOffJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
+        let collisionOffID = collisionOffJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == collisionOffID })?.state.isActive == false }
+        let collisionOffDone = center.jobs.first(where: { $0.id == collisionOffID })
+        let collisionOffOK = collisionOffDone?.state == .succeeded
+            && collisionOffDone?.outputURL.lastPathComponent == "alpha (2).jpg"
+            && !center.prompts.requests.contains(where: {
+                if case .confirmOverwrite = $0 { return true }
+                return false
+            })
+        settings.set(false, forKey: "output.originalHandling")
+        let keepMe = slice5Dir.appendingPathComponent("keep-me.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: keepMe, options: .atomic)
+        }
+        let keepJob = center.enqueue(sources: [keepMe], targetFormatID: "jpeg", openWindow: false).first
+        let keepJobID = keepJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == keepJobID })?.state.isActive == false }
+        let keepDone = center.jobs.first(where: { $0.id == keepJobID })
+        let originalOffOK = keepDone?.state == .succeeded
+            && FileManager.default.fileExists(atPath: keepMe.path)
+        settings.set(false, forKey: "tools.mergeOrder")
+        center.prompts.resetRequests()
+        let orderOffJob = center.enqueue(sources: [pngB, pngA], targetFormatID: "pdf", openWindow: false).first
+        let orderOffID = orderOffJob?.id ?? ""
+        _ = await waitFor(25) { center.jobs.first(where: { $0.id == orderOffID })?.state.isActive == false }
+        let orderOffDone = center.jobs.first(where: { $0.id == orderOffID })
+        let orderOffText = orderOffDone?.mergeOrderText ?? ""
+        let alphaOffPos = orderOffText.range(of: "alpha.png")?.lowerBound
+        let betaOffPos = orderOffText.range(of: "beta.png")?.lowerBound
+        let orderOffOK = orderOffDone?.state == .succeeded
+            && orderOffDone?.batchSources.map(\.lastPathComponent) == ["alpha.png", "beta.png"]
+            && alphaOffPos != nil && betaOffPos != nil && alphaOffPos! < betaOffPos!
+            && !center.prompts.requests.contains(where: {
+                if case .mergeOrder = $0 { return true }
+                return false
+            })
+        settings.set(false, forKey: "presets.custom")
+        let presetsOffMenu = center.menuPlan(for: [pngA])?.targets.contains(where: { $0.presetID != nil }) ?? false
+        let presetsOffApply = center.applyPreset(id: "builtin.images.pdf", sources: [pngA, pngB], openWindow: false)
+        let presetsOffOK = !presetsOffMenu && presetsOffApply.isEmpty
+        settings.set(true, forKey: "output.collision")
+        settings.set(true, forKey: "output.originalHandling")
+        settings.set(true, forKey: "tools.mergeOrder")
+        settings.set(true, forKey: "presets.custom")
+        let switchesOK = collisionOffOK && originalOffOK && orderOffOK && presetsOffOK
+        addRow(
+            "output.switches",
+            view: "filee",
+            action: "Turn output.collision, output.originalHandling, tools.mergeOrder and presets.custom off with rules that would prompt or trash",
+            expected: "Collisions add a number without an overwrite prompt, originals stay, merge order falls back to name without prompting, preset menu items and preset runs are hidden",
+            observed: "collision=\(collisionOffOK)/\(collisionOffDone?.outputURL.lastPathComponent ?? "none") originals=\(originalOffOK) mergeOrder=\(orderOffDone?.batchSources.map(\.lastPathComponent) ?? []) noPrompt=\(orderOffOK) presets=\(presetsOffOK)",
+            passed: switchesOK,
+            proof: "conversion-audit"
+        )
+
+        // 27. Settings UI methods: collision and original confirmations, export/import with version and validation.
+        let exportSuite = "aster.audit.slice5.export"
+        let importSuite = "aster.audit.slice5.import"
+        UserDefaults(suiteName: exportSuite)?.removePersistentDomain(forName: exportSuite)
+        UserDefaults(suiteName: importSuite)?.removePersistentDomain(forName: importSuite)
+        let exportDefaults = UserDefaults(suiteName: exportSuite) ?? .standard
+        let importDefaults = UserDefaults(suiteName: importSuite) ?? .standard
+        let exportPrefs = FileePreferences(defaults: exportDefaults)
+        exportPrefs.confirmationHandler = { _, _, _ in true }
+        exportPrefs.setLocationKind(.runFolder)
+        exportPrefs.setRunFolderName("ExportRun")
+        exportPrefs.setNamePattern("{date}-{name}.{ext}")
+        exportPrefs.setMergeOrder(.date)
+        let policySet = exportPrefs.setCollisionPolicy(.overwrite)
+        let originalSet = exportPrefs.setOriginalHandling(.moveOriginalToTrash)
+        let exportPreset = ConversionPreset(
+            id: "audit.export.preset",
+            name: "Export Preset",
+            sourceFamily: "family.images",
+            targetFormatID: "jpeg",
+            outputRule: ConversionOutputRule(
+                locationKind: .runFolder,
+                runFolderName: "ExportPresetRun",
+                namePattern: "{name}.{ext}",
+                collisionPolicy: .addNumber,
+                originalHandling: .keep,
+                mergeOrder: .name,
+                quality: 0.65
+            )
+        )
+        let exportPresetErrors = exportPrefs.savePreset(exportPreset)
+        let exportedData = try? exportPrefs.exportSettingsData()
+        let importPrefs = FileePreferences(defaults: importDefaults)
+        var importError: Error?
+        if let exportedData {
+            do {
+                try importPrefs.importSettingsData(exportedData)
+            } catch {
+                importError = error
+            }
+        }
+        let importedPreset = importPrefs.presetList.first(where: { $0.id == "audit.export.preset" })
+        let roundTripOK = policySet && originalSet && exportPresetErrors.isEmpty
+            && exportedData != nil && importError == nil
+            && importPrefs.outputRule == exportPrefs.outputRule
+            && importPrefs.outputRule.namePattern == "{date}-{name}.{ext}"
+            && importPrefs.outputRule.runFolderName == "ExportRun"
+            && importPrefs.outputRule.mergeOrder == .date
+            && importPrefs.outputRule.collisionPolicy == .overwrite
+            && importPrefs.outputRule.originalHandling == .moveOriginalToTrash
+            && importPrefs.overwriteConfirmed && importPrefs.trashOriginalConfirmed
+            && importedPreset?.name == "Export Preset" && importedPreset?.quality == 0.65
+        var invalidVersionError: Error?
+        if let exportedData,
+           var object = try? JSONSerialization.jsonObject(with: exportedData) as? [String: Any] {
+            object["version"] = 99
+            if let invalidData = try? JSONSerialization.data(withJSONObject: object) {
+                do {
+                    try importPrefs.importSettingsData(invalidData)
+                } catch {
+                    invalidVersionError = error
+                }
+            }
+        }
+        let malformedRejected: Bool = {
+            do {
+                try importPrefs.importSettingsData(Data("not json".utf8))
+                return false
+            } catch {
+                return true
+            }
+        }()
+        let rejectedKeptSettings = importPrefs.outputRule == exportPrefs.outputRule
+        UserDefaults(suiteName: exportSuite)?.removePersistentDomain(forName: exportSuite)
+        UserDefaults(suiteName: importSuite)?.removePersistentDomain(forName: importSuite)
+        addRow(
+            "settings.exportImport",
+            view: "filee",
+            action: "Set output rules and a preset in Settings methods, export one JSON file, import on fresh settings, then import a bad version and malformed data",
+            expected: "Export writes versioned JSON; import restores rule, confirmations and presets; newer version and malformed data are rejected without changing settings",
+            observed: "roundTrip=\(roundTripOK) rule=\(importPrefs.outputRule.namePattern) preset=\(importedPreset?.name ?? "none") versionError=\(invalidVersionError != nil) malformed=\(malformedRejected) kept=\(rejectedKeptSettings)",
+            passed: roundTripOK && invalidVersionError != nil && malformedRejected && rejectedKeptSettings,
+            proof: "conversion-audit"
+        )
+
+        // 28. Settings actions: first-use confirmations, Reset Presets and Clear History.
+        let dataSuite = "aster.audit.slice5.data"
+        UserDefaults(suiteName: dataSuite)?.removePersistentDomain(forName: dataSuite)
+        let dataDefaults = UserDefaults(suiteName: dataSuite) ?? .standard
+        let dataPrefs = FileePreferences(defaults: dataDefaults)
+        var confirmTitles: [String] = []
+        var allowConfirm = false
+        dataPrefs.confirmationHandler = { title, _, _ in
+            confirmTitles.append(title)
+            return allowConfirm
+        }
+        let overwriteRefused = dataPrefs.setCollisionPolicy(.overwrite)
+        let overwriteRefusedOK = !overwriteRefused
+            && dataPrefs.outputRule.collisionPolicy == .addNumber
+            && !dataPrefs.overwriteConfirmed
+            && confirmTitles.last?.contains("Overwrite") == true
+        allowConfirm = true
+        let overwriteAccepted = dataPrefs.setCollisionPolicy(.overwrite)
+        let overwriteAcceptedOK = overwriteAccepted
+            && dataPrefs.outputRule.collisionPolicy == .overwrite
+            && dataPrefs.overwriteConfirmed
+        allowConfirm = false
+        let trashRefused = dataPrefs.setOriginalHandling(.moveOriginalToTrash)
+        let trashRefusedOK = !trashRefused
+            && dataPrefs.outputRule.originalHandling == .keep
+            && !dataPrefs.trashOriginalConfirmed
+            && confirmTitles.last == "Move Originals to Trash?"
+        allowConfirm = true
+        let trashAccepted = dataPrefs.setOriginalHandling(.moveOriginalToTrash)
+        let trashAcceptedOK = trashAccepted
+            && dataPrefs.outputRule.originalHandling == .moveOriginalToTrash
+            && dataPrefs.trashOriginalConfirmed
+        dataPrefs.savePreset(customPreset)
+        dataPrefs.resetPresets()
+        let resetPresetsOK = dataPrefs.presetList == ConversionPreset.defaultPresets
+            && (dataPrefs.dataMessage?.contains("Presets reset") == true)
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        let historyJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
+        let historyJobID = historyJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == historyJobID })?.state.isActive == false }
+        await settle(0.15)
+        let historyBeforeClear = center.historyEntries.count
+        dataPrefs.clearHistory()
+        await settle(0.2)
+        let clearHistoryOK = historyBeforeClear > 0
+            && center.historyEntries.isEmpty
+            && !FileManager.default.fileExists(atPath: center.history.fileURL.path)
+            && (dataPrefs.dataMessage?.contains("history") == true)
+        UserDefaults(suiteName: dataSuite)?.removePersistentDomain(forName: dataSuite)
+        addRow(
+            "settings.confirmResetClear",
+            view: "filee",
+            action: "From Filee settings methods choose overwrite and move-originals with confirmation Cancel then allow, Reset Presets and Clear History",
+            expected: "First-use Cancel keeps settings, allow sets the flag and policy; Reset Presets restores built-ins; Clear History empties the history store and file",
+            observed: "overwrite=\(overwriteRefusedOK)/\(overwriteAcceptedOK) trash=\(trashRefusedOK)/\(trashAcceptedOK) presets=\(resetPresetsOK) history=\(historyBeforeClear)->\(center.historyEntries.count)/\(clearHistoryOK) titles=\(confirmTitles)",
+            passed: overwriteRefusedOK && overwriteAcceptedOK && trashRefusedOK && trashAcceptedOK && resetPresetsOK && clearHistoryOK,
+            proof: "conversion-audit"
+        )
+
+        // Restore settings, rules, presets, history and prompts.
+        center.prompts.responseProvider = savedPromptProvider
+        center.prompts.resetRequests()
+        center.trashOriginalHandler = savedTrashHandler
+        center.ruleStore.rule = savedRule
+        center.ruleStore.overwriteConfirmed = savedOverwriteConfirmed
+        center.ruleStore.trashOriginalConfirmed = savedTrashOriginalConfirmed
+        center.presetStore.replaceAll(savedPresets)
+        center.reloadPresets()
+        for key in ["output.location", "output.naming", "output.collision", "output.originalHandling",
+                    "tools.mergeOrder", "batch.enabled", "presets.custom"] {
+            settings.set(true, forKey: key)
+        }
+        try? FileManager.default.removeItem(at: slice5Dir)
+
         // Restore switches and options for any later checks.
         for key in ["entry.menuAndToolbar", "entry.selectionShortcut", "entry.finderService",
                     "entry.dragGesture", "ui.history", "ui.onboarding", "ui.progressRing"] {
