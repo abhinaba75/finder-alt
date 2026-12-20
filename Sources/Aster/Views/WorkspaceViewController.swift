@@ -22,6 +22,7 @@ final class BrowserSplitViewController: NSSplitViewController {
     private var pendingPreviewVisibility: Bool?
     private var wantsPreviewVisible = false
     private var lastLayoutWidth: CGFloat = 0
+    private var previewFitRecheckScheduled = false
 
     init(left: FilePaneViewController, right: FilePaneViewController, preview: PreviewPaneViewController) {
         self.leftPane = left
@@ -54,7 +55,9 @@ final class BrowserSplitViewController: NSSplitViewController {
         rightItem.canCollapse = false
 
         previewItem = NSSplitViewItem(viewController: previewPane)
-        previewItem.minimumThickness = 120
+        // A visible preview is never narrower than the LayoutMath minimum. The
+        // preview collapses instead of shrinking below this width.
+        previewItem.minimumThickness = 200
         previewItem.maximumThickness = 400
         previewItem.holdingPriority = NSLayoutConstraint.Priority(260)
         previewItem.canCollapse = true
@@ -111,6 +114,16 @@ final class BrowserSplitViewController: NSSplitViewController {
         }
     }
 
+    /// Width for a visible preview, clamped to the 200...400 point range, or
+    /// nil when the browser is too narrow to show it.
+    private func fittedPreviewWidth(forBrowserWidth width: CGFloat) -> CGFloat? {
+        guard let fitted = LayoutMath.previewWidth(
+            browserWidth: Double(width),
+            preferred: Double(preferredPreviewWidth)
+        ) else { return nil }
+        return min(400, max(200, CGFloat(fitted)))
+    }
+
     /// Updates preview visibility for the available browser width. The preview
     /// collapses automatically when it would squeeze either file pane.
     func updateLayout(forBrowserWidth width: CGFloat) {
@@ -118,7 +131,11 @@ final class BrowserSplitViewController: NSSplitViewController {
         let phase = PerformanceProbe.shared.beginPhase("BrowserLayout", detail: "update layout")
         defer { PerformanceProbe.shared.endPhase(phase) }
         lastLayoutWidth = width
+        let wasCollapsed = previewItem.isCollapsed
         updatePreviewVisibility(forBrowserWidth: width)
+        if wasCollapsed != previewItem.isCollapsed || previewNeedsFit(forBrowserWidth: width) {
+            schedulePreviewFitRecheck()
+        }
         if !userAdjustedPanes && !isBalancing {
             balancePanes()
         }
@@ -126,12 +143,33 @@ final class BrowserSplitViewController: NSSplitViewController {
 
     private func updatePreviewVisibility(forBrowserWidth width: CGFloat) {
         guard previewItem != nil else { return }
-        let canShow = wantsPreviewVisible
-            && LayoutMath.previewWidth(browserWidth: Double(width), preferred: Double(preferredPreviewWidth)) != nil
+        let canShow = wantsPreviewVisible && fittedPreviewWidth(forBrowserWidth: width) != nil
         let targetCollapsed = !canShow
         if previewItem.isCollapsed != targetCollapsed {
             previewItem.isCollapsed = targetCollapsed
             if canShow { userAdjustedPanes = false }
+        }
+    }
+
+    private func previewNeedsFit(forBrowserWidth width: CGFloat) -> Bool {
+        guard !previewItem.isCollapsed, let fitted = fittedPreviewWidth(forBrowserWidth: width) else { return false }
+        return abs(previewPane.view.frame.width - fitted) > 0.5
+    }
+
+    /// AppKit can clamp a split item to its minimum thickness while the split
+    /// view is laying out. Re-assert the fitted preview width on the next run
+    /// loop turn so the visible preview never stays below 200 points.
+    private func schedulePreviewFitRecheck() {
+        guard !previewFitRecheckScheduled else { return }
+        previewFitRecheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isViewLoaded, self.previewItem != nil else { return }
+            self.previewFitRecheckScheduled = false
+            let width = self.splitView.bounds.width
+            self.updatePreviewVisibility(forBrowserWidth: width)
+            if !self.isBalancing {
+                self.balancePanes()
+            }
         }
     }
 
@@ -140,8 +178,7 @@ final class BrowserSplitViewController: NSSplitViewController {
     func rebalancePanes() {
         userAdjustedPanes = false
         guard isViewLoaded else { return }
-        updatePreviewVisibility(forBrowserWidth: splitView.bounds.width)
-        balancePanes()
+        updateLayout(forBrowserWidth: splitView.bounds.width)
     }
 
     private func balancePanes() {
@@ -149,28 +186,25 @@ final class BrowserSplitViewController: NSSplitViewController {
         defer { PerformanceProbe.shared.endPhase(phase) }
         let arranged = splitView.arrangedSubviews
         guard arranged.count >= 2, splitView.bounds.width > 0 else { return }
-        let previewVisible = !previewItem.isCollapsed && arranged.count >= 3
+        let total = splitView.bounds.width
+        updatePreviewVisibility(forBrowserWidth: total)
+        let fitted = fittedPreviewWidth(forBrowserWidth: total)
+        if !previewItem.isCollapsed, fitted == nil {
+            // Never leave a visible preview squeezed to its minimum thickness.
+            previewItem.isCollapsed = true
+        }
+        let previewVisible = !previewItem.isCollapsed && fitted != nil
         let dividerCount = CGFloat(arranged.count - 1)
         let dividers = dividerCount * splitView.dividerThickness
-
-        let total = splitView.bounds.width
-        let previewWidth: CGFloat
-        if previewVisible,
-           let fitted = LayoutMath.previewWidth(
-               browserWidth: Double(total),
-               preferred: Double(preferredPreviewWidth)
-           ) {
-            previewWidth = CGFloat(fitted)
-        } else {
-            previewWidth = 0
-        }
+        let previewWidth = previewVisible ? (fitted ?? 0) : 0
 
         let usable = max(0, total - previewWidth - dividers)
         let half = floor(usable / 2)
         let leftWidth = arranged[0].frame.width
         let previewFrameWidth = previewVisible ? previewPane.view.frame.width : 0
-        let needsLeft = abs(leftWidth - half) > 0.5
-        let needsPreview = previewVisible && abs(previewFrameWidth - previewWidth) > 0.5
+        let needsLeft = !userAdjustedPanes && abs(leftWidth - half) > 0.5
+        let needsPreview = previewVisible && arranged.count >= 3
+            && abs(previewFrameWidth - previewWidth) > 0.5
         guard needsLeft || needsPreview else {
             lastLayoutWidth = total
             return
@@ -182,10 +216,8 @@ final class BrowserSplitViewController: NSSplitViewController {
         if needsLeft {
             splitView.setPosition(half, ofDividerAt: 0)
         }
-        if needsPreview || needsLeft {
-            if previewVisible {
-                splitView.setPosition(total - previewWidth - splitView.dividerThickness, ofDividerAt: 1)
-            }
+        if (needsPreview || needsLeft), previewVisible, arranged.count >= 3 {
+            splitView.setPosition(total - previewWidth - splitView.dividerThickness, ofDividerAt: 1)
         }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.balanceGeneration == generation else { return }
