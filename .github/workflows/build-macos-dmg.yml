@@ -174,7 +174,18 @@ jobs:
               print('  FAILED CHECK', key)
           sys.exit(0 if report.get('passed') and not failed_checks else 1)
           PY
-          if [[ "$UI_AUDIT_FAILED" -ne 0 ]]; then
+          CONSTRAINT_LOG=0
+          if grep -q "Unable to simultaneously satisfy constraints" "$AUDIT_DIR/app-stderr.log" "$AUDIT_DIR/app-stdout.log" "$AUDIT_DIR/aster-unified.log" 2>/dev/null; then
+            echo "::error::Auto Layout constraint conflict detected"
+            grep -n -A6 "Unable to simultaneously satisfy constraints" "$AUDIT_DIR/app-stderr.log" "$AUDIT_DIR/app-stdout.log" "$AUDIT_DIR/aster-unified.log" 2>/dev/null | head -120 || true
+            CONSTRAINT_LOG=1
+          fi
+          FLOW_LOG=0
+          if grep -q "UICollectionViewFlowLayout is not defined" "$AUDIT_DIR/app-stderr.log" "$AUDIT_DIR/app-stdout.log" 2>/dev/null; then
+            echo "::error::Collection flow layout warning detected"
+            FLOW_LOG=1
+          fi
+          if [[ "$UI_AUDIT_FAILED" -ne 0 || "$CONSTRAINT_LOG" -ne 0 || "$FLOW_LOG" -ne 0 ]]; then
             exit 1
           fi
 
