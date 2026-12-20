@@ -179,6 +179,7 @@ final class UIAuditRunner {
         await runSidebarMatrix()
         await runTransferFeedbackChecks()
         await runPerformanceSuite()
+        await runEjectChecks()
 
         context.favorites.remove(id: favoriteDir.standardizedFileURL.path)
         workspace.auditSetSidebar(width: 320, collapsed: false)
@@ -1599,16 +1600,10 @@ final class UIAuditRunner {
         report.performance = samples
         report.phases = phases
 
-        let firstFrameNames: Set<String> = [
-            "tab-switch", "sidebar-folder-click", "sidebar-selection",
-            "view-mode-switch-icons", "view-mode-switch-columns",
-            "view-mode-switch-gallery", "view-mode-switch-list",
-            "folder-change", "selection-paint-list",
-            "selection-paint-list-change", "selection-paint-icons"
-        ]
+        let frameSeriesNames: Set<String> = ["scroll-list-10k", "scroll-icons-10k", "window-resize"]
+        let firstFrameNames = Set(samples.map(\.name)).subtracting(frameSeriesNames)
         let slowFirstFrames = samples.filter { firstFrameNames.contains($0.name) && $0.firstFrameMs >= 100.0 }
         report.checks["performance.firstFrameUnder100ms"] = slowFirstFrames.isEmpty
-        let frameSeriesNames: Set<String> = ["scroll-list-10k", "scroll-icons-10k", "window-resize"]
         let blockedInteractions = samples.filter { !frameSeriesNames.contains($0.name) }
         report.checks["performance.mainThreadBlockUnder50ms"] = blockedInteractions.allSatisfy { $0.mainBlockedMs <= 50.0 }
         for name in ["scroll-list-10k", "scroll-icons-10k"] {
@@ -1642,5 +1637,212 @@ final class UIAuditRunner {
         left.model.viewMode = .list
         _ = await navigate(left, to: targetDir)
         await settle(0.15)
+    }
+
+    // MARK: - Eject checks
+
+    private struct CommandResult {
+        let status: Int32
+        let stdout: String
+        let stderr: String
+    }
+
+    private func runCommand(_ executable: String, _ arguments: [String]) -> CommandResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            return CommandResult(status: -1, stdout: "", stderr: error.localizedDescription)
+        }
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        return CommandResult(
+            status: process.terminationStatus,
+            stdout: String(data: outData, encoding: .utf8) ?? "",
+            stderr: String(data: errData, encoding: .utf8) ?? ""
+        )
+    }
+
+    private func mountPoint(fromAttachPlist data: Data) -> URL? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              let entities = plist["system-entities"] as? [[String: Any]] else { return nil }
+        for entity in entities {
+            if let mount = entity["mount-point"] as? String, !mount.isEmpty {
+                return URL(fileURLWithPath: mount, isDirectory: true)
+            }
+        }
+        return nil
+    }
+
+    private func runEjectChecks() async {
+        guard let window, let workspace, let left, let windowController else { return }
+        workspace.auditSetSidebar(width: 240, collapsed: false)
+        workspace.auditSetPreviewVisible(false)
+        window.layoutIfNeeded()
+        await settle(0.25)
+
+        let workDir = fixtureRoot.appendingPathComponent("EjectFixture", isDirectory: true)
+        let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
+        let unique = UUID().uuidString.prefix(6)
+        let volumeName = "AsterEject-\(unique)"
+        let dmgURL = workDir.appendingPathComponent("\(volumeName).dmg")
+        var mountedURL: URL?
+        var volumeRow: Int?
+        var volumeID: String?
+        var buttonVisible = false
+        var headerButtonVisible = false
+        var contextMenuHasEject = false
+        var sidebarMenuHasEject = false
+        var fileMenuHasCommandE = false
+        var clicked = false
+        var unmounted = false
+        var rowRemoved = false
+        var mountPathGone = false
+        var paneLeftVolume = false
+        var failureMessage: String?
+        var setupMessage = "ok"
+
+        do {
+            try fileManager.createDirectory(at: payloadDir, withIntermediateDirectories: true)
+            try Data("aster eject test".utf8).write(to: payloadDir.appendingPathComponent("readme.txt"))
+        } catch {
+            setupMessage = "Cannot create eject payload: \(error.localizedDescription)"
+        }
+
+        if setupMessage == "ok" {
+            let create = runCommand("/usr/bin/hdiutil", [
+                "create", "-volname", volumeName, "-srcfolder", payloadDir.path,
+                "-ov", "-format", "UDRW", dmgURL.path
+            ])
+            if create.status != 0 {
+                setupMessage = "hdiutil create failed: \(create.stderr)"
+            } else {
+                let attach = runCommand("/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-plist", dmgURL.path])
+                if attach.status != 0 {
+                    setupMessage = "hdiutil attach failed: \(attach.stderr)"
+                } else if let data = attach.stdout.data(using: .utf8), let mount = mountPoint(fromAttachPlist: data) {
+                    mountedURL = mount
+                } else {
+                    setupMessage = "hdiutil attach returned no mount point"
+                }
+            }
+        }
+
+        if let mountURL = mountedURL {
+            // The mount notification refreshes the volume center; poll until
+            // the new volume is listed and the sidebar has its row.
+            let deadline = Date().addingTimeInterval(8)
+            var volume: VolumeItem?
+            var row: Int?
+            while Date() < deadline {
+                volume = context.volumes.volumes.first(where: {
+                    $0.url.standardizedFileURL.path == mountURL.standardizedFileURL.path
+                        || $0.name == volumeName
+                })
+                if volume != nil {
+                    row = workspace.sidebarController.auditRow(matching: volume?.url ?? mountURL)
+                }
+                if volume != nil, row != nil { break }
+                context.volumes.refresh()
+                await settle(0.25)
+            }
+            if let volume, let row {
+                volumeID = volume.id
+                volumeRow = row
+                let openDeadline = Date().addingTimeInterval(5)
+                _ = workspace.sidebarController.auditSelectRow(row, activate: true)
+                while Date() < openDeadline {
+                    if left.model.currentURL.standardizedFileURL.path == mountURL.standardizedFileURL.path,
+                       left.model.state == .loaded,
+                       left.model.items.contains(where: { $0.name == "readme.txt" }) {
+                        break
+                    }
+                    await settle(0.05)
+                }
+                await settle(0.2)
+                window.layoutIfNeeded()
+                window.displayIfNeeded()
+                headerButtonVisible = left.auditEjectButtonVisible()
+                contextMenuHasEject = left.auditContextMenuHasEject()
+                buttonVisible = workspace.sidebarController.auditEjectButtonVisible(onRow: row)
+                if let sidebarMenu = workspace.sidebarController.auditVolumeContextMenu(forRow: row) {
+                    sidebarMenuHasEject = sidebarMenu.items.contains {
+                        ($0.representedObject as? String) == volume.id
+                    }
+                }
+                if let appMenu = NSApp.mainMenu {
+                    for top in appMenu.items {
+                        guard let submenu = top.submenu else { continue }
+                        for item in submenu.items where item.action == #selector(WorkspaceWindowController.ejectVolume(_:)) {
+                            if item.keyEquivalent == "e" && item.keyEquivalentModifierMask.contains(.command) {
+                                fileMenuHasCommandE = true
+                            }
+                        }
+                    }
+                }
+                if buttonVisible {
+                    clicked = workspace.sidebarController.auditClickEjectButton(onRow: row)
+                } else {
+                    // Fallback to the File menu action so the unmount path is
+                    // still exercised if the row cell was recycled mid-check.
+                    windowController.ejectVolume(nil)
+                    clicked = true
+                    failureMessage = "Sidebar eject button was not visible; used File menu action"
+                }
+                let ejectDeadline = Date().addingTimeInterval(12)
+                while Date() < ejectDeadline {
+                    unmounted = !context.volumes.volumes.contains(where: { $0.id == volume.id })
+                    rowRemoved = workspace.sidebarController.auditRow(matching: mountURL) == nil
+                    mountPathGone = !FileManager.default.fileExists(atPath: mountURL.path)
+                    let path = left.model.currentURL.standardizedFileURL.path
+                    let root = mountURL.standardizedFileURL.path
+                    paneLeftVolume = !(path == root || path.hasPrefix(root + "/"))
+                    if unmounted && rowRemoved && mountPathGone && paneLeftVolume { break }
+                    if let failure = context.volumes.lastEjectFailure {
+                        failureMessage = failure.message
+                        break
+                    }
+                    await settle(0.12)
+                }
+            } else {
+                setupMessage = "Mounted volume never appeared in the sidebar (volumes=\(context.volumes.volumes.map(\.name)))"
+            }
+        }
+
+        if let mountURL = mountedURL, FileManager.default.fileExists(atPath: mountURL.path) {
+            _ = runCommand("/usr/bin/hdiutil", ["detach", "-force", mountURL.path])
+        }
+        try? fileManager.removeItem(at: dmgURL)
+
+        let passed = setupMessage == "ok" && volumeRow != nil && buttonVisible && clicked
+            && unmounted && rowRemoved && mountPathGone && paneLeftVolume
+            && headerButtonVisible && contextMenuHasEject && sidebarMenuHasEject && fileMenuHasCommandE
+        let observed = "setup=\(setupMessage), row=\(volumeRow.map(String.init) ?? "nil"), buttonVisible=\(buttonVisible), clicked=\(clicked), ejectingID=\(volumeID.map { workspace.sidebarController.auditIsEjecting(volumeID: $0) } ?? false), headerButton=\(headerButtonVisible), paneMenu=\(contextMenuHasEject), sidebarMenu=\(sidebarMenuHasEject), cmdE=\(fileMenuHasCommandE), unmounted=\(unmounted), rowRemoved=\(rowRemoved), mountPathGone=\(mountPathGone), paneLeft=\(paneLeftVolume), failure=\(failureMessage ?? "none")"
+        addRow(
+            "volume-eject-dmg",
+            view: "sidebar eject button, pane header, context menus, File menu",
+            action: "mount a test DMG, open it, click the sidebar eject button",
+            expected: "button, header control, context menus and Cmd+E present; volume unmounts, row disappears, pane leaves volume",
+            observed: observed,
+            passed: passed,
+            proof: "Mounted DMG \(volumeName) was ejected through the app"
+        )
+        if !passed {
+            addIssue(kind: "eject", context: "volume-eject-dmg", detail: observed)
+        }
+        report.checks["eject.dmgUnmounted"] = unmounted
+        report.checks["eject.sidebarRowRemoved"] = rowRemoved
+        report.notes.append("EJECT \(volumeName): \(observed)")
+
+        workspace.auditSetSidebar(width: 240, collapsed: false)
+        _ = await navigate(left, to: targetDir)
+        await settle(0.2)
     }
 }
