@@ -369,6 +369,10 @@ final class UIAuditRunner {
         guard let right, let workspace else { return }
         let center = context.conversion
         let settings = center.settings
+        let originalOnboardingSeen = center.options.onboardingSeen
+        // Keep the first-use panel out of the earlier donut rows; the
+        // onboarding row below turns it on explicitly.
+        center.options.onboardingSeen = true
         let pngURL = sourceDir.appendingPathComponent("donut-audit.png")
         let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
         if let data = Data(base64Encoded: pngBase64) {
@@ -575,6 +579,340 @@ final class UIAuditRunner {
             center.cancel(job)
         }
         await settle(0.4)
+
+        // MARK: Slice 4 - entry points, options, history and housekeeping
+
+        right.auditResetConversionGesture()
+        right.auditSetSelection([itemID])
+        await settle(0.15)
+        let mainMenu = NSApp.mainMenu
+        let convertItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(WorkspaceWindowController.convertSelection(_:)))
+        }
+        let appDelegate = NSApp.delegate as? AppDelegate
+
+        // 8. File menu and toolbar Convert entry, gated by entry.menuAndToolbar.
+        let kindOn = right.auditConvertEntryKind()
+        let enabledOn = convertItem.map { workspace.validateMenuItem($0) } ?? false
+        let toolbarOn = workspace.auditToolbarHasConvertItem()
+        settings.set(false, forKey: "entry.menuAndToolbar")
+        workspace.syncConvertToolbarItem()
+        await settle(0.08)
+        let kindOff = right.auditConvertEntryKind()
+        let enabledOff = convertItem.map { workspace.validateMenuItem($0) } ?? false
+        let toolbarOff = workspace.auditToolbarHasConvertItem()
+        settings.set(true, forKey: "entry.menuAndToolbar")
+        workspace.syncConvertToolbarItem()
+        await settle(0.08)
+        let kindBack = right.auditConvertEntryKind()
+        let toolbarBack = workspace.auditToolbarHasConvertItem()
+        let entryOK = kindOn == "donut" && enabledOn && toolbarOn
+            && kindOff == "none" && !enabledOff && !toolbarOff
+            && kindBack == "donut" && toolbarBack
+        addRow(
+            "entry.menuToolbar",
+            view: "filee",
+            action: "Select a PNG and check File menu and toolbar Convert, then turn entry.menuAndToolbar off and on",
+            expected: "Donut kind, enabled menu and toolbar item on; all off without the switch; restored on",
+            observed: "on=\(kindOn)/menu=\(enabledOn)/toolbar=\(toolbarOn) off=\(kindOff)/menu=\(enabledOff)/toolbar=\(toolbarOff) back=\(kindBack)/toolbar=\(toolbarBack)",
+            passed: entryOK,
+            proof: "conversion-audit"
+        )
+
+        // 9. With the donut off the entry shows the Convert to menu instead.
+        settings.set(false, forKey: "entry.dragGesture")
+        let fallbackKind = right.auditConvertEntryKind()
+        let fallbackTitles = right.auditConvertMenuTitles(for: [pngURL]) ?? []
+        settings.set(true, forKey: "entry.dragGesture")
+        let fallbackOK = fallbackKind == "menu"
+            && fallbackTitles.contains("PDF") && fallbackTitles.contains("JPEG")
+        addRow(
+            "entry.menuFallback",
+            view: "filee",
+            action: "Turn entry.dragGesture off and use the Convert entry for a PNG",
+            expected: "Convert to menu kind with PDF and JPEG targets",
+            observed: "kind=\(fallbackKind) titles=\(fallbackTitles)",
+            passed: fallbackOK,
+            proof: "conversion-audit"
+        )
+
+        // 10. Selection shortcut: default chord, recorder, conflict, switch.
+        center.options.gestureModifier = .option
+        center.options.clearShortcut()
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let defaultKey = convertItem?.keyEquivalent ?? ""
+        let defaultMods = convertItem?.keyEquivalentModifierMask ?? []
+        let customChord = ConversionShortcut(keyCode: 40, modifiers: [.control, .option], keyEquivalent: "k")
+        let customError = center.options.setShortcut(customChord)
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let customKey = convertItem?.keyEquivalent ?? ""
+        let conflict = center.options.setShortcut(ConversionShortcut(keyCode: 45, modifiers: [.command], keyEquivalent: "n"))
+        let recordedAfterConflict = center.options.resolvedShortcut == customChord
+        settings.set(false, forKey: "entry.selectionShortcut")
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let offKey = convertItem?.keyEquivalent ?? ""
+        let offStillEnabled = convertItem.map { workspace.validateMenuItem($0) } ?? false
+        settings.set(true, forKey: "entry.selectionShortcut")
+        center.options.clearShortcut()
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let restoredKey = convertItem?.keyEquivalent ?? ""
+        let shortcutOK = defaultKey == " "
+            && defaultMods == [.control, .option]
+            && customError == nil && customKey == "k"
+            && conflict != nil && (conflict?.contains("New Window") ?? false) && recordedAfterConflict
+            && offKey == "" && offStillEnabled
+            && restoredKey == " "
+        addRow(
+            "entry.shortcut.record",
+            view: "filee",
+            action: "Check default shortcut, record Control-Option-K, try Command-N conflict, turn entry.selectionShortcut off",
+            expected: "Default space with Control-Option; recorded k shows in menu; conflict names New Window and keeps k; switch off clears key but item runs",
+            observed: "default=\(defaultKey == " " ? "space" : defaultKey)/\(defaultMods.rawValue) custom=\(customKey) conflict=\(conflict ?? "none") kept=\(recordedAfterConflict) offKey=\(offKey.isEmpty ? "empty" : offKey) offEnabled=\(offStillEnabled) restored=\(restoredKey == " " ? "space" : restoredKey)",
+            passed: shortcutOK,
+            proof: "conversion-audit"
+        )
+
+        // 11. Modifier picker drives the donut gesture and the shortcut.
+        center.options.gestureModifier = .control
+        let controlMatches = right.auditGestureModifierMatches([.control])
+        let controlMixed = right.auditGestureModifierMatches([.control, .shift])
+        let optionWhileControl = right.auditGestureModifierMatches([.option])
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let controlShortcut = center.options.resolvedShortcut.displayString
+        let controlMenuMods = convertItem?.keyEquivalentModifierMask ?? []
+        center.options.gestureModifier = .shift
+        let shiftMatches = right.auditGestureModifierMatches([.shift])
+        let shiftShortcut = center.options.resolvedShortcut.displayString
+        center.options.gestureModifier = .option
+        let optionMatches = right.auditGestureModifierMatches([.option])
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let modifierOK = controlMatches && !controlMixed && !optionWhileControl
+            && controlShortcut == "⌃Space" && controlMenuMods == [.control]
+            && shiftMatches && shiftShortcut == "⌃⇧Space"
+            && optionMatches && center.options.resolvedShortcut.displayString == "⌃⌥Space"
+        addRow(
+            "options.modifierPicker",
+            view: "filee",
+            action: "Switch the gesture modifier to Control then Shift and match events and shortcut",
+            expected: "Only the chosen modifier arms the gesture; shortcut follows it; Option restored",
+            observed: "control=\(controlMatches) mixed=\(controlMixed) option=\(optionWhileControl) shortcut=\(controlShortcut) shift=\(shiftMatches)/\(shiftShortcut) optionRestored=\(optionMatches)",
+            passed: modifierOK,
+            proof: "conversion-audit"
+        )
+
+        // 12. Finder Service accepts files and rejects when turned off.
+        let serviceResult = coordinator.handleFinderService(filenames: [pngURL.path], presentMenu: false)
+        let serviceQueued = coordinator.lastFinderServiceURLs.map(\.path)
+        settings.set(false, forKey: "entry.finderService")
+        let serviceOffError = coordinator.handleFinderService(filenames: [pngURL.path], presentMenu: false)
+        settings.set(true, forKey: "entry.finderService")
+        let serviceOK = serviceResult == nil
+            && serviceQueued == [pngURL.path]
+            && serviceOffError != nil && (serviceOffError?.contains("turned off") ?? false)
+            && coordinator.lastFinderServiceURLs.isEmpty
+        addRow(
+            "entry.finderService",
+            view: "filee",
+            action: "Send a PNG through the Finder Service handler, then turn entry.finderService off",
+            expected: "Files accepted with no error; switch off returns a turned-off error",
+            observed: "result=\(serviceResult ?? "ok") queued=\(serviceQueued.count) offError=\(serviceOffError ?? "none")",
+            passed: serviceOK,
+            proof: "conversion-audit"
+        )
+
+        // 13. First-use onboarding: show, skip, don't show again, switch off.
+        center.onboarding.hide()
+        center.options.onboardingSeen = false
+        settings.set(true, forKey: "ui.onboarding")
+        center.showOnboardingIfNeeded()
+        let onboardFirst = center.onboarding.auditSnapshot
+        center.onboarding.skip()
+        let onboardSkipped = center.onboarding.auditSnapshot
+        center.showOnboardingIfNeeded()
+        let onboardAgain = center.onboarding.auditSnapshot.visible
+        center.onboarding.dontShowAgain()
+        let onboardDismissed = center.onboarding.auditSnapshot
+        center.showOnboardingIfNeeded()
+        let onboardAfterSeen = center.onboarding.auditSnapshot.visible
+        center.options.onboardingSeen = false
+        settings.set(false, forKey: "ui.onboarding")
+        center.showOnboardingIfNeeded()
+        let onboardGatedOff = center.onboarding.auditSnapshot.visible
+        settings.set(true, forKey: "ui.onboarding")
+        let onboardingOK = onboardFirst.visible && onboardFirst.modifier == "option"
+            && !onboardSkipped.visible && !onboardSkipped.seen
+            && onboardAgain
+            && !onboardDismissed.visible && onboardDismissed.seen
+            && !onboardAfterSeen && !onboardGatedOff
+        addRow(
+            "ui.onboarding",
+            view: "filee",
+            action: "Show first-use guide, Skip, show again, Don't Show Again, then turn ui.onboarding off",
+            expected: "Visible with Option hint; Skip keeps it unseen and it shows again; Don't Show Again hides for good; switch off keeps it hidden",
+            observed: "first=\(onboardFirst.visible) modifier=\(onboardFirst.modifier) skipVisible=\(onboardSkipped.visible) skipSeen=\(onboardSkipped.seen) again=\(onboardAgain) dismissed=\(onboardDismissed.visible) seen=\(onboardDismissed.seen) afterSeen=\(onboardAfterSeen) gatedOff=\(onboardGatedOff)",
+            passed: onboardingOK,
+            proof: "conversion-audit"
+        )
+        center.onboarding.hide()
+        workspace.window?.makeKey()
+        await settle(0.1)
+
+        // 14. Persistent history: record, switch off keeps disk data, switch on restores, clear.
+        center.clearHistory()
+        context.undo.clear()
+        settings.set(true, forKey: "ui.history")
+        let historyJobsBefore = center.jobs.count
+        let historyJob = center.enqueue(sources: [pngURL], targetFormatID: "jpeg", openWindow: false).first
+        let historyJobID = historyJob?.id ?? ""
+        let historyDone = await waitFor(15) {
+            center.jobs.first(where: { $0.id == historyJobID })?.state == .succeeded
+        }
+        await settle(0.15)
+        let finishedHistoryJob = center.jobs.first(where: { $0.id == historyJobID })
+        let recordedEntry = center.historyEntries.first(where: { $0.sourcePath == pngURL.path })
+        let recordedCount = center.historyEntries.count
+        let recordedOK = historyDone && recordedCount == 1
+            && recordedEntry?.targetFormatID == "jpeg"
+            && recordedEntry?.outputPath == finishedHistoryJob?.outputURL.path
+            && recordedEntry?.result == "succeeded"
+            && recordedEntry?.jobName.hasPrefix("donut-audit.png → ") == true
+        settings.set(false, forKey: "ui.history")
+        await settle(0.15)
+        let switchOffHidden = !center.showsHistory && center.historyEntries.isEmpty
+        let switchOffKept = center.history.entries.count == 1
+            && FileManager.default.fileExists(atPath: center.history.fileURL.path)
+        settings.set(true, forKey: "ui.history")
+        await settle(0.15)
+        let switchOnRestored = center.showsHistory && center.historyEntries.count == 1
+        center.clearHistory()
+        await settle(0.08)
+        let clearedOK = center.historyEntries.isEmpty && center.history.entries.isEmpty
+            && !FileManager.default.fileExists(atPath: center.history.fileURL.path)
+        let historyOK = recordedOK && switchOffHidden && switchOffKept && switchOnRestored && clearedOK
+        addRow(
+            "ui.history",
+            view: "filee",
+            action: "Convert a PNG to JPEG, toggle ui.history off and on, then Clear History",
+            expected: "Entry recorded with source, target, result and output; switch off hides but keeps disk data; switch on restores; clear empties store and file",
+            observed: "done=\(historyDone) recorded=\(recordedCount) name=\(recordedEntry?.jobName ?? "none") target=\(recordedEntry?.targetFormatID ?? "none") outputMatch=\(recordedEntry?.outputPath == finishedHistoryJob?.outputURL.path) offHidden=\(switchOffHidden) offKept=\(switchOffKept) restored=\(switchOnRestored) cleared=\(clearedOK) newJobs=\(center.jobs.count - historyJobsBefore)",
+            passed: historyOK,
+            proof: "conversion-audit"
+        )
+
+        // 15. Conversions window menu items: show, reveal, open, clear finished.
+        coordinator.showConversions()
+        let conversionsVisible = await waitFor(1.5) {
+            NSApp.windows.contains { $0.title == "Conversions" && $0.isVisible }
+        }
+        let outputURL = finishedHistoryJob?.outputURL
+        let outputExists = outputURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        coordinator.revealLastConversionOutput()
+        await settle(0.2)
+        let revealedOutput = outputURL.map { url in
+            right.model.selectedItems.contains { $0.url.standardizedFileURL.path == url.standardizedFileURL.path }
+        } ?? false
+        coordinator.openLastConversionOutput()
+        await settle(0.15)
+        let showItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(AppDelegate.showConversions(_:)))
+        }
+        let clearItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(AppDelegate.conversionClearFinished(_:)))
+        }
+        let revealItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(AppDelegate.conversionRevealOutput(_:)))
+        }
+        let showValid = showItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let clearValidBefore = clearItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let revealValidBefore = revealItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        coordinator.clearFinishedConversions()
+        await settle(0.1)
+        let finishedAfterClear = center.finishedJobs.count
+        let clearValidAfter = clearItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let revealValidAfter = revealItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let windowOK = conversionsVisible && outputExists && revealedOutput
+            && showValid && clearValidBefore && revealValidBefore
+            && finishedAfterClear == 0 && !clearValidAfter && !revealValidAfter
+        addRow(
+            "window.conversions.actions",
+            view: "filee",
+            action: "Show Conversions, reveal and open the last output, then Clear Finished",
+            expected: "Window visible; last output exists, is selected and opened; finished jobs cleared and clear/reveal items disable",
+            observed: "visible=\(conversionsVisible) outputExists=\(outputExists) revealed=\(revealedOutput) opened=\(outputURL != nil) menuShow=\(showValid) clearBefore=\(clearValidBefore) revealBefore=\(revealValidBefore) finishedAfter=\(finishedAfterClear) clearAfter=\(clearValidAfter) revealAfter=\(revealValidAfter)",
+            passed: windowOK,
+            proof: "conversion-audit"
+        )
+
+        // 16. Undo moves the newly created output to Trash only.
+        let undoCanBefore = context.undo.canUndo
+        let undoTitle = context.undo.menuTitle
+        let undoOutputURL = finishedHistoryJob?.outputURL
+        if undoCanBefore { context.undo.undo() }
+        await settle(0.25)
+        let undoOutputGone = undoOutputURL.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let undoSourceKept = FileManager.default.fileExists(atPath: pngURL.path)
+        let undoOK = undoCanBefore && undoTitle == "Convert “donut-audit.png”"
+            && undoOutputGone && undoSourceKept && !context.undo.canUndo
+        addRow(
+            "undo.output",
+            view: "filee",
+            action: "Use Undo after a successful conversion",
+            expected: "Undo titled Convert “donut-audit.png”; output moved to Trash, source kept, undo cleared",
+            observed: "canUndo=\(undoCanBefore) title=\(undoTitle) outputGone=\(undoOutputGone) sourceKept=\(undoSourceKept) canUndoAfter=\(context.undo.canUndo)",
+            passed: undoOK,
+            proof: "conversion-audit"
+        )
+
+        // 17. Quit guard and Cancel All: active jobs reported, cancel all clears them.
+        let cancelItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(AppDelegate.conversionCancelAll(_:)))
+        }
+        let cancelJobs = center.enqueue(sources: [pngURL], targetFormatID: "jpeg", openWindow: false)
+        let cancelJobID = cancelJobs.first?.id ?? ""
+        let activeBeforeCancel = center.hasActiveJobs
+        let cancelValidActive = cancelItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        coordinator.cancelAllConversions()
+        let cancelStopped = await waitFor(4) { !center.hasActiveJobs }
+        await settle(0.15)
+        let cancelJobState = center.jobs.first(where: { $0.id == cancelJobID })?.state
+        let cancelValidAfter = cancelItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let cancelJobTerminal = cancelJobState != nil && cancelJobState?.isActive == false
+        let quitOK = activeBeforeCancel && cancelValidActive && cancelStopped
+            && cancelJobTerminal && !cancelValidAfter && !center.hasActiveJobs
+        addRow(
+            "window.quitGuard.cancelAll",
+            view: "filee",
+            action: "Start a conversion, check active state and Cancel All from the Window menu",
+            expected: "Active conversion enables Cancel All and the quit guard; cancel all stops it and disables the item",
+            observed: "activeBefore=\(activeBeforeCancel) cancelMenu=\(cancelValidActive) stopped=\(cancelStopped) state=\(cancelJobState?.rawValue ?? "none") terminal=\(cancelJobTerminal) cancelMenuAfter=\(cancelValidAfter) activeAfter=\(center.hasActiveJobs)",
+            passed: quitOK,
+            proof: "conversion-audit"
+        )
+
+        // Restore switches and options for any later checks.
+        for key in ["entry.menuAndToolbar", "entry.selectionShortcut", "entry.finderService",
+                    "entry.dragGesture", "ui.history", "ui.onboarding", "ui.progressRing"] {
+            settings.set(true, forKey: key)
+        }
+        center.options.gestureModifier = .option
+        center.options.clearShortcut()
+        center.options.onboardingSeen = originalOnboardingSeen
+        MainMenuBuilder.applyConversionShortcut()
+        workspace.syncConvertToolbarItem()
+        center.clearHistory()
+        center.clearFinishedJobs()
+        center.onboarding.hide()
+        for window in NSApp.windows where window.title == "Conversions" {
+            window.orderOut(nil)
+        }
+        right.auditResetConversionGesture()
+        await settle(0.2)
     }
 
     private func describeScreen(_ screen: NSScreen?) -> String {
