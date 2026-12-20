@@ -2,12 +2,12 @@ import AppKit
 import AsterCore
 
 /// Gallery browser: large Quick Look thumbnail and metadata above a
-/// horizontally scrollable filmstrip. Tiles can be selected, dragged out to
-/// other apps and dropped into panes or the sidebar.
-final class GalleryView: NSView {
+/// virtually scrolled filmstrip. Only the visible filmstrip tiles exist,
+/// so large folders do not create thousands of views when the mode opens.
+final class GalleryView: NSView, NSCollectionViewDataSource {
     var onSelectItems: (([FileItem]) -> Void)?
     var onOpenItem: ((FileItem) -> Void)?
-    var onContextMenu: ((FileItem?, NSEvent) -> NSMenu?)?
+    var onContextMenu: ((FileItem?, NSEvent) -> NSMenu?)? 
     var onDeleteKey: (() -> Void)?
     var onRenameKey: (() -> Void)?
     var onQuickLookKey: (() -> Void)?
@@ -31,8 +31,8 @@ final class GalleryView: NSView {
     private let pathLabel = NSTextField(labelWithString: "")
 
     private let filmstripScroll = NSScrollView()
-    private let filmstripDocument = GalleryDocumentView()
-    private let filmstripStack = NSStackView()
+    private let filmstripCollection = NSCollectionView()
+    private let filmstripLayout = GalleryFilmstripLayout()
 
     private var infoWidthConstraint: NSLayoutConstraint!
     private var imageTrailingToInfo: NSLayoutConstraint!
@@ -41,8 +41,9 @@ final class GalleryView: NSView {
     private var lastLayoutSize = NSSize.zero
 
     private var items: [FileItem] = []
-    private var tiles: [String: GalleryTileView] = [:]
+    private var indexByID: [FileItem.ID: Int] = [:]
     private var selectedIDs: Set<FileItem.ID> = []
+    private var lastConfiguredURL: URL?
     private var lastClickedID: FileItem.ID?
     private var previewTask: Task<Void, Never>?
     private var previewGeneration = 0
@@ -150,15 +151,14 @@ final class GalleryView: NSView {
         filmstripScroll.borderType = .noBorder
         filmstripScroll.scrollerStyle = .overlay
 
-        filmstripStack.orientation = .horizontal
-        filmstripStack.alignment = .centerY
-        filmstripStack.spacing = 6
-        filmstripStack.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
-        filmstripStack.translatesAutoresizingMaskIntoConstraints = false
-
-        filmstripDocument.translatesAutoresizingMaskIntoConstraints = false
-        filmstripDocument.addSubview(filmstripStack)
-        filmstripScroll.documentView = filmstripDocument
+        filmstripCollection.collectionViewLayout = filmstripLayout
+        filmstripCollection.dataSource = self
+        filmstripCollection.isSelectable = false
+        filmstripCollection.allowsMultipleSelection = false
+        filmstripCollection.backgroundColors = [.clear]
+        filmstripCollection.register(GalleryTileItem.self, forItemWithIdentifier: GalleryTileItem.identifier)
+        filmstripCollection.frame = NSRect(x: 0, y: 0, width: 300, height: 106)
+        filmstripScroll.documentView = filmstripCollection
         addSubview(filmstripScroll)
 
         infoWidthConstraint = infoStack.widthAnchor.constraint(equalToConstant: 190)
@@ -194,13 +194,7 @@ final class GalleryView: NSView {
             filmstripScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             filmstripScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             filmstripScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            filmstripHeightConstraint,
-
-            filmstripStack.leadingAnchor.constraint(equalTo: filmstripDocument.leadingAnchor),
-            filmstripStack.trailingAnchor.constraint(equalTo: filmstripDocument.trailingAnchor),
-            filmstripStack.topAnchor.constraint(equalTo: filmstripDocument.topAnchor),
-            filmstripStack.bottomAnchor.constraint(equalTo: filmstripDocument.bottomAnchor),
-            filmstripDocument.heightAnchor.constraint(equalTo: filmstripScroll.contentView.heightAnchor)
+            filmstripHeightConstraint
         ])
 
         updatePreview()
@@ -212,6 +206,7 @@ final class GalleryView: NSView {
         if abs(bounds.width - lastLayoutSize.width) > 0.5 || abs(bounds.height - lastLayoutSize.height) > 0.5 {
             applyResponsiveLayout()
         }
+        updateFilmstripFrame()
     }
 
     private func applyResponsiveLayout() {
@@ -232,9 +227,19 @@ final class GalleryView: NSView {
         // content height when the system shows scroll bars permanently.
         filmstripHeightConstraint.constant = CGFloat(layout.filmstripHeight) + 15
         lastLayoutSize = bounds.size
-        // Constraint changes made from inside layout() need another pass so
-        // the image and filmstrip frames match the new sizes before display.
         needsLayout = true
+    }
+
+    private func updateFilmstripFrame() {
+        let clipHeight = filmstripScroll.contentView.bounds.height
+        let height = max(98, clipHeight > 0 ? clipHeight : 106)
+        let width = filmstripLayout.contentWidth(forCount: items.count, minimumWidth: filmstripScroll.contentView.bounds.width)
+        let target = NSRect(x: 0, y: 0, width: width, height: height)
+        if abs(filmstripCollection.frame.width - target.width) > 0.5 || abs(filmstripCollection.frame.height - target.height) > 0.5 {
+            filmstripCollection.frame = target
+            filmstripLayout.invalidateLayout()
+            filmstripCollection.needsLayout = true
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -245,63 +250,87 @@ final class GalleryView: NSView {
     func configure(currentURL: URL, items: [FileItem], selectedIDs: Set<FileItem.ID>) {
         let phase = PerformanceProbe.shared.beginPhase("GalleryConfigure", detail: "\(items.count) items")
         defer { PerformanceProbe.shared.endPhase(phase) }
+        let folderChanged = lastConfiguredURL?.standardizedFileURL != currentURL.standardizedFileURL
+            || lastConfiguredURL == nil
+        let listChanged = items != self.items
         self.items = items
         self.selectedIDs = selectedIDs
-        rebuildTiles()
+        var indexes: [FileItem.ID: Int] = [:]
+        indexes.reserveCapacity(items.count)
+        for (index, item) in items.enumerated() {
+            indexes[item.id] = index
+        }
+        indexByID = indexes
+        lastConfiguredURL = currentURL
+        if listChanged {
+            filmstripCollection.reloadData()
+            updateFilmstripFrame()
+        }
+        if folderChanged {
+            filmstripScroll.contentView.scroll(to: .zero)
+            filmstripScroll.reflectScrolledClipView(filmstripScroll.contentView)
+        }
+        applySelectionToTiles()
         updatePreview()
     }
 
     func updateSelection(_ ids: Set<FileItem.ID>) {
         let phase = PerformanceProbe.shared.beginPhase("GalleryConfigure", detail: "selection")
         defer { PerformanceProbe.shared.endPhase(phase) }
+        guard ids != selectedIDs else { return }
         selectedIDs = ids
         applySelectionToTiles()
         updatePreview()
     }
 
-    private func rebuildTiles() {
-        let phase = PerformanceProbe.shared.beginPhase("GalleryTiles", detail: "\(items.count) items")
-        defer { PerformanceProbe.shared.endPhase(phase) }
-        for view in filmstripStack.arrangedSubviews {
-            filmstripStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
+    // MARK: Filmstrip data source
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+        items.count
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+        let cell = collectionView.makeItem(withIdentifier: GalleryTileItem.identifier, for: indexPath) as! GalleryTileItem
+        guard indexPath.item < items.count else { return cell }
+        let item = items[indexPath.item]
+        let tile = GalleryTileView(item: item)
+        tile.isChosen = selectedIDs.contains(item.id)
+        tile.onSelect = { [weak self] extend in
+            guard let self else { return }
+            self.onInteract?()
+            self.window?.makeFirstResponder(self)
+            self.handleTileSelection(item: item, extending: extend)
         }
-        tiles = [:]
-        for item in items {
-            let tile = GalleryTileView(item: item)
-            tile.translatesAutoresizingMaskIntoConstraints = false
-            tile.onSelect = { [weak self] extend in
-                guard let self else { return }
-                self.onInteract?()
-                self.window?.makeFirstResponder(self)
-                self.handleTileSelection(item: item, extending: extend)
-            }
-            tile.onDoubleClick = { [weak self] in
-                guard let self else { return }
-                self.onOpenItem?(item)
-            }
-            tile.onDragItems = { [weak self] in
-                guard let self else { return [item] }
-                if self.selectedIDs.contains(item.id) {
-                    return self.items.filter { self.selectedIDs.contains($0.id) }
-                }
-                return [item]
-            }
-            tile.onMenu = { [weak self] event in
-                guard let self else { return nil }
-                if !self.selectedIDs.contains(item.id) {
-                    self.setSelection([item.id], extending: event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift))
-                }
-                return self.onContextMenu?(item, event)
-            }
-            tiles[item.id] = tile
-            filmstripStack.addArrangedSubview(tile)
-            NSLayoutConstraint.activate([
-                tile.widthAnchor.constraint(equalToConstant: 102),
-                tile.heightAnchor.constraint(equalToConstant: 98)
-            ])
+        tile.onDoubleClick = { [weak self] in
+            guard let self else { return }
+            self.onOpenItem?(item)
         }
-        applySelectionToTiles()
+        tile.onDragItems = { [weak self] in
+            guard let self else { return [item] }
+            if self.selectedIDs.contains(item.id) {
+                return self.items.filter { self.selectedIDs.contains($0.id) }
+            }
+            return [item]
+        }
+        tile.onMenu = { [weak self] event in
+            guard let self else { return nil }
+            if !self.selectedIDs.contains(item.id) {
+                self.setSelection([item.id], extending: event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift))
+            }
+            return self.onContextMenu?(item, event)
+        }
+        cell.configure(with: tile)
+        return cell
+    }
+
+    private func applySelectionToTiles() {
+        let visible = filmstripLayout.visibleIndexRange(in: filmstripScroll.contentView.bounds, count: items.count)
+        guard let visible else { return }
+        for index in visible {
+            let indexPath = IndexPath(item: index, section: 0)
+            guard let cell = filmstripCollection.item(at: indexPath) as? GalleryTileItem else { continue }
+            cell.tileView?.isChosen = selectedIDs.contains(items[index].id)
+        }
     }
 
     private func handleTileSelection(item: FileItem, extending: Bool) {
@@ -323,13 +352,13 @@ final class GalleryView: NSView {
         if ids.count == 1 { lastClickedID = ids.first }
         applySelectionToTiles()
         updatePreview()
-        onSelectItems?(items.filter { ids.contains($0.id) })
-    }
-
-    private func applySelectionToTiles() {
-        for (id, tile) in tiles {
-            tile.isChosen = selectedIDs.contains(id)
+        let selected: [FileItem]
+        if ids.count == 1, let id = ids.first, let index = indexByID[id] {
+            selected = [items[index]]
+        } else {
+            selected = items.filter { ids.contains($0.id) }
         }
+        onSelectItems?(selected)
     }
 
     /// Returns the folder tile under a window point, if any.
@@ -339,37 +368,49 @@ final class GalleryView: NSView {
 
     /// Folder tile under a window point and its rectangle in this view.
     func folderDropTarget(atWindowPoint windowPoint: NSPoint) -> (item: FileItem, rect: NSRect)? {
-        for (_, tile) in tiles {
-            let local = tile.convert(windowPoint, from: nil)
-            if tile.bounds.contains(local),
-               tile.item.isDirectory,
-               !tile.item.isSymbolicLink,
-               tile.item.url.pathExtension.lowercased() != "app" {
-                return (tile.item, tile.convert(tile.bounds, to: self))
-            }
-        }
-        return nil
+        guard !items.isEmpty else { return nil }
+        let local = filmstripCollection.convert(windowPoint, from: nil)
+        guard let indexPath = filmstripLayout.indexPath(at: local, count: items.count),
+              indexPath.item < items.count,
+              let attributes = filmstripLayout.layoutAttributesForItem(at: indexPath) else { return nil }
+        let item = items[indexPath.item]
+        guard item.isDirectory, !item.isSymbolicLink,
+              item.url.pathExtension.lowercased() != "app" else { return nil }
+        let rect = filmstripCollection.convert(attributes.frame, to: self)
+        return (item, rect)
     }
 
     /// Window point for a tile, scrolling the filmstrip if needed.
     func windowPoint(forItemID id: FileItem.ID) -> NSPoint? {
-        guard let tile = tiles[id] else { return nil }
-        tile.scrollToVisible(tile.bounds)
+        guard let index = indexByID[id] else { return nil }
+        let indexPath = IndexPath(item: index, section: 0)
+        updateFilmstripFrame()
+        filmstripCollection.scrollToItems(at: [indexPath], scrollPosition: .centeredHorizontally)
         layoutSubtreeIfNeeded()
-        let point = NSPoint(x: tile.bounds.midX, y: tile.bounds.midY)
-        return tile.convert(point, to: nil)
+        filmstripCollection.layoutSubtreeIfNeeded()
+        guard let frame = filmstripLayout.frameForItem(at: index) else { return nil }
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        return filmstripCollection.convert(center, to: nil)
     }
 
     func dragURLs(forItemID id: FileItem.ID) -> [URL] {
-        guard let tile = tiles[id] else { return [] }
-        return tile.dragURLs()
+        guard let index = indexByID[id] else { return [] }
+        if selectedIDs.contains(id) {
+            return items.filter { selectedIDs.contains($0.id) }.map { $0.url.standardizedFileURL }
+        }
+        return [items[index].url.standardizedFileURL]
     }
 
     /// Frame of an item label in the root view's coordinates for inline rename.
     func renameFrame(for itemID: FileItem.ID, in root: NSView) -> NSRect? {
-        guard let tile = tiles[itemID] else { return nil }
-        tile.scrollToVisible(tile.bounds)
-        let rect = tile.convert(tile.bounds, to: root)
+        guard let index = indexByID[itemID] else { return nil }
+        let indexPath = IndexPath(item: index, section: 0)
+        updateFilmstripFrame()
+        filmstripCollection.scrollToItems(at: [indexPath], scrollPosition: .centeredHorizontally)
+        layoutSubtreeIfNeeded()
+        filmstripCollection.layoutSubtreeIfNeeded()
+        guard let frame = filmstripLayout.frameForItem(at: index) else { return nil }
+        let rect = filmstripCollection.convert(frame, to: root)
         return NSRect(x: rect.minX + 4, y: rect.minY + 3, width: max(80, rect.width - 8), height: 34)
     }
 
@@ -380,7 +421,12 @@ final class GalleryView: NSView {
         let generation = previewGeneration
         previewTask?.cancel()
 
-        let selected = items.filter { selectedIDs.contains($0.id) }
+        let selected: [FileItem]
+        if selectedIDs.count == 1, let id = selectedIDs.first, let index = indexByID[id] {
+            selected = [items[index]]
+        } else {
+            selected = items.filter { selectedIDs.contains($0.id) }
+        }
         if selected.isEmpty {
             previewImageView.image = SystemSymbol.image("photo.on.rectangle.angled", pointSize: 72, weight: .ultraLight)
             previewImageView.contentTintColor = .tertiaryLabelColor
@@ -446,8 +492,161 @@ final class GalleryView: NSView {
     }
 }
 
-private final class GalleryDocumentView: NSView {
-    override var isFlipped: Bool { true }
+// MARK: - Filmstrip layout and items
+
+/// Fixed horizontal strip layout. Frame maths is closed-form, so any item's
+/// frame is computed directly and only visible cells are created.
+final class GalleryFilmstripLayout: NSCollectionViewLayout {
+    let itemSize = NSSize(width: 102, height: 98)
+    let spacing: CGFloat = 6
+    let insets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+
+    private var itemCount = 0
+    private var boundsSize = NSSize.zero
+    private var needsPrepare = true
+
+    func contentWidth(forCount count: Int, minimumWidth: CGFloat = 0) -> CGFloat {
+        let itemsWidth = CGFloat(count) * itemSize.width + CGFloat(max(0, count - 1)) * spacing
+        return max(minimumWidth, insets.left + insets.right + itemsWidth)
+    }
+
+    override func prepare() {
+        super.prepare()
+        refreshGeometry()
+    }
+
+    private func refreshGeometry() {
+        itemCount = collectionView?.numberOfItems(inSection: 0) ?? 0
+        boundsSize = collectionView?.bounds.size ?? .zero
+        needsPrepare = false
+    }
+
+    private func ensureGeometry() {
+        if needsPrepare { refreshGeometry() }
+    }
+
+    override var collectionViewContentSize: NSSize {
+        ensureGeometry()
+        let height = max(itemSize.height + insets.top + insets.bottom, boundsSize.height)
+        return NSSize(width: contentWidth(forCount: itemCount, minimumWidth: boundsSize.width), height: height)
+    }
+
+    private func verticalOrigin() -> CGFloat {
+        let height = max(itemSize.height + insets.top + insets.bottom, boundsSize.height)
+        return max(insets.top, floor((height - itemSize.height) / 2))
+    }
+
+    private func frame(for index: Int) -> NSRect {
+        let x = insets.left + CGFloat(index) * (itemSize.width + spacing)
+        return NSRect(x: x, y: verticalOrigin(), width: itemSize.width, height: itemSize.height)
+    }
+
+    func frameForItem(at index: Int) -> NSRect? {
+        ensureGeometry()
+        guard index >= 0, index < itemCount else { return nil }
+        return frame(for: index)
+    }
+
+    func indexRange(for rect: NSRect, count: Int) -> ClosedRange<Int>? {
+        guard count > 0 else { return nil }
+        ensureGeometry()
+        let pitch = itemSize.width + spacing
+        let first = max(0, Int(floor((rect.minX - insets.left) / pitch)))
+        let last = min(count - 1, Int(floor((rect.maxX - insets.left) / pitch)) + 1)
+        guard first <= last else { return nil }
+        return first...last
+    }
+
+    func visibleIndexRange(in rect: NSRect, count: Int) -> ClosedRange<Int>? {
+        indexRange(for: rect, count: count)
+    }
+
+    func indexPath(at point: NSPoint, count: Int) -> IndexPath? {
+        guard count > 0 else { return nil }
+        ensureGeometry()
+        let y = verticalOrigin()
+        guard point.y >= y, point.y <= y + itemSize.height else { return nil }
+        let pitch = itemSize.width + spacing
+        let raw = Int(floor((point.x - insets.left) / pitch))
+        guard raw >= 0, raw < count else { return nil }
+        let x = insets.left + CGFloat(raw) * pitch
+        guard point.x >= x, point.x <= x + itemSize.width else { return nil }
+        return IndexPath(item: raw, section: 0)
+    }
+
+    override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
+        ensureGeometry()
+        guard let range = indexRange(for: rect, count: itemCount) else { return [] }
+        var result: [NSCollectionViewLayoutAttributes] = []
+        result.reserveCapacity(min(24, range.count))
+        for index in range {
+            let itemFrame = frame(for: index)
+            guard itemFrame.intersects(rect) else { continue }
+            let attributes = NSCollectionViewLayoutAttributes(forItemWith: IndexPath(item: index, section: 0))
+            attributes.frame = itemFrame
+            result.append(attributes)
+        }
+        return result
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
+        ensureGeometry()
+        guard indexPath.item >= 0, indexPath.item < itemCount else { return nil }
+        let attributes = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
+        attributes.frame = frame(for: indexPath.item)
+        return attributes
+    }
+
+    override func layoutAttributesForSupplementaryView(
+        ofKind elementKind: NSCollectionView.SupplementaryElementKind,
+        at indexPath: IndexPath
+    ) -> NSCollectionViewLayoutAttributes? {
+        nil
+    }
+
+    override func layoutAttributesForDecorationView(
+        ofKind elementKind: NSCollectionView.DecorationElementKind,
+        at indexPath: IndexPath
+    ) -> NSCollectionViewLayoutAttributes? {
+        nil
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
+        abs(newBounds.width - boundsSize.width) > 0.01 || abs(newBounds.height - boundsSize.height) > 0.01
+    }
+
+    override func invalidateLayout() {
+        super.invalidateLayout()
+        needsPrepare = true
+    }
+}
+
+private final class GalleryTileItem: NSCollectionViewItem {
+    static let identifier = NSUserInterfaceItemIdentifier("GalleryTileItem")
+    private(set) var tileView: GalleryTileView?
+
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 102, height: 98))
+    }
+
+    func configure(with tile: GalleryTileView) {
+        tileView?.removeFromSuperview()
+        tileView = tile
+        tile.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tile)
+        NSLayoutConstraint.activate([
+            tile.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tile.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tile.topAnchor.constraint(equalTo: view.topAnchor),
+            tile.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        tileView?.removeFromSuperview()
+        tileView = nil
+    }
 }
 
 /// One item in the gallery filmstrip. It acts as a drag source so items can
