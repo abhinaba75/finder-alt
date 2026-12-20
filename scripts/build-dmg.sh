@@ -32,20 +32,16 @@ if [[ -n "${NOTARY_APPLE_ID:-}${NOTARY_PASSWORD:-}${NOTARY_TEAM_ID:-}" ]]; then
     fi
 fi
 
-# A published tag must match the app version and use Developer ID signing and
-# notarization. Branch and local builds can still be ad-hoc signed.
+# A published tag must match the app version. When Developer ID signing and
+# notarization credentials are present the release is signed and notarized;
+# otherwise an ad-hoc signed DMG is built and labeled as such in the release.
 if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
     if [[ "${GITHUB_REF_NAME:-}" != "v${PLIST_VERSION}" ]]; then
         echo "error: tag ${GITHUB_REF_NAME:-} does not match v${PLIST_VERSION} from Packaging/Info.plist." >&2
         exit 1
     fi
-    if [[ "${CODE_SIGN_IDENTITY:--}" == "-" ]]; then
-        echo "error: tagged releases need CODE_SIGN_IDENTITY set to a Developer ID Application identity." >&2
-        exit 1
-    fi
-    if [[ -z "${NOTARY_APPLE_ID:-}" || -z "${NOTARY_PASSWORD:-}" || -z "${NOTARY_TEAM_ID:-}" ]]; then
-        echo "error: tagged releases need NOTARY_APPLE_ID, NOTARY_PASSWORD and NOTARY_TEAM_ID." >&2
-        exit 1
+    if [[ "${CODE_SIGN_IDENTITY:--}" == "-" || -z "${NOTARY_APPLE_ID:-}" || -z "${NOTARY_PASSWORD:-}" || -z "${NOTARY_TEAM_ID:-}" ]]; then
+        echo "warning: building an ad-hoc signed release without Developer ID signing and notarization." >&2
     fi
 fi
 

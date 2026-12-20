@@ -107,16 +107,84 @@ jobs:
             dist/Aster-*-arm64.dmg.sha256
           if-no-files-found: error
 
+      - name: Launch app and capture a CI screenshot
+        run: |
+          mkdir -p dist
+          open -n "$PWD/dist/Aster.app" > /tmp/aster-open.log 2>&1
+          sleep 6
+          echo "--- open output ---"
+          cat /tmp/aster-open.log || true
+          echo "--- Aster processes ---"
+          pgrep -lf Aster || true
+          if ! pgrep -x Aster > /dev/null; then
+            echo "::error::Aster exited during startup"
+            echo "--- Aster crash reports ---"
+            CRASH="$(ls -t "$HOME/Library/Logs/DiagnosticReports"/Aster* /Library/Logs/DiagnosticReports/Aster* 2>/dev/null | head -1 || true)"
+            if [[ -n "$CRASH" ]]; then
+              echo "Crash report: $CRASH"
+              sed -n '1,140p' "$CRASH" || true
+            fi
+            echo "--- recent Aster log lines ---"
+            log show --last 30s --predicate 'process == "Aster"' --style compact 2>/dev/null | tail -60 || true
+            exit 1
+          fi
+          osascript -e 'tell application "Aster" to activate' >/dev/null 2>&1 || true
+          sleep 2
+          screencapture -x dist/aster-screenshot.png
+          if [[ ! -s dist/aster-screenshot.png ]]; then
+            echo "::error::No screenshot was produced on this runner"
+            pkill -x Aster || true
+            exit 1
+          fi
+          pkill -x Aster || true
+          ls -lh dist/aster-screenshot.png
+
+      - name: Upload CI screenshot
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aster-ci-screenshot
+          path: dist/aster-screenshot.png
+          if-no-files-found: ignore
+
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          SIGNING="ad-hoc signed"
+          if codesign -dv --verbose=2 dist/Aster.app 2>&1 | grep -q 'Authority=Developer ID Application'; then
+            SIGNING="Developer ID signed and notarized"
+          fi
+          TITLE="Aster $TAG (arm64, $SIGNING)"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "arm64 DMG for Apple Silicon Macs (macOS 15 or later)."
+            echo ""
+            echo "This build is $SIGNING."
+            if [[ "$SIGNING" == "ad-hoc signed" ]]; then
+              echo ""
+              echo "Because this DMG is not notarized, macOS may block the first launch. Try to open Aster once, then go to System Settings > Privacy & Security and click Open Anyway."
+            fi
+            echo ""
+            echo "Highlights:"
+            echo "- Real Mac path bar with clickable breadcrumbs and editable paths (no fake drive letters)."
+            echo "- Native source-list sidebar with Favorites, iCloud, Locations, Volumes and Tags."
+            echo "- Drag and drop between panes and into sidebar folders or Trash, with copy/move progress and Undo."
+            echo "- Sort By menu, folders-on-top, per-folder sort memory and View Options."
+            echo "- List, icon, column and gallery views, Quick Look preview pane, Get Info, Compress, Open With and Reveal in Finder."
+            echo "- Hidden files, scoped search, live folder refresh and standard macOS shortcuts."
+            echo ""
+            echo "SHA-256:"
+            cat dist/Aster-*-arm64.dmg.sha256
+          } > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/Aster-*-arm64.dmg dist/Aster-*-arm64.dmg.sha256 --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" dist/Aster-*-arm64.dmg dist/Aster-*-arm64.dmg.sha256 \
-              --title "Aster $TAG" \
-              --generate-notes
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE"
           fi
