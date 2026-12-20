@@ -578,6 +578,14 @@ final class SidebarCellView: NSTableCellView {
 
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
+    private let ejectButton = NSButton()
+    private let ejectSpinner = NSProgressIndicator()
+    private var hoverTrackingArea: NSTrackingArea?
+    private var isHovering = false
+    private var isEjectable = false
+    private var isEjecting = false
+    private var isSelectedRow = false
+    var onEject: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -587,8 +595,31 @@ final class SidebarCellView: NSTableCellView {
         label.translatesAutoresizingMaskIntoConstraints = false
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        ejectButton.translatesAutoresizingMaskIntoConstraints = false
+        ejectButton.isBordered = false
+        ejectButton.setButtonType(.momentaryChange)
+        ejectButton.imagePosition = .imageOnly
+        ejectButton.target = self
+        ejectButton.action = #selector(ejectPressed)
+        let configuration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        ejectButton.image = NSImage(systemSymbolName: "eject.fill", accessibilityDescription: "Eject")?
+            .withSymbolConfiguration(configuration)
+        ejectButton.contentTintColor = .secondaryLabelColor
+        ejectButton.toolTip = "Eject"
+        ejectButton.setAccessibilityLabel("Eject")
+        ejectButton.isHidden = true
+
+        ejectSpinner.translatesAutoresizingMaskIntoConstraints = false
+        ejectSpinner.style = .spinning
+        ejectSpinner.controlSize = .small
+        ejectSpinner.isDisplayedWhenStopped = false
+        ejectSpinner.isHidden = true
+
         addSubview(icon)
         addSubview(label)
+        addSubview(ejectButton)
+        addSubview(ejectSpinner)
         imageView = icon
         textField = label
         NSLayoutConstraint.activate([
@@ -597,10 +628,18 @@ final class SidebarCellView: NSTableCellView {
             icon.widthAnchor.constraint(equalToConstant: 18),
             icon.heightAnchor.constraint(equalToConstant: 18),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: ejectButton.leadingAnchor, constant: -4),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 2),
-            icon.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -2)
+            icon.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -2),
+            ejectButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            ejectButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ejectButton.widthAnchor.constraint(equalToConstant: 18),
+            ejectButton.heightAnchor.constraint(equalToConstant: 18),
+            ejectSpinner.centerXAnchor.constraint(equalTo: ejectButton.centerXAnchor),
+            ejectSpinner.centerYAnchor.constraint(equalTo: ejectButton.centerYAnchor),
+            ejectSpinner.widthAnchor.constraint(equalToConstant: 14),
+            ejectSpinner.heightAnchor.constraint(equalToConstant: 14)
         ])
     }
 
@@ -608,7 +647,45 @@ final class SidebarCellView: NSTableCellView {
         fatalError("init(coder:) not used")
     }
 
-    func configure(title: String, symbolName: String?, image: NSImage? = nil, tagColor: NSColor? = nil) {
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        isHovering = true
+        updateEjectAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        isHovering = false
+        updateEjectAppearance()
+    }
+
+    func configure(
+        title: String,
+        symbolName: String?,
+        image: NSImage? = nil,
+        tagColor: NSColor? = nil,
+        isEjectable: Bool = false,
+        isEjecting: Bool = false,
+        isSelectedRow: Bool = false
+    ) {
+        if label.stringValue != title {
+            isHovering = false
+        }
         label.stringValue = title
         if let tagColor {
             let configuration = NSImage.SymbolConfiguration(pointSize: 10, weight: .regular)
@@ -624,6 +701,62 @@ final class SidebarCellView: NSTableCellView {
         } else {
             icon.image = nil
         }
+        self.isEjectable = isEjectable
+        self.isEjecting = isEjecting
+        self.isSelectedRow = isSelectedRow
         toolTip = title
+        ejectButton.toolTip = "Eject “\(title)”"
+        ejectButton.setAccessibilityLabel("Eject \(title)")
+        updateEjectAppearance()
+    }
+
+    func setEjectState(isEjectable: Bool, isEjecting: Bool, isSelectedRow: Bool) {
+        self.isEjectable = isEjectable
+        self.isEjecting = isEjecting
+        self.isSelectedRow = isSelectedRow
+        updateEjectAppearance()
+    }
+
+    func setSelectedRow(_ selected: Bool) {
+        guard isSelectedRow != selected else { return }
+        isSelectedRow = selected
+        updateEjectAppearance()
+    }
+
+    private func updateEjectAppearance() {
+        let showSpinner = isEjectable && isEjecting
+        let showButton = isEjectable && !isEjecting && (isHovering || isSelectedRow)
+        if ejectSpinner.isHidden != !showSpinner {
+            ejectSpinner.isHidden = !showSpinner
+            if showSpinner {
+                ejectSpinner.startAnimation(nil)
+            } else {
+                ejectSpinner.stopAnimation(nil)
+            }
+        }
+        if ejectButton.isHidden != !showButton {
+            ejectButton.isHidden = !showButton
+        }
+        ejectButton.isEnabled = showButton
+        ejectButton.contentTintColor = isSelectedRow ? .labelColor : .secondaryLabelColor
+    }
+
+    @objc private func ejectPressed() {
+        onEject?()
+    }
+
+    func auditEjectButtonVisible() -> Bool {
+        isEjectable && !isEjecting && !ejectButton.isHidden
+    }
+
+    func auditEjectSpinnerVisible() -> Bool {
+        isEjecting && !ejectSpinner.isHidden
+    }
+
+    @discardableResult
+    func auditClickEjectButton() -> Bool {
+        guard auditEjectButtonVisible() else { return false }
+        ejectButton.performClick(nil)
+        return true
     }
 }

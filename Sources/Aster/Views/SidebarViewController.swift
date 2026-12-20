@@ -20,6 +20,7 @@ final class SidebarNode: NSObject {
     let tagColor: NSColor?
     let kind: Kind
     var children: [SidebarNode]
+    let volumeItem: VolumeItem?
 
     init(
         title: String,
@@ -27,7 +28,8 @@ final class SidebarNode: NSObject {
         url: URL? = nil,
         tagColor: NSColor? = nil,
         kind: Kind,
-        children: [SidebarNode] = []
+        children: [SidebarNode] = [],
+        volumeItem: VolumeItem? = nil
     ) {
         self.title = title
         self.symbolName = symbolName
@@ -35,6 +37,7 @@ final class SidebarNode: NSObject {
         self.tagColor = tagColor
         self.kind = kind
         self.children = children
+        self.volumeItem = volumeItem
     }
 }
 
@@ -121,6 +124,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     var onOpen: ((URL) -> Void)?
     var onShowRecents: (() -> Void)?
     var onShowTag: ((String) -> Void)?
+    var onEjectVolume: ((VolumeItem) -> Void)?
 
     /// Validates a drop without side effects. Parameters: source URLs,
     /// destination folder URL, modifier, and whether the target is the Trash.
@@ -130,6 +134,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private let favoritesStore: FavoritesStore
     private let dragFeedback: DragFeedbackPresenter
+    private let volumeCenter: VolumeCenter
     private let effectView = NSVisualEffectView()
     private let scrollView = NSScrollView()
     private let outlineView = SidebarOutlineView()
@@ -137,12 +142,19 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private var sections: [SidebarNode] = []
     private var volumes: [VolumeItem] = []
+    private var ejectingVolumeIDs: Set<String> = []
+    private var volumeIcons: [String: NSImage] = [:]
+    private var pendingVolumeIcons = Set<String>()
+    private var lastSectionsSignature: String?
     private var cancellables = Set<AnyCancellable>()
     private var isProgrammaticSelection = false
+    private var auditMenuRowOverride: Int?
 
-    init(favorites: FavoritesStore, dragFeedback: DragFeedbackPresenter) {
+    init(favorites: FavoritesStore, dragFeedback: DragFeedbackPresenter, volumeCenter: VolumeCenter) {
         self.favoritesStore = favorites
         self.dragFeedback = dragFeedback
+        self.volumeCenter = volumeCenter
+        self.volumes = volumeCenter.volumes
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -230,36 +242,105 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             .sink { [weak self] _ in self?.rebuildSections() }
             .store(in: &cancellables)
 
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        workspaceCenter.publisher(for: NSWorkspace.didMountNotification)
+        volumeCenter.$volumes
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.reloadVolumes() }
+            .sink { [weak self] mounted in
+                guard let self, mounted != self.volumes else { return }
+                self.volumes = mounted
+                self.rebuildSections()
+            }
             .store(in: &cancellables)
-        workspaceCenter.publisher(for: NSWorkspace.didUnmountNotification)
+        volumeCenter.$ejectingIDs
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.reloadVolumes() }
+            .sink { [weak self] ids in
+                self?.updateEjectingAppearance(ids)
+            }
+            .store(in: &cancellables)
+        volumeCenter.$lastEjectedVolume
+            .receive(on: RunLoop.main)
+            .sink { [weak self] volume in
+                guard let self, let volume else { return }
+                self.volumeIcons.removeValue(forKey: volume.url.standardizedFileURL.path)
+                self.refreshVolumeRows()
+            }
             .store(in: &cancellables)
 
         rebuildSections()
-        reloadVolumes()
     }
 
-    private func reloadVolumes() {
-        Task { [weak self] in
-            let mounted = await Task.detached(priority: .utility) {
-                let token = PerformanceProbe.shared.beginPhase("SidebarReload", detail: "mounted volumes")
-                defer { PerformanceProbe.shared.endPhase(token) }
-                return VolumeService.mountedVolumes()
-            }.value
-            guard let self else { return }
-            self.volumes = mounted
-            self.rebuildSections()
+    private func sectionSignature(_ nodes: [SidebarNode]) -> String {
+        nodes.map { node in
+            let children = sectionSignature(node.children)
+            return "\(node.title)|\(node.url?.standardizedFileURL.path ?? "")|\(node.volumeItem?.id ?? "")|\(node.volumeItem?.canEject ?? false)|\(node.volumeItem?.name ?? "-")[\(children)]"
+        }.joined(separator: ";")
+    }
+
+    private func selectionKey(for node: SidebarNode) -> String? {
+        switch node.kind {
+        case .section:
+            return nil
+        case .favorite(let id, _):
+            return "favorite:\(id)"
+        case .recents:
+            return "recents"
+        case .iCloud(let url):
+            return "icloud:\(url.standardizedFileURL.path)"
+        case .trash:
+            return "trash"
+        case .volume:
+            return "volume:\(node.url?.standardizedFileURL.path ?? node.title)"
+        case .tag(let name):
+            return "tag:\(name)"
+        }
+    }
+
+    private func refreshVolumeRows() {
+        for row in 0..<outlineView.numberOfRows {
+            guard let node = outlineView.item(atRow: row) as? SidebarNode, node.volumeItem != nil else { continue }
+            outlineView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+        }
+    }
+
+    private func updateEjectingAppearance(_ ids: Set<String>) {
+        guard ids != ejectingVolumeIDs else { return }
+        ejectingVolumeIDs = ids
+        refreshVolumeRows()
+        refreshSelectionAppearance()
+    }
+
+    private func refreshSelectionAppearance() {
+        for row in 0..<outlineView.numberOfRows {
+            guard let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarCellView else { continue }
+            cell.setSelectedRow(outlineView.selectedRowIndexes.contains(row))
+        }
+    }
+
+    private func loadVolumeIcon(for path: String) {
+        guard !pendingVolumeIcons.contains(path), volumeIcons[path] == nil else { return }
+        pendingVolumeIcons.insert(path)
+        Task.detached(priority: .utility) { [weak self] in
+            let source = NSWorkspace.shared.icon(forFile: path)
+            let image = (source.copy() as? NSImage) ?? source
+            image.size = NSSize(width: 16, height: 16)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.pendingVolumeIcons.remove(path)
+                self.volumeIcons[path] = image
+                self.refreshVolumeRows()
+                self.refreshSelectionAppearance()
+            }
         }
     }
 
     private func rebuildSections() {
         let phase = PerformanceProbe.shared.beginPhase("SidebarReload", detail: "sections")
         defer { PerformanceProbe.shared.endPhase(phase) }
+        let oldSelectedRow = outlineView.selectedRow
+        let selectedKey: String? = {
+            guard oldSelectedRow >= 0, let node = outlineView.item(atRow: oldSelectedRow) as? SidebarNode else { return nil }
+            return selectionKey(for: node)
+        }()
+        let scrollOrigin = scrollView.contentView.bounds.origin
         var built: [SidebarNode] = []
 
         // Favorites
@@ -303,7 +384,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
         // Volumes
         let volumeNodes = volumes.map { volume in
-            SidebarNode(title: volume.name, symbolName: "internaldrive", url: volume.url, kind: .volume)
+            SidebarNode(title: volume.name, symbolName: "internaldrive", url: volume.url, kind: .volume, volumeItem: volume)
         }
         if !volumeNodes.isEmpty {
             built.append(SidebarNode(title: "Volumes", kind: .section, children: volumeNodes))
@@ -315,11 +396,41 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         built.append(SidebarNode(title: "Tags", kind: .section, children: tagNodes))
 
-        sections = built
-        outlineView.reloadData()
-        for section in sections {
-            outlineView.expandItem(section)
+        let signature = sectionSignature(built)
+        if signature == lastSectionsSignature, outlineView.numberOfRows > 0 {
+            // Same rows: no reload, so selection, expansion and scroll stay put.
+            return
         }
+        lastSectionsSignature = signature
+        sections = built
+        leaveProgrammaticSelection {
+            outlineView.reloadData()
+            for section in sections {
+                outlineView.expandItem(section)
+            }
+            if let selectedKey {
+                for row in 0..<outlineView.numberOfRows {
+                    guard let node = outlineView.item(atRow: row) as? SidebarNode,
+                          selectionKey(for: node) == selectedKey else { continue }
+                    outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                    break
+                }
+            }
+        }
+        outlineView.layoutSubtreeIfNeeded()
+        let visibleHeight = scrollView.contentView.bounds.height
+        let maxY = max(0, outlineView.bounds.height - visibleHeight)
+        let restored = NSPoint(x: scrollOrigin.x, y: min(max(0, scrollOrigin.y), maxY))
+        scrollView.contentView.scroll(to: restored)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        refreshSelectionAppearance()
+    }
+
+    private func leaveProgrammaticSelection(_ body: () -> Void) {
+        let previous = isProgrammaticSelection
+        isProgrammaticSelection = true
+        body()
+        isProgrammaticSelection = previous
     }
 
     /// Highlights the sidebar entry for a real folder, choosing the deepest
@@ -366,14 +477,22 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private func selectRowProgrammatically(_ row: Int?) {
+        if let row {
+            guard row >= 0, row != outlineView.selectedRow else { return }
+        } else {
+            guard outlineView.selectedRow >= 0 else { return }
+        }
         isProgrammaticSelection = true
         if let row {
             outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            outlineView.scrollRowToVisible(row)
+            if !outlineView.visibleRect.contains(outlineView.rect(ofRow: row)) {
+                outlineView.scrollRowToVisible(row)
+            }
         } else {
             outlineView.deselectAll(nil)
         }
         isProgrammaticSelection = false
+        refreshSelectionAppearance()
     }
 
     // MARK: Outline data source and delegate
@@ -420,17 +539,35 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             return cell
         }
         let cell = (outlineView.makeView(withIdentifier: SidebarCellView.identifier, owner: nil) as? SidebarCellView) ?? SidebarCellView(frame: .zero)
+        let row = outlineView.row(forItem: node)
+        let isSelectedRow = row >= 0 && outlineView.selectedRowIndexes.contains(row)
+        cell.onEject = nil
         if let tagColor = node.tagColor {
-            cell.configure(title: node.title, symbolName: nil, image: nil, tagColor: tagColor)
+            cell.configure(title: node.title, symbolName: nil, image: nil, tagColor: tagColor, isSelectedRow: isSelectedRow)
         } else if case .volume = node.kind, let url = node.url {
-            let image = PerformanceProbe.shared.measure("SidebarIcon", detail: url.lastPathComponent) {
-                NSWorkspace.shared.icon(forFile: url.path)
+            let volume = node.volumeItem
+            let ejectable = volume?.canEject ?? false
+            let ejecting = volume.map { ejectingVolumeIDs.contains($0.id) } ?? false
+            let cachedImage = volumeIcons[url.standardizedFileURL.path]
+            cell.configure(
+                title: node.title,
+                symbolName: cachedImage == nil ? "externaldrive" : nil,
+                image: cachedImage,
+                isEjectable: ejectable,
+                isEjecting: ejecting,
+                isSelectedRow: isSelectedRow
+            )
+            if let volume {
+                cell.onEject = { [weak self, weak volume] in
+                    guard let self, let volume else { return }
+                    self.onEjectVolume?(volume)
+                }
+                if cachedImage == nil {
+                    loadVolumeIcon(for: url.standardizedFileURL.path)
+                }
             }
-            let resized = (image.copy() as? NSImage) ?? image
-            resized.size = NSSize(width: 16, height: 16)
-            cell.configure(title: node.title, symbolName: nil, image: resized)
         } else {
-            cell.configure(title: node.title, symbolName: node.symbolName)
+            cell.configure(title: node.title, symbolName: node.symbolName, isSelectedRow: isSelectedRow)
         }
         return cell
     }
@@ -471,6 +608,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         let phase = PerformanceProbe.shared.beginPhase("SidebarSelection", detail: "row change")
         defer { PerformanceProbe.shared.endPhase(phase) }
         guard !isProgrammaticSelection else { return }
+        refreshSelectionAppearance()
         let row = outlineView.selectedRow
         guard row >= 0, let node = outlineView.item(atRow: row) as? SidebarNode else { return }
         open(node)
@@ -623,7 +761,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let row = outlineView.clickedRow
+        let row = auditMenuRowOverride ?? outlineView.clickedRow
         guard row >= 0, let node = outlineView.item(atRow: row) as? SidebarNode else { return }
         switch node.kind {
         case .favorite(let favoriteID, let isBuiltIn):
@@ -654,6 +792,19 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 open.representedObject = url
                 menu.addItem(open)
             }
+            if let volume = node.volumeItem, volume.canEject {
+                menu.addItem(.separator())
+                let ejecting = ejectingVolumeIDs.contains(volume.id)
+                let eject = NSMenuItem(
+                    title: ejecting ? "Ejecting “\(node.title)”…" : "Eject “\(node.title)”",
+                    action: #selector(ejectClickedNode(_:)),
+                    keyEquivalent: ""
+                )
+                eject.target = self
+                eject.representedObject = volume.id
+                eject.isEnabled = !ejecting
+                menu.addItem(eject)
+            }
         case .recents:
             let open = NSMenuItem(title: "Show Recents", action: #selector(showRecentsClicked), keyEquivalent: "")
             open.target = self
@@ -671,6 +822,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     @objc private func openClickedNode(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
         onOpen?(url)
+    }
+
+    @objc private func ejectClickedNode(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let volume = volumes.first(where: { $0.id == id }) ?? volumeCenter.volume(id: id) else { return }
+        onEjectVolume?(volume)
     }
 
     @objc private func removeFavorite(_ sender: NSMenuItem) {
@@ -780,4 +937,32 @@ extension SidebarViewController {
         guard let node = outlineView.item(atRow: row) as? SidebarNode else { return false }
         return outlineView(self.outlineView, pasteboardWriterForItem: node) != nil
     }
+
+    func auditEjectButtonVisible(onRow row: Int) -> Bool {
+        guard row >= 0, row < outlineView.numberOfRows,
+              let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarCellView else { return false }
+        return cell.auditEjectButtonVisible()
+    }
+
+    @discardableResult
+    func auditClickEjectButton(onRow row: Int) -> Bool {
+        guard row >= 0, row < outlineView.numberOfRows,
+              let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarCellView else { return false }
+        return cell.auditClickEjectButton()
+    }
+
+    func auditIsEjecting(volumeID: String) -> Bool {
+        ejectingVolumeIDs.contains(volumeID)
+    }
+
+    func auditVolumeContextMenu(forRow row: Int) -> NSMenu? {
+        guard row >= 0, row < outlineView.numberOfRows else { return nil }
+        auditMenuRowOverride = row
+        let menu = NSMenu(title: "Audit")
+        menu.autoenablesItems = false
+        menuNeedsUpdate(menu)
+        auditMenuRowOverride = nil
+        return menu
+    }
+
 }
