@@ -46,7 +46,16 @@ private struct AuditReport: Codable {
     var issues: [AuditIssue] = []
     var matrix: [MatrixRow] = []
     var screenshots: [ScreenshotRecord] = []
+    var performance: [PerformanceInteractionSample] = []
+    var phases: [PerformancePhaseStat] = []
     var notes: [String] = []
+}
+
+private struct PerformanceReport: Codable {
+    let generatedAt: String
+    let samples: [PerformanceInteractionSample]
+    let phases: [PerformancePhaseStat]
+    let checks: [String: Bool]
 }
 
 /// Drives the running app through the same pane, sidebar, workspace and
@@ -81,6 +90,8 @@ final class UIAuditRunner {
     private var deepDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
     private var longFileName = "Quarterly Financial Report for International Expansion — Final Approved Version with Supporting Documentation and Notes.txt"
     private var anchorFile = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    private var perfDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    private let perfFileCount = 10_000
 
     init(coordinator: AppCoordinator, outputDirectory: URL) {
         self.coordinator = coordinator
@@ -167,6 +178,7 @@ final class UIAuditRunner {
         await runDragMatrix()
         await runSidebarMatrix()
         await runTransferFeedbackChecks()
+        await runPerformanceSuite()
 
         context.favorites.remove(id: favoriteDir.standardizedFileURL.path)
         workspace.auditSetSidebar(width: 320, collapsed: false)
@@ -349,6 +361,20 @@ final class UIAuditRunner {
             try data.write(to: reportURL, options: .atomic)
         } catch {
             print("UIAUDIT could not write report: \(error.localizedDescription)")
+        }
+
+        let performanceReport = PerformanceReport(
+            generatedAt: report.generatedAt,
+            samples: report.performance,
+            phases: report.phases,
+            checks: report.checks.filter { $0.key.hasPrefix("performance.") }
+        )
+        let performanceURL = outputDirectory.appendingPathComponent("performance-report.json")
+        do {
+            let data = try encoder.encode(performanceReport)
+            try data.write(to: performanceURL, options: .atomic)
+        } catch {
+            print("UIAUDIT could not write performance report: \(error.localizedDescription)")
         }
 
         var summary: [String] = []
@@ -1182,5 +1208,398 @@ final class UIAuditRunner {
             passed: cancelOK,
             proof: "Cancel button stopped the job before it ran; the source was kept"
         )
+    }
+
+    // MARK: - Performance suite
+
+    private func setUpPerformanceFolder() throws -> Bool {
+        let directory = fixtureRoot.appendingPathComponent("PerformanceTenThousand", isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let payload = Data("x".utf8)
+        for index in 0..<perfFileCount {
+            let name = String(format: "file-%05d.txt", index)
+            let path = directory.appendingPathComponent(name).path
+            if !fileManager.createFile(atPath: path, contents: payload, attributes: nil) {
+                return false
+            }
+        }
+        perfDir = directory
+        return true
+    }
+
+    @discardableResult
+    private func measurePerformance(
+        _ name: String,
+        detail: String = "",
+        timeout: Double = 5,
+        settleAfter: Double = 0.06,
+        trigger: @escaping () -> Void,
+        completion: (() -> Bool)? = nil
+    ) async -> PerformanceInteractionSample? {
+        let probe = PerformanceProbe.shared
+        probe.beginInteraction(name, detail: detail)
+        trigger()
+        if let completion {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline && !completion() {
+                await settle(0.008)
+            }
+        }
+        await settle(max(0.02, settleAfter))
+        return probe.endInteraction()
+    }
+
+    private func runPerformanceSuite() async {
+        guard let window, let workspace, let left, let right, let windowController else { return }
+        let probe = PerformanceProbe.shared
+        probe.resetForAudit()
+        report.notes.append("Performance audit started")
+        context.settings.copyVerifiesContents = false
+        context.settings.showHiddenFiles = false
+        _ = await resizeWindow(width: 1280, height: 660)
+        workspace.auditSetSidebar(width: 240, collapsed: false)
+        workspace.auditSetPreviewVisible(true)
+        workspace.auditSelectPane(left)
+        left.model.viewMode = .list
+        right.model.viewMode = .list
+        await settle(0.35)
+
+        let fixtureOK: Bool
+        do {
+            fixtureOK = try setUpPerformanceFolder()
+        } catch {
+            fixtureOK = false
+            addIssue(kind: "performance", context: "fixture", detail: "Cannot create 10,000 item folder: \(error.localizedDescription)")
+        }
+        report.checks["performance.fixtures"] = fixtureOK
+        guard fixtureOK else { return }
+        report.notes.append("Performance fixture folder: \(perfFileCount) files at \(perfDir.path)")
+
+        // Normal folder baseline and tab open/switch/close.
+        _ = await navigate(left, to: sourceDir)
+        await settle(0.3)
+        let beforeWindows = coordinator.windowControllers.count
+        await measurePerformance(
+            "tab-open",
+            detail: "open second tab at Source",
+            timeout: 3,
+            settleAfter: 0.2,
+            trigger: {
+                _ = self.coordinator.openWindow(at: self.sourceDir, asTabOf: windowController)
+            },
+            completion: {
+                self.coordinator.windowControllers.count == beforeWindows + 1
+                    && self.coordinator.windowControllers.last?.window?.isVisible == true
+            }
+        )
+        if let second = coordinator.windowControllers.last, second !== windowController {
+            await settle(0.45)
+            let keyBeforeSwitch = NSApp.keyWindow === window
+            await measurePerformance(
+                "tab-switch",
+                detail: "select second tab, key was main=\(keyBeforeSwitch)",
+                timeout: 2,
+                settleAfter: 0.1,
+                trigger: {
+                    second.window?.makeKeyAndOrderFront(nil)
+                },
+                completion: {
+                    NSApp.keyWindow === second.window
+                }
+            )
+            await settle(0.15)
+            await measurePerformance(
+                "tab-close",
+                detail: "close second tab",
+                timeout: 2,
+                settleAfter: 0.1,
+                trigger: {
+                    second.window?.performClose(nil)
+                },
+                completion: {
+                    self.coordinator.windowControllers.count == beforeWindows
+                }
+            )
+            window.makeKeyAndOrderFront(nil)
+            await settle(0.25)
+        } else {
+            report.notes.append("Performance audit: tab creation did not add a second window")
+        }
+
+        // Sidebar folder click and sidebar selection highlight.
+        let sidebar = workspace.sidebarController
+        if let favoriteRow = sidebar.auditRow(matching: favoriteDir) {
+            await measurePerformance(
+                "sidebar-folder-click",
+                detail: "favorite row",
+                timeout: 3,
+                settleAfter: 0.08,
+                trigger: {
+                    _ = sidebar.auditSelectRow(favoriteRow, activate: true)
+                },
+                completion: {
+                    left.model.currentURL.standardizedFileURL.path == self.favoriteDir.standardizedFileURL.path
+                        && left.model.state == .loaded
+                        && left.model.items.contains(where: { $0.name == "sidebar-favorite-move.txt" })
+                }
+            )
+        } else {
+            report.checks["performance.sidebarRowExists"] = false
+        }
+        if let trashRow = sidebar.auditRow(matching: FavoritesStore.trashURL, trash: true) {
+            await measurePerformance(
+                "sidebar-selection",
+                detail: "highlight only",
+                timeout: 1.5,
+                settleAfter: 0.06,
+                trigger: {
+                    _ = sidebar.auditSelectRow(trashRow, activate: false)
+                }
+            )
+            window.layoutIfNeeded()
+        }
+
+        // View mode switches on a normal folder, then a normal folder change.
+        _ = await navigate(left, to: sourceDir)
+        await settle(0.3)
+        for mode in [PaneViewMode.icons, .columns, .gallery, .list] {
+            await measurePerformance(
+                "view-mode-switch-\(mode.rawValue)",
+                detail: "Source",
+                timeout: 3,
+                settleAfter: 0.08,
+                trigger: {
+                    left.model.viewMode = mode
+                },
+                completion: {
+                    left.model.viewMode == mode
+                }
+            )
+        }
+        _ = await navigate(left, to: targetDir)
+        await settle(0.25)
+        _ = await navigate(left, to: sourceDir)
+        await settle(0.25)
+        await measurePerformance(
+            "folder-change",
+            detail: "Source to Target",
+            timeout: 3,
+            settleAfter: 0.08,
+            trigger: {
+                left.model.navigate(to: self.targetDir)
+            },
+            completion: {
+                left.model.currentURL.standardizedFileURL.path == self.targetDir.standardizedFileURL.path
+                    && left.model.state == .loaded
+                    && left.model.items.contains(where: { $0.name == "drop-anchor.txt" })
+            }
+        )
+
+        // Large folder load and view switches with 10,000 items.
+        left.model.viewMode = .list
+        await settle(0.12)
+        await measurePerformance(
+            "large-folder-load-10k",
+            detail: "10,000 files",
+            timeout: 20,
+            settleAfter: 0.12,
+            trigger: {
+                left.model.navigate(to: self.perfDir)
+            },
+            completion: {
+                left.model.currentURL.standardizedFileURL.path == self.perfDir.standardizedFileURL.path
+                    && left.model.state == .loaded
+                    && left.model.items.count == self.perfFileCount
+            }
+        )
+        for mode in [PaneViewMode.icons, .columns, .gallery, .list] {
+            await measurePerformance(
+                "view-mode-switch-10k-\(mode.rawValue)",
+                detail: "10,000 files",
+                timeout: 20,
+                settleAfter: 0.08,
+                trigger: {
+                    left.model.viewMode = mode
+                },
+                completion: {
+                    left.model.viewMode == mode
+                }
+            )
+        }
+
+        // Scroll the 10,000 item list and grid one display pass per step.
+        left.model.viewMode = .list
+        await settle(0.2)
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        let listRange = left.auditListScrollRange()
+        if listRange.maxY > 0 {
+            var frames: [Double] = []
+            let steps = 24
+            for step in 0..<steps {
+                let token = probe.beginPhase("ScrollStep", detail: "list")
+                let start = CFAbsoluteTimeGetCurrent()
+                _ = left.auditScrollList(fraction: CGFloat(step) / CGFloat(max(1, steps - 1)))
+                window.displayIfNeeded()
+                let ms = max(0, (CFAbsoluteTimeGetCurrent() - start) * 1000)
+                probe.endPhase(token)
+                frames.append(ms)
+            }
+            probe.recordFrameSeries(
+                name: "scroll-list-10k",
+                detail: "documentHeight=\(Int(listRange.documentHeight)) viewport=\(Int(listRange.viewportHeight))",
+                frameDurationsMs: frames
+            )
+        } else {
+            report.notes.append("Performance audit: list scroll range is empty in the 10,000 item folder")
+        }
+
+        left.model.viewMode = .icons
+        await settle(0.2)
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        let iconRange = left.auditIconScrollRange()
+        if iconRange.maxY > 0 {
+            var frames: [Double] = []
+            let steps = 24
+            for step in 0..<steps {
+                let token = probe.beginPhase("ScrollStep", detail: "icons")
+                let start = CFAbsoluteTimeGetCurrent()
+                _ = left.auditScrollIcons(fraction: CGFloat(step) / CGFloat(max(1, steps - 1)))
+                window.displayIfNeeded()
+                let ms = max(0, (CFAbsoluteTimeGetCurrent() - start) * 1000)
+                probe.endPhase(token)
+                frames.append(ms)
+            }
+            probe.recordFrameSeries(
+                name: "scroll-icons-10k",
+                detail: "documentHeight=\(Int(iconRange.documentHeight)) viewport=\(Int(iconRange.viewportHeight))",
+                frameDurationsMs: frames
+            )
+        } else {
+            report.notes.append("Performance audit: icon scroll range is empty in the 10,000 item folder")
+        }
+
+        // Live window resize while a 10,000 item folder is loaded.
+        left.model.viewMode = .list
+        await settle(0.15)
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        var resizeFrames: [Double] = []
+        for width in [CGFloat(1100), 1200, 1320, 1280, 900, 1280] {
+            let token = probe.beginPhase("ResizeStep", detail: "\(Int(width)) wide")
+            let start = CFAbsoluteTimeGetCurrent()
+            var frame = window.frame
+            frame.size.width = width
+            window.setFrame(frame, display: false, animate: false)
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            let ms = max(0, (CFAbsoluteTimeGetCurrent() - start) * 1000)
+            probe.endPhase(token)
+            resizeFrames.append(ms)
+        }
+        probe.recordFrameSeries(
+            name: "window-resize",
+            detail: "widths 1100,1200,1320,1280,900,1280 height=660",
+            frameDurationsMs: resizeFrames
+        )
+        await settle(0.1)
+        var restoredFrame = window.frame
+        restoredFrame.size = NSSize(width: 1280, height: 660)
+        window.setFrame(restoredFrame, display: false, animate: false)
+        window.layoutIfNeeded()
+
+        // Selection painting in list and icon views with 10,000 items.
+        if left.model.items.count >= 4 {
+            let firstID = left.model.items[0].id
+            let secondID = left.model.items[3].id
+            await measurePerformance(
+                "selection-paint-list",
+                detail: "first row",
+                timeout: 1,
+                settleAfter: 0.06,
+                trigger: {
+                    left.model.selectedIDs = [firstID]
+                },
+                completion: {
+                    left.model.selectedIDs == [firstID]
+                }
+            )
+            await measurePerformance(
+                "selection-paint-list-change",
+                detail: "change row",
+                timeout: 1,
+                settleAfter: 0.06,
+                trigger: {
+                    left.model.selectedIDs = [secondID]
+                },
+                completion: {
+                    left.model.selectedIDs == [secondID]
+                }
+            )
+            left.model.viewMode = .icons
+            await settle(0.15)
+            await measurePerformance(
+                "selection-paint-icons",
+                detail: "first cell",
+                timeout: 1,
+                settleAfter: 0.06,
+                trigger: {
+                    left.model.selectedIDs = [firstID]
+                },
+                completion: {
+                    left.model.selectedIDs == [firstID]
+                }
+            )
+        }
+
+        let samples = probe.interactionSamples()
+        let phases = probe.phaseStats()
+        report.performance = samples
+        report.phases = phases
+
+        let firstFrameNames: Set<String> = [
+            "tab-switch", "sidebar-folder-click", "sidebar-selection",
+            "view-mode-switch-icons", "view-mode-switch-columns",
+            "view-mode-switch-gallery", "view-mode-switch-list",
+            "folder-change", "selection-paint-list",
+            "selection-paint-list-change", "selection-paint-icons"
+        ]
+        let slowFirstFrames = samples.filter { firstFrameNames.contains($0.name) && $0.firstFrameMs >= 100.0 }
+        report.checks["performance.firstFrameUnder100ms"] = slowFirstFrames.isEmpty
+        let frameSeriesNames: Set<String> = ["scroll-list-10k", "scroll-icons-10k", "window-resize"]
+        let blockedInteractions = samples.filter { !frameSeriesNames.contains($0.name) }
+        report.checks["performance.mainThreadBlockUnder50ms"] = blockedInteractions.allSatisfy { $0.mainBlockedMs <= 50.0 }
+        for name in ["scroll-list-10k", "scroll-icons-10k"] {
+            if let sample = samples.first(where: { $0.name == name }), let p95 = sample.frameP95Ms, let maxFrame = sample.frameMaxMs {
+                report.checks["performance.\(name).p95Under16_7ms"] = p95 <= 16.7
+                report.checks["performance.\(name).maxUnder50ms"] = maxFrame <= 50.0
+            } else {
+                report.checks["performance.\(name).measured"] = false
+            }
+        }
+        if let resize = samples.first(where: { $0.name == "window-resize" }), let p95 = resize.frameP95Ms, let maxFrame = resize.frameMaxMs {
+            report.checks["performance.window-resize.p95Under16_7ms"] = p95 <= 16.7
+            report.checks["performance.window-resize.maxUnder50ms"] = maxFrame <= 50.0
+        } else {
+            report.checks["performance.window-resize.measured"] = false
+        }
+        report.checks["performance.samplesMeasured"] = samples.count >= 15
+        report.notes.append("Performance interactions measured: \(samples.count)")
+        for sample in samples {
+            if let p95 = sample.frameP95Ms, let maxFrame = sample.frameMaxMs, let avg = sample.frameAvgMs {
+                report.notes.append(String(format: "PERF %@ first=%.1fms avg=%.1fms p95=%.1fms max=%.1fms over16=%d total=%.1fms", sample.name, sample.firstFrameMs, avg, p95, maxFrame, sample.framesOver16ms ?? 0, sample.totalMs))
+            } else {
+                report.notes.append(String(format: "PERF %@ first=%.1fms blocked=%.1fms total=%.1fms", sample.name, sample.firstFrameMs, sample.mainBlockedMs, sample.totalMs))
+            }
+        }
+        for phase in phases.prefix(12) {
+            report.notes.append(String(format: "PERF phase %@ count=%d max=%.1fms avg=%.1fms", phase.name, phase.count, phase.maxMs, phase.totalMs / Double(max(1, phase.count))))
+        }
+
+        // Leave the panes on a normal folder before the fixture is removed.
+        left.model.viewMode = .list
+        _ = await navigate(left, to: targetDir)
+        await settle(0.15)
     }
 }

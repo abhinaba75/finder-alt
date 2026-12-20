@@ -115,6 +115,8 @@ final class BrowserSplitViewController: NSSplitViewController {
     /// collapses automatically when it would squeeze either file pane.
     func updateLayout(forBrowserWidth width: CGFloat) {
         guard isViewLoaded, previewItem != nil else { return }
+        let phase = PerformanceProbe.shared.beginPhase("BrowserLayout", detail: "update layout")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         lastLayoutWidth = width
         updatePreviewVisibility(forBrowserWidth: width)
         if !userAdjustedPanes && !isBalancing {
@@ -143,6 +145,8 @@ final class BrowserSplitViewController: NSSplitViewController {
     }
 
     private func balancePanes() {
+        let phase = PerformanceProbe.shared.beginPhase("BrowserLayout", detail: "balance panes")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         let arranged = splitView.arrangedSubviews
         guard arranged.count >= 2, splitView.bounds.width > 0 else { return }
         let previewVisible = !previewItem.isCollapsed && arranged.count >= 3
@@ -309,6 +313,8 @@ final class WorkspaceViewController: NSSplitViewController {
 
     private func applyAdaptiveLayout() {
         guard isViewLoaded, sidebarItem != nil, splitView.bounds.width > 0 else { return }
+        let phase = PerformanceProbe.shared.beginPhase("WorkspaceLayout", detail: "adaptive")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         let total = splitView.bounds.width
         if abs(total - lastSidebarRequestWindowWidth) > 0.5 {
             lastSidebarRequestWindowWidth = total
@@ -493,6 +499,8 @@ final class WorkspaceViewController: NSSplitViewController {
     }
 
     private func updateChromeForActivePane() {
+        let phase = PerformanceProbe.shared.beginPhase("WindowChrome", detail: "update chrome")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         let model = activePane.model
         if let virtualTitle = model.virtualTitle {
             if virtualTitle == "Recents" {
@@ -509,6 +517,8 @@ final class WorkspaceViewController: NSSplitViewController {
     // MARK: Sidebar actions
 
     private func openFromSidebar(_ url: URL) {
+        let phase = PerformanceProbe.shared.beginPhase("SidebarSelection", detail: "open folder")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         if url.pathExtension.lowercased() == "app" {
             NSWorkspace.shared.open(url)
             return

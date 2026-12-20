@@ -247,7 +247,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private func reloadVolumes() {
         Task { [weak self] in
             let mounted = await Task.detached(priority: .utility) {
-                VolumeService.mountedVolumes()
+                let token = PerformanceProbe.shared.beginPhase("SidebarReload", detail: "mounted volumes")
+                defer { PerformanceProbe.shared.endPhase(token) }
+                return VolumeService.mountedVolumes()
             }.value
             guard let self else { return }
             self.volumes = mounted
@@ -256,6 +258,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private func rebuildSections() {
+        let phase = PerformanceProbe.shared.beginPhase("SidebarReload", detail: "sections")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         var built: [SidebarNode] = []
 
         // Favorites
@@ -321,6 +325,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// Highlights the sidebar entry for a real folder, choosing the deepest
     /// matching ancestor when the exact folder is not in the sidebar.
     func select(url: URL) {
+        let phase = PerformanceProbe.shared.beginPhase("SidebarSelection", detail: "select URL")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         let path = url.standardizedFileURL.path
         var bestRow = -1
         var bestLength = -1
@@ -417,7 +423,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         if let tagColor = node.tagColor {
             cell.configure(title: node.title, symbolName: nil, image: nil, tagColor: tagColor)
         } else if case .volume = node.kind, let url = node.url {
-            let image = NSWorkspace.shared.icon(forFile: url.path)
+            let image = PerformanceProbe.shared.measure("SidebarIcon", detail: url.lastPathComponent) {
+                NSWorkspace.shared.icon(forFile: url.path)
+            }
             let resized = (image.copy() as? NSImage) ?? image
             resized.size = NSSize(width: 16, height: 16)
             cell.configure(title: node.title, symbolName: nil, image: resized)
@@ -460,6 +468,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
+        let phase = PerformanceProbe.shared.beginPhase("SidebarSelection", detail: "row change")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         guard !isProgrammaticSelection else { return }
         let row = outlineView.selectedRow
         guard row >= 0, let node = outlineView.item(atRow: row) as? SidebarNode else { return }
@@ -745,6 +755,21 @@ extension SidebarViewController {
 
     func auditRowCount() -> Int {
         outlineView.numberOfRows
+    }
+
+    /// Selects a sidebar row. With `activate` the same open handler as a
+    /// click or keyboard selection runs; without it only the highlight paint
+    /// path runs, which isolates sidebar selection painting from folder load.
+    @discardableResult
+    func auditSelectRow(_ row: Int, activate: Bool = true) -> Bool {
+        guard row >= 0, let node = outlineView.item(atRow: row) as? SidebarNode else { return false }
+        selectRowProgrammatically(row)
+        if activate { open(node) }
+        return true
+    }
+
+    func auditSelectedRow() -> Int {
+        outlineView.selectedRow
     }
 
     func auditRowTitle(_ row: Int) -> String? {

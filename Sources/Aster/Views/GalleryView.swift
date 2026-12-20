@@ -243,6 +243,8 @@ final class GalleryView: NSView {
     }
 
     func configure(currentURL: URL, items: [FileItem], selectedIDs: Set<FileItem.ID>) {
+        let phase = PerformanceProbe.shared.beginPhase("GalleryConfigure", detail: "\(items.count) items")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         self.items = items
         self.selectedIDs = selectedIDs
         rebuildTiles()
@@ -250,12 +252,16 @@ final class GalleryView: NSView {
     }
 
     func updateSelection(_ ids: Set<FileItem.ID>) {
+        let phase = PerformanceProbe.shared.beginPhase("GalleryConfigure", detail: "selection")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         selectedIDs = ids
         applySelectionToTiles()
         updatePreview()
     }
 
     private func rebuildTiles() {
+        let phase = PerformanceProbe.shared.beginPhase("GalleryTiles", detail: "\(items.count) items")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         for view in filmstripStack.arrangedSubviews {
             filmstripStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -368,6 +374,8 @@ final class GalleryView: NSView {
     }
 
     private func updatePreview() {
+        let phase = PerformanceProbe.shared.beginPhase("PreviewUpdate", detail: "gallery")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         previewGeneration += 1
         let generation = previewGeneration
         previewTask?.cancel()

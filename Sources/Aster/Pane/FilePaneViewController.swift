@@ -137,6 +137,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        let phase = PerformanceProbe.shared.beginPhase("PaneLayout", detail: "pane")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         fitListColumns()
         scheduleListColumnFit()
         if model.viewMode == .icons {
@@ -166,6 +168,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     /// narrower and Name always uses the remaining width, so there is no
     /// horizontal scrolling or spill outside the pane.
     private func fitListColumns() {
+        let phase = PerformanceProbe.shared.beginPhase("ListColumnFit", detail: "\(listTable.numberOfRows) rows")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         let available = listScroll.contentSize.width
         guard available > 1 else { return }
         let visibility = LayoutMath.listColumns(availableWidth: Double(available))
@@ -714,6 +718,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     private func reloadItemsUI() {
         guard isViewLoaded else { return }
+        let phase = PerformanceProbe.shared.beginPhase("ReloadItems", detail: "\(model.items.count) items \(model.viewMode.rawValue)")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         switch model.viewMode {
         case .list:
             listTable.reloadData()
@@ -745,6 +751,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     private func updateVisibleView(reload: Bool) {
         guard isViewLoaded else { return }
+        let phase = PerformanceProbe.shared.beginPhase("ViewModeSwitch", detail: model.viewMode.rawValue)
+        defer { PerformanceProbe.shared.endPhase(phase) }
         if model.viewMode == .list { scheduleListColumnFit() }
         listScroll.isHidden = model.viewMode != .list
         iconScroll.isHidden = model.viewMode != .icons
@@ -768,6 +776,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     private func selectionDidChange() {
+        let phase = PerformanceProbe.shared.beginPhase("SelectionChange", detail: "\(model.selectedIDs.count) selected")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         syncSelectionToViews()
         updateStatus()
         let selected = model.selectedItems
@@ -817,6 +827,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     private func updateHeader() {
+        let phase = PerformanceProbe.shared.beginPhase("PaneHeader", detail: model.searchQuery)
+        defer { PerformanceProbe.shared.endPhase(phase) }
         let scopeIndex = PaneSearchScope.allCases.firstIndex(of: model.searchScope) ?? 0
         if scopePopup.indexOfSelectedItem != scopeIndex {
             scopePopup.selectItem(at: scopeIndex)
@@ -976,6 +988,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     private func updateStatus() {
+        let phase = PerformanceProbe.shared.beginPhase("PaneStatus", detail: "\(model.items.count) items")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         if let dropText = dropStatusText {
             statusLabel.stringValue = dropText
             statusLabel.toolTip = dropText
@@ -1046,6 +1060,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     private func updateCollectionFrame() {
         guard isViewLoaded, iconScroll.contentSize.width > 1 else { return }
+        let phase = PerformanceProbe.shared.beginPhase("PaneLayout", detail: "collection")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         let availableWidth = iconScroll.contentSize.width
         let availableHeight = iconScroll.contentSize.height
         guard let layout = iconCollection.collectionViewLayout as? AdaptiveIconFlowLayout else { return }
@@ -1068,6 +1084,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     private func syncSelectionToViews() {
         guard isViewLoaded else { return }
+        let phase = PerformanceProbe.shared.beginPhase("SelectionSync", detail: "\(model.selectedIDs.count) selected")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         isSyncingSelection = true
         defer { isSyncingSelection = false }
         let visible = model.items
@@ -2530,6 +2548,43 @@ extension FilePaneViewController {
 
     func auditStatusText() -> String {
         statusLabel.stringValue
+    }
+
+    /// Scroll range of the list view for the performance audit. The audit
+    /// scrolls the real scroll view and forces a display pass per step.
+    func auditListScrollRange() -> (maxY: CGFloat, documentHeight: CGFloat, viewportHeight: CGFloat) {
+        view.layoutSubtreeIfNeeded()
+        let viewport = listScroll.contentView.bounds.height
+        let document = max(listTable.frame.height, listTable.intrinsicContentSize.height)
+        return (max(0, document - viewport), document, viewport)
+    }
+
+    @discardableResult
+    func auditScrollList(fraction: CGFloat) -> Bool {
+        let range = auditListScrollRange()
+        guard range.maxY > 0 else { return false }
+        let clamped = min(1, max(0, fraction))
+        listScroll.contentView.scroll(to: NSPoint(x: 0, y: range.maxY * clamped))
+        listScroll.reflectScrolledClipView(listScroll.contentView)
+        return true
+    }
+
+    func auditIconScrollRange() -> (maxY: CGFloat, documentHeight: CGFloat, viewportHeight: CGFloat) {
+        view.layoutSubtreeIfNeeded()
+        let viewport = iconScroll.contentView.bounds.height
+        let content = (iconCollection.collectionViewLayout as? AdaptiveIconFlowLayout)?.collectionViewContentSize.height ?? iconCollection.frame.height
+        let document = max(content, iconCollection.frame.height)
+        return (max(0, document - viewport), document, viewport)
+    }
+
+    @discardableResult
+    func auditScrollIcons(fraction: CGFloat) -> Bool {
+        let range = auditIconScrollRange()
+        guard range.maxY > 0 else { return false }
+        let clamped = min(1, max(0, fraction))
+        iconScroll.contentView.scroll(to: NSPoint(x: 0, y: range.maxY * clamped))
+        iconScroll.reflectScrolledClipView(iconScroll.contentView)
+        return true
     }
 
     func auditLayoutViolations() -> [String] {

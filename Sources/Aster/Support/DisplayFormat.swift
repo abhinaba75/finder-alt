@@ -78,9 +78,11 @@ enum SystemSymbol {
     }
 
     static func icon(for item: FileItem, size: CGFloat) -> NSImage {
-        let source = NSWorkspace.shared.icon(forFile: item.url.path)
-        let image = (source.copy() as? NSImage) ?? source
-        image.size = NSSize(width: size, height: size)
-        return image
+        PerformanceProbe.shared.measure("IconLookup", detail: item.url.pathExtension) {
+            let source = NSWorkspace.shared.icon(forFile: item.url.path)
+            let image = (source.copy() as? NSImage) ?? source
+            image.size = NSSize(width: size, height: size)
+            return image
+        }
     }
 }

@@ -96,6 +96,8 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
     }
 
     func configure(currentURL: URL, items: [FileItem], selectedIDs: Set<FileItem.ID>) {
+        let phase = PerformanceProbe.shared.beginPhase("ColumnConfigure", detail: "\(items.count) items")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         loadGeneration += 1
         let generation = loadGeneration
         self.currentFolder = currentURL.standardizedFileURL
@@ -269,6 +271,8 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         let includeHidden = UserDefaults.standard.bool(forKey: "aster.settings.showHiddenFiles")
         for (index, folder) in ancestors.enumerated() where index < ancestors.count - 1 {
             Task.detached(priority: .userInitiated) {
+                let token = PerformanceProbe.shared.beginPhase("ColumnAncestors", detail: folder.lastPathComponent)
+                defer { PerformanceProbe.shared.endPhase(token) }
                 let children = (try? LocalFileSystem.contents(of: folder, includeHidden: includeHidden)) ?? []
                 await MainActor.run { [weak self] in
                     guard let self, self.loadGeneration == generation, index < self.columns.count else { return }

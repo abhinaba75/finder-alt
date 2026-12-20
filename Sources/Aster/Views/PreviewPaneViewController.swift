@@ -150,6 +150,8 @@ final class PreviewPaneViewController: NSViewController {
     }
 
     func update(selection: [FileItem], currentFolder: URL?) {
+        let phase = PerformanceProbe.shared.beginPhase("PreviewUpdate", detail: "\(selection.count) selected")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         currentItems = selection
         if selection.isEmpty {
             closePreviewIfNeeded()

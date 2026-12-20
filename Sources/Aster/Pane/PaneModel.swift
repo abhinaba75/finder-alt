@@ -277,7 +277,9 @@ final class PaneModel: ObservableObject {
         loadTask = Task { [weak self] in
             do {
                 let loaded = try await Task.detached(priority: .userInitiated) {
-                    try LocalFileSystem.contents(of: url, includeHidden: includeHidden)
+                    let token = PerformanceProbe.shared.beginPhase("FolderLoad", detail: url.lastPathComponent)
+                    defer { PerformanceProbe.shared.endPhase(token) }
+                    return try LocalFileSystem.contents(of: url, includeHidden: includeHidden)
                 }.value
                 guard let self, !Task.isCancelled, self.loadGeneration == generation else { return }
                 self.finishLoad(loaded)
@@ -292,6 +294,8 @@ final class PaneModel: ObservableObject {
 
     private func finishLoad(_ loaded: [FileItem]) {
         guard virtualTitle == nil else { return }
+        let phase = PerformanceProbe.shared.beginPhase("FinishLoad", detail: "\(loaded.count) items")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         folderItems = loaded
         state = .loaded
 
@@ -357,6 +361,8 @@ final class PaneModel: ObservableObject {
 
         rebuildTask = Task { [weak self] in
             let rebuilt: [FileItem] = await Task.detached(priority: .userInitiated) {
+                let token = PerformanceProbe.shared.beginPhase("SortFilter", detail: "\(source.count) items")
+                defer { PerformanceProbe.shared.endPhase(token) }
                 var list = source
                 if !query.isEmpty {
                     list = LocalFileSystem.filter(list, query: query)
@@ -365,6 +371,8 @@ final class PaneModel: ObservableObject {
             }.value
 
             guard let self, !Task.isCancelled, self.rebuildGeneration == generation else { return }
+            let phase = PerformanceProbe.shared.beginPhase("FinishLoad", detail: "apply sorted items")
+            defer { PerformanceProbe.shared.endPhase(phase) }
             let newIDs = Set(rebuilt.map(\.id))
             self.items = rebuilt
             self.selectedIDs = self.selectedIDs.intersection(newIDs)

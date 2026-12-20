@@ -222,6 +222,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     private func syncChrome() {
         guard let window else { return }
+        let phase = PerformanceProbe.shared.beginPhase("WindowChrome", detail: "sync window")
+        defer { PerformanceProbe.shared.endPhase(phase) }
         let model = workspace.activePane.model
         window.title = model.displayName
         window.representedURL = model.isVirtual ? nil : model.currentURL
