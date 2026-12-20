@@ -65,8 +65,9 @@ public enum VolumeService {
             let isEjectable = values?.volumeIsEjectable ?? false
             let isLocal = values?.volumeIsLocal ?? true
             let isRoot = standardized.path == "/"
-            // Hidden internal system volumes are not useful in the sidebar,
-            // but anything ejectable, removable or remote must stay visible.
+            // User volumes live under /Volumes (or are the root disk). System
+            // cryptex and autofs mounts are hidden implementation details.
+            guard isRoot || standardized.path.hasPrefix("/Volumes/") else { continue }
             guard isRoot || isEjectable || isRemovable || !isLocal else { continue }
             volumes.append(
                 VolumeItem(
