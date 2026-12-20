@@ -26,8 +26,9 @@ APP_SCRATCH="$ROOT/.build/app"
 swift build -c "$CONFIGURATION" --scratch-path "$APP_SCRATCH" --product "$PRODUCT"
 swift build -c "$CONFIGURATION" --scratch-path "$APP_SCRATCH" --product "$HELPER_PRODUCT"
 CLI_PRODUCT="aster"
+CLI_BUILD_PRODUCT="AsterCLI"
 CLI_SCRATCH="$ROOT/.build/cli"
-swift build -c "$CONFIGURATION" --product "$CLI_PRODUCT" --scratch-path "$CLI_SCRATCH"
+swift build -c "$CONFIGURATION" --product "$CLI_BUILD_PRODUCT" --scratch-path "$CLI_SCRATCH"
 BIN_DIR="$(swift build -c "$CONFIGURATION" --scratch-path "$APP_SCRATCH" --show-bin-path)"
 CLI_BIN_DIR="$(swift build -c "$CONFIGURATION" --scratch-path "$CLI_SCRATCH" --show-bin-path)"
 BIN="$BIN_DIR/$PRODUCT"
@@ -40,7 +41,7 @@ if [[ ! -x "$HELPER_BIN" ]]; then
     echo "error: built helper not found at $HELPER_BIN" >&2
     exit 1
 fi
-CLI_BIN="$CLI_BIN_DIR/$CLI_PRODUCT"
+CLI_BIN="$CLI_BIN_DIR/$CLI_BUILD_PRODUCT"
 if [[ ! -x "$CLI_BIN" ]]; then
     echo "error: built CLI not found at $CLI_BIN" >&2
     exit 1

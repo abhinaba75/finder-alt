@@ -3,9 +3,16 @@
 import PackageDescription
 
 var products: [Product] = [
-    .library(name: "AsterCore", targets: ["AsterCore"]),
-    .executable(name: "aster", targets: ["AsterCLI"])
+    .library(name: "AsterCore", targets: ["AsterCore"])
 ]
+#if os(macOS)
+// The app and CLI product names are distinct on macOS so their product build
+// folders do not collide on a case-insensitive volume. The app bundle still
+// installs this binary as Contents/Helpers/aster.
+products.append(.executable(name: "AsterCLI", targets: ["AsterCLI"]))
+#else
+products.append(.executable(name: "aster", targets: ["AsterCLI"]))
+#endif
 
 var targets: [Target] = [
     .target(name: "AsterCore", resources: [.copy("Resources/Localizable.xcstrings")]),
