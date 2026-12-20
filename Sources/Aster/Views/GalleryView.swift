@@ -547,7 +547,6 @@ final class GalleryFilmstripLayout: NSCollectionViewLayout {
 
     private var itemCount = 0
     private var boundsSize = NSSize.zero
-    private var needsPrepare = true
 
     func contentWidth(forCount count: Int, minimumWidth: CGFloat = 0) -> CGFloat {
         let itemsWidth = CGFloat(count) * itemSize.width + CGFloat(max(0, count - 1)) * spacing
@@ -562,12 +561,10 @@ final class GalleryFilmstripLayout: NSCollectionViewLayout {
     private func refreshGeometry() {
         itemCount = collectionView?.numberOfItems(inSection: 0) ?? 0
         boundsSize = collectionView?.bounds.size ?? .zero
-        needsPrepare = false
     }
 
     private func ensureGeometry() {
         refreshGeometry()
-        needsPrepare = false
     }
 
     override var collectionViewContentSize: NSSize {
@@ -670,7 +667,6 @@ final class GalleryFilmstripLayout: NSCollectionViewLayout {
 
     override func invalidateLayout() {
         super.invalidateLayout()
-        needsPrepare = true
     }
 }
 

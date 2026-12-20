@@ -167,15 +167,6 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         return result.reversed()
     }
 
-    private func removeAllColumns() {
-        for column in columns {
-            let view = column.enclosingScrollView ?? column
-            stack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        columns = []
-    }
-
     private func makeColumn(isFinal: Bool, folder: URL) -> (column: ColumnTableView, scroll: NSScrollView) {
         let column = ColumnTableView()
         configureColumnHandlers(column, isFinal: isFinal, folder: folder)

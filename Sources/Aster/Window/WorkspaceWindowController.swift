@@ -359,6 +359,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         }
 
         if !pathBar.isEditing {
+            let pathPhase = PerformanceProbe.shared.beginPhase("PathBarUpdate", detail: model.displayName)
             if model.isVirtual {
                 let title = model.virtualTitle ?? "Saved Search"
                 pathBar.update(
@@ -371,6 +372,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                 }
                 pathBar.update(url: model.currentURL, breadcrumbs: breadcrumbs)
             }
+            PerformanceProbe.shared.endPhase(pathPhase)
         }
 
         let sidebarTip = workspace.isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"
