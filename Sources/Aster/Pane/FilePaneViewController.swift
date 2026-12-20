@@ -810,8 +810,11 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         switch model.viewMode {
         case .list:
             if modeChanged || locationChanged || diff.requiresReload || (diff.isEmpty && metadataChanged) {
+                let reloadToken = PerformanceProbe.shared.beginPhase("ReloadTable", detail: "\(model.items.count) rows")
                 listTable.reloadData()
+                PerformanceProbe.shared.endPhase(reloadToken)
             } else if diff.canApplyIncrementally {
+                let reloadToken = PerformanceProbe.shared.beginPhase("ReloadTable", detail: "incremental")
                 listTable.beginUpdates()
                 if !diff.removedOldIndexes.isEmpty {
                     listTable.removeRows(at: IndexSet(diff.removedOldIndexes), withAnimation: [])
@@ -820,6 +823,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                     listTable.insertRows(at: IndexSet(diff.insertedNewIndexes), withAnimation: [])
                 }
                 listTable.endUpdates()
+                PerformanceProbe.shared.endPhase(reloadToken)
             }
             fitListColumns()
             if locationChanged {
@@ -859,10 +863,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         renderedItems = model.items
         renderedMode = model.viewMode
         renderedLocationKey = newLocationKey
+        let auxToken = PerformanceProbe.shared.beginPhase("ReloadAux", detail: "\(model.items.count) items")
         syncSelectionToViews()
         updateOverlay()
         updateStatus()
         updateHeader()
+        PerformanceProbe.shared.endPhase(auxToken)
 
         if let pending = pendingRenameID, model.items.contains(where: { $0.id == pending }) {
             pendingRenameID = nil
