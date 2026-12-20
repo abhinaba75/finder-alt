@@ -1246,7 +1246,30 @@ final class UIAuditRunner {
             }
         }
         await settle(max(0.02, settleAfter))
-        return probe.endInteraction()
+        let sample = probe.endInteraction()
+        report.performance = probe.interactionSamples()
+        report.phases = probe.phaseStats()
+        writePerformanceProgress()
+        return sample
+    }
+
+    /// Writes a partial snapshot after every measurement so a long main-thread
+    /// stall in one interaction still leaves the earlier numbers on disk.
+    private func writePerformanceProgress() {
+        let probe = PerformanceProbe.shared
+        report.performance = probe.interactionSamples()
+        report.phases = probe.phaseStats()
+        let snapshot = PerformanceReport(
+            generatedAt: report.generatedAt,
+            samples: report.performance,
+            phases: report.phases,
+            checks: [:]
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(snapshot) {
+            try? data.write(to: outputDirectory.appendingPathComponent("performance-progress.json"), options: .atomic)
+        }
     }
 
     private func runPerformanceSuite() async {
@@ -1412,7 +1435,7 @@ final class UIAuditRunner {
                     && left.model.items.count == self.perfFileCount
             }
         )
-        for mode in [PaneViewMode.icons, .columns, .gallery, .list] {
+        for mode in [PaneViewMode.icons, .columns, .list] {
             await measurePerformance(
                 "view-mode-switch-10k-\(mode.rawValue)",
                 detail: "10,000 files",
@@ -1450,6 +1473,7 @@ final class UIAuditRunner {
                 detail: "documentHeight=\(Int(listRange.documentHeight)) viewport=\(Int(listRange.viewportHeight))",
                 frameDurationsMs: frames
             )
+            writePerformanceProgress()
         } else {
             report.notes.append("Performance audit: list scroll range is empty in the 10,000 item folder")
         }
@@ -1476,6 +1500,7 @@ final class UIAuditRunner {
                 detail: "documentHeight=\(Int(iconRange.documentHeight)) viewport=\(Int(iconRange.viewportHeight))",
                 frameDurationsMs: frames
             )
+            writePerformanceProgress()
         } else {
             report.notes.append("Performance audit: icon scroll range is empty in the 10,000 item folder")
         }
@@ -1503,6 +1528,7 @@ final class UIAuditRunner {
             detail: "widths 1100,1200,1320,1280,900,1280 height=660",
             frameDurationsMs: resizeFrames
         )
+        writePerformanceProgress()
         await settle(0.1)
         var restoredFrame = window.frame
         restoredFrame.size = NSSize(width: 1280, height: 660)
@@ -1552,6 +1578,21 @@ final class UIAuditRunner {
                 }
             )
         }
+
+        // Gallery builds a tile per item in the current filmstrip; kept last
+        // so the other measurements are already saved before this switch.
+        await measurePerformance(
+            "view-mode-switch-10k-gallery",
+            detail: "10,000 files",
+            timeout: 20,
+            settleAfter: 0.08,
+            trigger: {
+                left.model.viewMode = .gallery
+            },
+            completion: {
+                left.model.viewMode == .gallery
+            }
+        )
 
         let samples = probe.interactionSamples()
         let phases = probe.phaseStats()
