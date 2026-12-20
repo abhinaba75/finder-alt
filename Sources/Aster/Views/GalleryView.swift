@@ -42,9 +42,9 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
 
     private var items: [FileItem] = []
     private var indexByID: [FileItem.ID: Int] = [:]
+    private var indexNeedsRebuild = false
     private var selectedIDs: Set<FileItem.ID> = []
     private var lastConfiguredURL: URL?
-    private var lastItemIDs: [FileItem.ID] = []
     private var previewTask: Task<Void, Never>?
     private var previewGeneration = 0
 
@@ -254,19 +254,16 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         let folderChanged = lastConfiguredURL?.standardizedFileURL != currentURL.standardizedFileURL
             || lastConfiguredURL == nil
         let indexPhase = PerformanceProbe.shared.beginPhase("GalleryIndex", detail: "\(items.count) items")
-        let newIDs = items.map(\.id)
-        let sameItems = !folderChanged && newIDs == lastItemIDs && items.count == self.items.count
+        let previousItems = self.items
+        let sameItems = !folderChanged
+            && items.count == previousItems.count
+            && zip(previousItems, items).allSatisfy { $0.id == $1.id }
         let listChanged = !sameItems
         self.items = items
         self.selectedIDs = selectedIDs
         if listChanged {
-            var indexes: [FileItem.ID: Int] = [:]
-            indexes.reserveCapacity(items.count)
-            for (index, item) in items.enumerated() {
-                indexes[item.id] = index
-            }
-            indexByID = indexes
-            lastItemIDs = newIDs
+            indexByID.removeAll(keepingCapacity: false)
+            indexNeedsRebuild = true
         }
         PerformanceProbe.shared.endPhase(indexPhase)
         lastConfiguredURL = currentURL
@@ -284,6 +281,25 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         updatePreview()
     }
 
+    private func ensureIndex() {
+        guard indexNeedsRebuild else { return }
+        indexByID.removeAll(keepingCapacity: true)
+        indexByID.reserveCapacity(items.count)
+        for (index, item) in items.enumerated() {
+            indexByID[item.id] = index
+        }
+        indexNeedsRebuild = false
+    }
+
+    private func index(for id: FileItem.ID) -> Int? {
+        ensureIndex()
+        return indexByID[id]
+    }
+
+    private func firstIndex(of id: FileItem.ID) -> Int? {
+        items.firstIndex(where: { $0.id == id })
+    }
+
     /// Releases filmstrip state while another view mode is showing. This keeps
     /// a hidden 10,000 item collection from participating in window layout.
     func clearHiddenState() {
@@ -294,7 +310,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         items = []
         selectedIDs = []
         indexByID = [:]
-        lastItemIDs = []
+        indexNeedsRebuild = false
         lastConfiguredURL = nil
         filmstripCollection.reloadData()
         let clip = filmstripScroll.contentView.bounds
@@ -381,7 +397,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         applySelectionToTiles()
         updatePreview()
         let selected: [FileItem]
-        if ids.count == 1, let id = ids.first, let index = indexByID[id] {
+        if ids.count == 1, let id = ids.first, let index = firstIndex(of: id) {
             selected = [items[index]]
         } else {
             selected = items.filter { ids.contains($0.id) }
@@ -410,7 +426,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
 
     /// Window point for a tile, scrolling the filmstrip if needed.
     func windowPoint(forItemID id: FileItem.ID) -> NSPoint? {
-        guard let index = indexByID[id] else { return nil }
+        guard let index = index(for: id) else { return nil }
         let indexPath = IndexPath(item: index, section: 0)
         updateFilmstripFrame()
         filmstripCollection.scrollToItems(at: [indexPath], scrollPosition: .centeredHorizontally)
@@ -422,7 +438,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
     }
 
     func dragURLs(forItemID id: FileItem.ID) -> [URL] {
-        guard let index = indexByID[id] else { return [] }
+        guard let index = index(for: id) else { return [] }
         if selectedIDs.contains(id) {
             return items.filter { selectedIDs.contains($0.id) }.map { $0.url.standardizedFileURL }
         }
@@ -431,7 +447,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
 
     /// Frame of an item label in the root view's coordinates for inline rename.
     func renameFrame(for itemID: FileItem.ID, in root: NSView) -> NSRect? {
-        guard let index = indexByID[itemID] else { return nil }
+        guard let index = index(for: itemID) else { return nil }
         let indexPath = IndexPath(item: index, section: 0)
         updateFilmstripFrame()
         filmstripCollection.scrollToItems(at: [indexPath], scrollPosition: .centeredHorizontally)
@@ -450,7 +466,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         previewTask?.cancel()
 
         let selected: [FileItem]
-        if selectedIDs.count == 1, let id = selectedIDs.first, let index = indexByID[id] {
+        if selectedIDs.count == 1, let id = selectedIDs.first, let index = firstIndex(of: id) {
             selected = [items[index]]
         } else {
             selected = items.filter { selectedIDs.contains($0.id) }
