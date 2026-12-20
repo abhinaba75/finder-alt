@@ -1663,7 +1663,14 @@ final class UIAuditRunner {
             if let p95 = sample.frameP95Ms, let maxFrame = sample.frameMaxMs, let avg = sample.frameAvgMs {
                 report.notes.append(String(format: "PERF %@ first=%.1fms avg=%.1fms p95=%.1fms max=%.1fms over16=%d total=%.1fms", sample.name, sample.firstFrameMs, avg, p95, maxFrame, sample.framesOver16ms ?? 0, sample.totalMs))
             } else {
-                report.notes.append(String(format: "PERF %@ first=%.1fms blocked=%.1fms total=%.1fms", sample.name, sample.firstFrameMs, sample.mainBlockedMs, sample.totalMs))
+                var phaseText = ""
+                if let totals = sample.phaseTotalsMs {
+                    let ordered = totals.sorted { $0.value > $1.value }.prefix(4)
+                        .map { "\($0.key)=\(String(format: "%.1f", $0.value))" }
+                        .joined(separator: " ")
+                    if !ordered.isEmpty { phaseText = " phases[ \(ordered) ]" }
+                }
+                report.notes.append(String(format: "PERF %@ first=%.1fms blocked=%.1fms total=%.1fms%@", sample.name, sample.firstFrameMs, sample.mainBlockedMs, sample.totalMs, phaseText))
             }
         }
         for phase in phases.prefix(12) {
@@ -1768,11 +1775,13 @@ final class UIAuditRunner {
             return
         }
         workspace.auditSetSidebar(width: 240, collapsed: false)
-        workspace.auditSetPreviewVisible(false)
+        auditStage("eject: sidebar set")
         window.layoutIfNeeded()
+        auditStage("eject: layout done")
         await settle(0.25)
         auditStage("eject: prepared window")
 
+        auditStage("eject: creating payload")
         let workDir = fixtureRoot.appendingPathComponent("EjectFixture", isDirectory: true)
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
         let unique = UUID().uuidString.prefix(6)
@@ -1802,6 +1811,7 @@ final class UIAuditRunner {
         }
 
         auditStage("eject: payload \(setupMessage)")
+        if setupMessage != "ok" { auditStage("eject: setup failed: \(setupMessage)") }
         if setupMessage == "ok" {
             let create = await runCommand("/usr/bin/hdiutil", [
                 "create", "-volname", volumeName, "-srcfolder", payloadDir.path,
