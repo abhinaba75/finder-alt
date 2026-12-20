@@ -42,6 +42,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var activePaneCancellables = Set<AnyCancellable>()
     private var cancellables = Set<AnyCancellable>()
     private var chromeScheduled = false
+    private var detailsScheduled = false
     private var decorationScheduled = false
     private var lastChromeTitle = ""
     private var lastViewMode: PaneViewMode?
@@ -342,6 +343,24 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             PerformanceProbe.shared.endPhase(sortPhase)
         }
 
+        scheduleChromeDetails()
+    }
+
+    /// Path bar labels, search placeholder and sidebar tooltip do not need to
+    /// finish inside the navigation turn. Updating them on the next turn keeps
+    /// the folder switch frame short while the path settles immediately after.
+    private func scheduleChromeDetails() {
+        guard !detailsScheduled else { return }
+        detailsScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.detailsScheduled = false
+            self.applyChromeDetails()
+        }
+    }
+
+    private func applyChromeDetails() {
+        let model = workspace.activePane.model
         let searchPhase = PerformanceProbe.shared.beginPhase("ChromeSearch", detail: "search field")
         if let field = searchItem?.searchField {
             if field.stringValue != model.filterText {
