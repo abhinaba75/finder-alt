@@ -2,8 +2,36 @@ import Foundation
 
 public enum ConversionGestureModifier: String, CaseIterable, Codable, Sendable {
     case option
+    case control
     case command
     case shift
+
+    public var title: String {
+        switch self {
+        case .option: return "Option"
+        case .control: return "Control"
+        case .command: return "Command"
+        case .shift: return "Shift"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .option: return "⌥"
+        case .control: return "⌃"
+        case .command: return "⌘"
+        case .shift: return "⇧"
+        }
+    }
+
+    public var modifierSet: ConversionModifierSet {
+        switch self {
+        case .option: return .option
+        case .control: return .control
+        case .command: return .command
+        case .shift: return .shift
+        }
+    }
 }
 
 public struct ConversionGestureConfiguration: Equatable, Sendable {

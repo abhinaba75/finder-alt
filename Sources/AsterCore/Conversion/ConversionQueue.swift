@@ -106,6 +106,28 @@ public final class ConversionQueue {
         }
     }
 
+    /// Cancels every queued or running job.
+    public func cancelAll() {
+        let ids = jobs.filter { $0.state.isActive && !$0.isCancelling }.map(\.id)
+        for id in ids {
+            cancel(id: id)
+        }
+    }
+
+    /// Removes finished jobs from the list. History keeps its entries.
+    public func clearFinished() {
+        lock.lock()
+        let before = storage.count
+        storage.removeAll { !$0.state.isActive }
+        let changed = storage.count != before
+        let snapshot = storage
+        let handler = onChange
+        lock.unlock()
+        if changed {
+            handler?(snapshot)
+        }
+    }
+
     /// Stops the helper and forgets queued jobs. Active jobs end as failed.
     public func shutdown(reason: String = "Conversion was stopped.") {
         lock.lock()
