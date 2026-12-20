@@ -306,34 +306,43 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         let phase = PerformanceProbe.shared.beginPhase("WindowChrome", detail: "sync window")
         defer { PerformanceProbe.shared.endPhase(phase) }
         let model = workspace.activePane.model
+        let titlePhase = PerformanceProbe.shared.beginPhase("ChromeTitle", detail: "title")
         let title = model.displayName
         if lastChromeTitle != title || window.title != title {
             lastChromeTitle = title
             window.title = title
         }
+        PerformanceProbe.shared.endPhase(titlePhase)
         let represented: URL? = model.isVirtual ? nil : model.currentURL
         let subtitle = model.isVirtual ? "Saved Search" : ""
         if window.representedURL != represented || window.subtitle != subtitle {
             scheduleWindowDecoration()
         }
 
+        let historyPhase = PerformanceProbe.shared.beginPhase("ChromeHistory", detail: "back forward")
         if backItem?.isEnabled != model.canGoBack {
             backItem?.isEnabled = model.canGoBack
         }
         if forwardItem?.isEnabled != model.canGoForward {
             forwardItem?.isEnabled = model.canGoForward
         }
+        PerformanceProbe.shared.endPhase(historyPhase)
 
         if lastViewMode != model.viewMode {
+            let viewPhase = PerformanceProbe.shared.beginPhase("ChromeViewMode", detail: "view mode control")
             lastViewMode = model.viewMode
             updateViewModeToolbarItem(model.viewMode)
+            PerformanceProbe.shared.endPhase(viewPhase)
         }
         let sortKey = "\(model.sortOrder.field.rawValue)|\(model.sortOrder.ascending)|\(model.sortOrder.foldersFirst)"
         if lastSortMenuKey != sortKey {
+            let sortPhase = PerformanceProbe.shared.beginPhase("ChromeSort", detail: "sort menu")
             lastSortMenuKey = sortKey
             sortItem?.menu = makeSortMenu(order: model.sortOrder)
+            PerformanceProbe.shared.endPhase(sortPhase)
         }
 
+        let searchPhase = PerformanceProbe.shared.beginPhase("ChromeSearch", detail: "search field")
         if let field = searchItem?.searchField {
             if field.stringValue != model.filterText {
                 field.stringValue = model.filterText
@@ -355,6 +364,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                 field.placeholderString = placeholder
             }
         }
+        PerformanceProbe.shared.endPhase(searchPhase)
 
         if !pathBar.isEditing {
             let pathPhase = PerformanceProbe.shared.beginPhase("PathBarUpdate", detail: model.displayName)

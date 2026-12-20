@@ -277,12 +277,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
             filmstripScroll.contentView.scroll(to: .zero)
             filmstripScroll.reflectScrolledClipView(filmstripScroll.contentView)
         }
-        // After a reload the visible tiles are created fresh with the current
-        // selection already applied. Asking for them here would force every
-        // tile to be built before the collection view's own layout pass.
-        if !listChanged {
-            applySelectionToTiles()
-        }
+        applySelectionToTiles()
         updatePreview()
     }
 
