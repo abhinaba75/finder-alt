@@ -143,3 +143,53 @@ final class VolumeEjectStateMachineTests: XCTestCase {
         XCTAssertEqual(VolumeEjectStateMachine.message(for: error), "Could not eject: The disk disappeared.")
     }
 }
+
+final class VolumeServiceFilterTests: XCTestCase {
+    func testRootDiskIsIncluded() {
+        XCTAssertTrue(VolumeService.includes(volumePath: "/", isEjectable: false, isRemovable: false, isLocal: true))
+    }
+
+    func testEjectableVolumeOutsideVolumesIsIncluded() {
+        XCTAssertTrue(VolumeService.includes(
+            volumePath: "/Users/runner/Desktop/AsterImage",
+            isEjectable: true,
+            isRemovable: false,
+            isLocal: true
+        ))
+        XCTAssertTrue(VolumeService.includes(
+            volumePath: "/Volumes/AsterEject",
+            isEjectable: true,
+            isRemovable: false,
+            isLocal: true
+        ))
+    }
+
+    func testRemovableAndRemoteVolumesAreIncluded() {
+        XCTAssertTrue(VolumeService.includes(volumePath: "/Volumes/USB", isEjectable: false, isRemovable: true, isLocal: true))
+        XCTAssertTrue(VolumeService.includes(volumePath: "/Volumes/Share", isEjectable: false, isRemovable: false, isLocal: false))
+    }
+
+    func testInternalSystemMountsAreExcluded() {
+        XCTAssertFalse(VolumeService.includes(
+            volumePath: "/System/Volumes/Data",
+            isEjectable: true,
+            isRemovable: false,
+            isLocal: true
+        ))
+        XCTAssertFalse(VolumeService.includes(
+            volumePath: "/System/Cryptexes/OS",
+            isEjectable: false,
+            isRemovable: false,
+            isLocal: false
+        ))
+    }
+
+    func testOrdinaryLocalFolderIsNotAVolumeRow() {
+        XCTAssertFalse(VolumeService.includes(
+            volumePath: "/Users/runner/Documents",
+            isEjectable: false,
+            isRemovable: false,
+            isLocal: true
+        ))
+    }
+}

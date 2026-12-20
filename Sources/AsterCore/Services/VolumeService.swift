@@ -45,6 +45,21 @@ public enum VolumeService {
         .volumeAvailableCapacityKey
     ]
 
+    /// Decides which mounted volumes belong in the sidebar. The root disk is
+    /// always included; internal `/System` mounts are hidden implementation
+    /// details; every ejectable, removable or remote volume is included even
+    /// when it is mounted outside `/Volumes`.
+    public static func includes(
+        volumePath: String,
+        isEjectable: Bool,
+        isRemovable: Bool,
+        isLocal: Bool
+    ) -> Bool {
+        if volumePath == "/" { return true }
+        if volumePath.hasPrefix("/System/") { return false }
+        return isEjectable || isRemovable || !isLocal
+    }
+
     /// Lists mounted volumes, including the root volume. Ejectable and remote
     /// volumes are sorted first, then by display name.
     public static func mountedVolumes() -> [VolumeItem] {
@@ -64,11 +79,12 @@ public enum VolumeService {
             let isRemovable = values?.volumeIsRemovable ?? false
             let isEjectable = values?.volumeIsEjectable ?? false
             let isLocal = values?.volumeIsLocal ?? true
-            let isRoot = standardized.path == "/"
-            // User volumes live under /Volumes (or are the root disk). System
-            // cryptex and autofs mounts are hidden implementation details.
-            guard isRoot || standardized.path.hasPrefix("/Volumes/") else { continue }
-            guard isRoot || isEjectable || isRemovable || !isLocal else { continue }
+            guard VolumeService.includes(
+                volumePath: standardized.path,
+                isEjectable: isEjectable,
+                isRemovable: isRemovable,
+                isLocal: isLocal
+            ) else { continue }
             volumes.append(
                 VolumeItem(
                     url: standardized,
