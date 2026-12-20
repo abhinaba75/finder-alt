@@ -42,6 +42,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var activePaneCancellables = Set<AnyCancellable>()
     private var cancellables = Set<AnyCancellable>()
     private var chromeScheduled = false
+    private var decorationScheduled = false
     private var lastChromeTitle = ""
     private var lastViewMode: PaneViewMode?
     private var lastSortMenuKey = ""
@@ -311,12 +312,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             window.title = title
         }
         let represented: URL? = model.isVirtual ? nil : model.currentURL
-        if window.representedURL != represented {
-            window.representedURL = represented
-        }
         let subtitle = model.isVirtual ? "Saved Search" : ""
-        if window.subtitle != subtitle {
-            window.subtitle = subtitle
+        if window.representedURL != represented || window.subtitle != subtitle {
+            scheduleWindowDecoration()
         }
 
         if backItem?.isEnabled != model.canGoBack {
@@ -378,6 +376,34 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         let sidebarTip = workspace.isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"
         if sidebarItem?.toolTip != sidebarTip {
             sidebarItem?.toolTip = sidebarTip
+        }
+    }
+
+    /// The proxy icon and subtitle are cosmetic. Updating them forces AppKit
+    /// to resolve a file icon and relayout the titlebar, so that work runs on
+    /// the next turn instead of stretching the navigation frame.
+    private func scheduleWindowDecoration() {
+        guard !decorationScheduled else { return }
+        decorationScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.decorationScheduled = false
+            self.applyWindowDecoration()
+        }
+    }
+
+    private func applyWindowDecoration() {
+        guard let window else { return }
+        let phase = PerformanceProbe.shared.beginPhase("WindowDecoration", detail: "proxy icon")
+        defer { PerformanceProbe.shared.endPhase(phase) }
+        let model = workspace.activePane.model
+        let represented: URL? = model.isVirtual ? nil : model.currentURL
+        if window.representedURL != represented {
+            window.representedURL = represented
+        }
+        let subtitle = model.isVirtual ? "Saved Search" : ""
+        if window.subtitle != subtitle {
+            window.subtitle = subtitle
         }
     }
 

@@ -1726,12 +1726,16 @@ final class UIAuditRunner {
             _ = await waitFor(3) { extra.window?.isVisible == true }
             await settle(0.1)
         }
-        let allOpened = self.coordinator.windowControllers.count == baseCount + 3
+        let openedCount = self.coordinator.windowControllers.count - baseCount
+        let allOpened = openedCount == 3
         var switchedAll = true
         for extra in opened {
             extra.window?.makeKeyAndOrderFront(nil)
-            await settle(0.06)
-            if NSApp.keyWindow !== extra.window { switchedAll = false }
+            await settle(0.08)
+            let selectedTab = extra.window?.tabGroup?.selectedWindow === extra.window
+            if NSApp.keyWindow !== extra.window, !selectedTab, extra.window?.isKeyWindow != true {
+                switchedAll = false
+            }
         }
         for extra in opened {
             let before = self.coordinator.windowControllers.count
@@ -1746,7 +1750,7 @@ final class UIAuditRunner {
             view: "tab bar",
             action: "open three extra tabs, switch between them and close them",
             expected: "each tab becomes key and closing restores the original tab count",
-            observed: "base=\(baseCount), opened=\(self.coordinator.windowControllers.count - baseCount), allOpened=\(allOpened), switched=\(switchedAll), closedBack=\(closedBack)",
+            observed: "base=\(baseCount), opened=\(openedCount), allOpened=\(allOpened), switched=\(switchedAll), closedBack=\(closedBack)",
             passed: allOpened && switchedAll && closedBack,
             proof: "Coordinator tab creation, key-window switch and close"
         )

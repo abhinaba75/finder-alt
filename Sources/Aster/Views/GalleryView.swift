@@ -277,7 +277,12 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
             filmstripScroll.contentView.scroll(to: .zero)
             filmstripScroll.reflectScrolledClipView(filmstripScroll.contentView)
         }
-        applySelectionToTiles()
+        // After a reload the visible tiles are created fresh with the current
+        // selection already applied. Asking for them here would force every
+        // tile to be built before the collection view's own layout pass.
+        if !listChanged {
+            applySelectionToTiles()
+        }
         updatePreview()
     }
 
@@ -722,12 +727,10 @@ final class GalleryTileView: NSView, NSDraggingSource {
         layer?.cornerRadius = 8
         layer?.masksToBounds = true
 
-        iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.image = SystemSymbol.icon(for: item, size: 52)
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.imageAlignment = .alignCenter
 
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.stringValue = item.name
         nameLabel.font = .systemFont(ofSize: 11)
         nameLabel.alignment = .center
@@ -736,28 +739,26 @@ final class GalleryTileView: NSView, NSDraggingSource {
         nameLabel.cell?.wraps = true
         nameLabel.cell?.isScrollable = false
         nameLabel.isSelectable = false
-        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
         addSubview(iconView)
         addSubview(nameLabel)
-        NSLayoutConstraint.activate([
-            iconView.topAnchor.constraint(equalTo: topAnchor, constant: 5),
-            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 48),
-            iconView.heightAnchor.constraint(equalToConstant: 48),
-            nameLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 4),
-            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            nameLabel.heightAnchor.constraint(lessThanOrEqualToConstant: 30),
-            nameLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -4)
-        ])
         toolTip = item.name
         updateAppearance()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) not used")
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        let height = bounds.height
+        iconView.frame = NSRect(x: floor((width - 48) / 2), y: 5, width: 48, height: 48)
+        let labelHeight = min(30, max(0, height - 61))
+        nameLabel.frame = NSRect(x: 4, y: 57, width: max(0, width - 8), height: labelHeight)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
