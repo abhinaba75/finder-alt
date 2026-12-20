@@ -542,7 +542,7 @@ final class FilePaneViewController: NSViewController {
         updateCollectionFrameSoon()
     }
 
-    private func syncSortDescriptor(_ order: SortOrder) {
+    private func syncSortDescriptor(_ order: FileSortOrder) {
         let key = order.field.rawValue
         if let first = table.sortDescriptors.first, first.key == key, first.ascending == order.ascending {
             return

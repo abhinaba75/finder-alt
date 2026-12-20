@@ -61,7 +61,7 @@ public enum SortField: String, CaseIterable, Sendable {
     case kind
 }
 
-public struct SortOrder: Equatable, Sendable {
+public struct FileSortOrder: Equatable, Sendable {
     public var field: SortField
     public var ascending: Bool
     public var foldersFirst: Bool

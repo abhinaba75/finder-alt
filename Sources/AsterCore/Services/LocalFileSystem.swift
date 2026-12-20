@@ -153,7 +153,7 @@ public enum LocalFileSystem {
 
     // MARK: Sorting and filtering
 
-    public static func sort(_ items: [FileItem], by order: SortOrder) -> [FileItem] {
+    public static func sort(_ items: [FileItem], by order: FileSortOrder) -> [FileItem] {
         items.sorted { lhs, rhs in
             if order.foldersFirst {
                 let leftGroup = (lhs.isDirectory && !lhs.isPackage) ? 0 : 1

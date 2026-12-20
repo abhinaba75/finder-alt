@@ -23,7 +23,7 @@ final class PaneModel: ObservableObject {
     @Published private(set) var state: PaneLoadState = .idle
     @Published var selectedIDs: Set<FileItem.ID> = []
     @Published var viewMode: PaneViewMode = .list
-    @Published var sortOrder: SortOrder {
+    @Published var sortOrder: FileSortOrder {
         didSet {
             if oldValue != sortOrder { scheduleDisplayRebuild() }
         }
@@ -65,7 +65,7 @@ final class PaneModel: ObservableObject {
         self.currentURL = url
         self.history = PaneHistory(initialURL: url)
         self.showHiddenFiles = showHiddenFiles
-        self.sortOrder = SortOrder(field: .name, ascending: true, foldersFirst: foldersFirst)
+        self.sortOrder = FileSortOrder(field: .name, ascending: true, foldersFirst: foldersFirst)
         startLoad(clearExisting: true)
     }
 

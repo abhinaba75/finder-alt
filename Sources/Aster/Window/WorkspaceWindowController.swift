@@ -353,7 +353,7 @@ extension WorkspaceWindowController: NSMenuItemValidation {
         }
     }
 
-    @objc func selectAll(_ sender: Any?) {
+    @objc override func selectAll(_ sender: Any?) {
         workspace.activePane.selectAllItems()
     }
 

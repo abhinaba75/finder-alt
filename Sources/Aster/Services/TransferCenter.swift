@@ -105,7 +105,8 @@ final class TransferCenter: ObservableObject {
         jobs.insert(job, at: 0)
 
         let task = Task { [weak self] in
-            await self?.run(id: id)
+            guard let self else { return }
+            await self.run(id: id)
         }
         tasks[id] = task
         return id

@@ -40,16 +40,16 @@ final class LocalFileSystemTests: XCTestCase {
         let beta = FileItem(url: url.appendingPathComponent("Beta.txt"), name: "Beta.txt", size: 10, modificationDate: Date(timeIntervalSince1970: 30))
         let unknown = FileItem(url: url.appendingPathComponent("mystery"), name: "mystery", size: nil, modificationDate: nil)
 
-        let byName = LocalFileSystem.sort([beta, unknown, alpha, folder], by: SortOrder(field: .name, ascending: true, foldersFirst: true))
+        let byName = LocalFileSystem.sort([beta, unknown, alpha, folder], by: FileSortOrder(field: .name, ascending: true, foldersFirst: true))
         XCTAssertEqual(byName.map(\.name), ["Zeta", "alpha.txt", "Beta.txt", "mystery"])
 
-        let bySizeAscending = LocalFileSystem.sort([beta, unknown, alpha, folder], by: SortOrder(field: .size, ascending: true, foldersFirst: false))
+        let bySizeAscending = LocalFileSystem.sort([beta, unknown, alpha, folder], by: FileSortOrder(field: .size, ascending: true, foldersFirst: false))
         XCTAssertEqual(bySizeAscending.map(\.name), ["Beta.txt", "alpha.txt", "mystery", "Zeta"])
 
-        let bySizeDescending = LocalFileSystem.sort([beta, unknown, alpha, folder], by: SortOrder(field: .size, ascending: false, foldersFirst: false))
+        let bySizeDescending = LocalFileSystem.sort([beta, unknown, alpha, folder], by: FileSortOrder(field: .size, ascending: false, foldersFirst: false))
         XCTAssertEqual(bySizeDescending.map(\.name), ["alpha.txt", "Beta.txt", "Zeta", "mystery"])
 
-        let byDateDescending = LocalFileSystem.sort([beta, unknown, alpha, folder], by: SortOrder(field: .dateModified, ascending: false, foldersFirst: false))
+        let byDateDescending = LocalFileSystem.sort([beta, unknown, alpha, folder], by: FileSortOrder(field: .dateModified, ascending: false, foldersFirst: false))
         XCTAssertEqual(byDateDescending.first?.name, "Beta.txt")
         XCTAssertEqual(byDateDescending.last?.name, "mystery")
     }
