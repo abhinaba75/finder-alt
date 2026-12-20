@@ -5552,6 +5552,606 @@
         }
       }
     },
+    "conversionsWindow": {
+      "comment": "Conversions window title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversions"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversions"
+          }
+        }
+      }
+    },
+    "conversionActions": {
+      "comment": "Conversions menu accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversion actions"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Conversion actions"
+          }
+        }
+      }
+    },
+    "noConversionsYet": {
+      "comment": "Conversions empty state title",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Conversions Yet"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No Conversions Yet"
+          }
+        }
+      }
+    },
+    "emptyConversionsHint": {
+      "comment": "Conversions empty state hint",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "bn": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "el": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "hu": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
+          }
+        }
+      }
+    },
     "a11yHub": {
       "comment": "Donut accessibility hint",
       "extractionState": "manual",

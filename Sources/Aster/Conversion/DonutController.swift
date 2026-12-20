@@ -14,23 +14,51 @@ enum DonutKeyCommand: Equatable {
 
 /// Describes a highlight for VoiceOver and the UI audit.
 enum DonutAccessibility {
-    static func describe(hit: DonutHit, slots: [DonutSlot]) -> String {
+    static func describe(hit: DonutHit, slots: [DonutSlot], language: ConversionLanguage = .english) -> String {
         switch hit {
         case .hub:
-            return "Conversion hub. Move onto a format to choose."
+            return ConversionLocalizer.text(.a11yHub, language: language)
         case .outside:
-            return "Outside formats. Release to cancel."
+            return ConversionLocalizer.text(.a11yOutside, language: language)
         case .slice(let index):
-            guard slots.indices.contains(index) else { return "Conversion hub" }
+            guard slots.indices.contains(index) else { return ConversionLocalizer.text(.a11yHub, language: language) }
             return slots[index].title
         case .groupHeader(let index):
-            guard slots.indices.contains(index) else { return "Conversion hub" }
+            guard slots.indices.contains(index) else { return ConversionLocalizer.text(.a11yHub, language: language) }
             let slot = slots[index]
-            return "\(slot.title) group, \(slot.members.count) format\(slot.members.count == 1 ? "" : "s"). Pause to open."
+            if language == .english {
+                return "\(slot.title) group, \(slot.members.count) format\(slot.members.count == 1 ? "" : "s"). Pause to open."
+            }
+            return ConversionLocalizer.text(.a11yGroup, language: language, values: [
+                "title": slot.title,
+                "count": "\(slot.members.count)"
+            ])
         case .subSlice(let groupIndex, let memberIndex):
             guard slots.indices.contains(groupIndex),
-                  slots[groupIndex].members.indices.contains(memberIndex) else { return "Conversion hub" }
-            return "\(slots[groupIndex].members[memberIndex].title), \(slots[groupIndex].title) group"
+                  slots[groupIndex].members.indices.contains(memberIndex) else {
+                return ConversionLocalizer.text(.a11yHub, language: language)
+            }
+            let member = slots[groupIndex].members[memberIndex]
+            let group = slots[groupIndex]
+            if language == .english {
+                return "\(member.title), \(group.title) group"
+            }
+            return ConversionLocalizer.text(.a11ySub, language: language, values: [
+                "title": member.title,
+                "group": group.title
+            ])
+        }
+    }
+}
+
+extension DonutThemeMode {
+    /// App appearance for dark and light handling. System returns nil so the
+    /// panel follows the Mac.
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
         }
     }
 }
@@ -83,6 +111,9 @@ final class DonutController {
     private(set) var openGroupIndex: Int?
     private(set) var progress = DonutProgressState()
     private(set) var hasProgress = false
+    private(set) var look = DonutLookSettings.defaultValue
+    private(set) var isRightToLeft = false
+    private(set) var language: ConversionLanguage = .english
 
     private var keyMonitor: Any?
     private var clickMonitor: Any?
@@ -138,8 +169,16 @@ final class DonutController {
     /// Places the actions face around the cursor on the screen that holds the
     /// cursor. Returns false when the panel does not fit at 0.6× or more.
     @discardableResult
-    func showActions(slots: [DonutSlot], cursor: ConversionPoint) -> Bool {
-        let base = DonutGeometry()
+    func showActions(
+        slots: [DonutSlot],
+        cursor: ConversionPoint,
+        look: DonutLookSettings = .defaultValue,
+        isRightToLeft: Bool = false,
+        language: ConversionLanguage = .english
+    ) -> Bool {
+        let clampedLook = look.clamped()
+        var base = clampedLook.geometry()
+        base.isRightToLeft = isRightToLeft
         let hasGroups = slots.contains(where: \.isGroup)
         let panelSize = base.panelSize(hasGroups: hasGroups)
         let screens = NSScreen.screens
@@ -171,14 +210,22 @@ final class DonutController {
         self.openGroupIndex = nil
         self.face = .actions
         self.hasProgress = false
+        self.look = clampedLook
+        self.isRightToLeft = isRightToLeft
+        self.language = language
+        panel.appearance = clampedLook.theme.nsAppearance
+        ringView.appearance = clampedLook.theme.nsAppearance
         ringView.geometry = geometry
         ringView.displayScale = displayScale
         ringView.slots = self.slots
         ringView.highlighted = .hub
         ringView.openGroupIndex = nil
         ringView.face = .actions
-        ringView.hubTitle = "Convert"
-        ringView.hubSubtitle = "Drag to a format"
+        ringView.look = clampedLook
+        ringView.isRightToLeft = isRightToLeft
+        ringView.language = language
+        ringView.hubTitle = ConversionLocalizer.text(.convert, language: language)
+        ringView.hubSubtitle = ConversionLocalizer.text(.dragToFormat, language: language)
         ringView.needsDisplay = true
         panel.setFrame(NSRect(x: placement.frame.x, y: placement.frame.y, width: placement.frame.width, height: placement.frame.height), display: true)
         panel.orderFrontRegardless()
@@ -203,10 +250,10 @@ final class DonutController {
         self.openGroupIndex = openGroupIndex
         ringView.highlighted = hit
         ringView.openGroupIndex = openGroupIndex
-        ringView.hubSubtitle = "Convert to"
-        ringView.hubTitle = Self.targetTitle(for: hit, slots: slots)
+        ringView.hubSubtitle = ConversionLocalizer.text(.convertTo, language: language)
+        ringView.hubTitle = Self.targetTitle(for: hit, slots: slots, language: language)
         ringView.needsDisplay = true
-        let label = DonutAccessibility.describe(hit: hit, slots: slots)
+        let label = DonutAccessibility.describe(hit: hit, slots: slots, language: language)
         setAccessibilityLabel(label, announce: false)
     }
 
@@ -224,7 +271,8 @@ final class DonutController {
     /// Screen point for an angle and radius fraction (1 = outer radius).
     func screenPoint(angle: Double, radiusFraction: Double) -> ConversionPoint? {
         guard let center = placement?.center else { return nil }
-        let radians = angle * .pi / 180
+        let display = geometry.displayAngle(angle)
+        let radians = display * .pi / 180
         let radius = geometry.outerRadius * radiusFraction
         return ConversionPoint(x: center.x + sin(radians) * radius, y: center.y + cos(radians) * radius)
     }
@@ -268,14 +316,17 @@ final class DonutController {
         switch phase {
         case .running:
             if changedPhase {
-                setAccessibilityLabel("Converting. \(detail)", announce: true)
+                setAccessibilityLabel("\(ConversionLocalizer.text(.converting, language: language)). \(detail)", announce: true)
             }
         case .succeeded:
-            if changedPhase { setAccessibilityLabel("Conversion finished. \(detail). Reveal button available.", announce: true) }
+            if changedPhase {
+                let reveal = ConversionLocalizer.text(.reveal, language: language)
+                setAccessibilityLabel("\(ConversionLocalizer.text(.conversionFinished, language: language)). \(detail). \(reveal) button available.", announce: true)
+            }
         case .failed:
-            if changedPhase { setAccessibilityLabel("Conversion failed. \(detail)", announce: true) }
+            if changedPhase { setAccessibilityLabel("\(ConversionLocalizer.text(.conversionFailed, language: language)). \(detail)", announce: true) }
         case .cancelled:
-            if changedPhase { setAccessibilityLabel("Conversion cancelled.", announce: true) }
+            if changedPhase { setAccessibilityLabel("\(ConversionLocalizer.text(.conversionCancelled, language: language)).", announce: true) }
         }
     }
 
@@ -286,9 +337,9 @@ final class DonutController {
         ringView.needsDisplay = true
         switch newFace {
         case .actions:
-            setAccessibilityLabel(DonutAccessibility.describe(hit: highlighted, slots: slots), announce: true)
+            setAccessibilityLabel(DonutAccessibility.describe(hit: highlighted, slots: slots, language: language), announce: true)
         case .progress:
-            setAccessibilityLabel("Conversion progress. \(progress.detail)", announce: true)
+            setAccessibilityLabel("\(ConversionLocalizer.text(.conversionProgress, language: language)). \(progress.detail)", announce: true)
         }
     }
 
@@ -313,7 +364,7 @@ final class DonutController {
         if face == .progress {
             label = text
         } else {
-            label = "Conversion formats. \(text)"
+            label = "\(ConversionLocalizer.text(.conversionFormats, language: language)). \(text)"
         }
         ringView.setAccessibilityLabel(label)
         guard announce, label != lastAccessibilityAnnouncement else { return }
@@ -341,22 +392,31 @@ final class DonutController {
         }
     }
 
-    static func ringSummary(slots: [DonutSlot]) -> String {
-        guard !slots.isEmpty else { return "No formats" }
+    static func ringSummary(slots: [DonutSlot], language: ConversionLanguage = .english) -> String {
+        guard !slots.isEmpty else { return ConversionLocalizer.text(.noFormats, language: language) }
+        guard language == .english else {
+            return slots.map { slot in
+                slot.isGroup
+                    ? ConversionLocalizer.text(.a11yGroup, language: language, values: ["title": slot.title, "count": "\(slot.members.count)"])
+                    : slot.title
+            }.joined(separator: ", ")
+        }
         return slots.map { slot in
             slot.isGroup ? "\(slot.title) group of \(slot.members.count)" : slot.title
         }.joined(separator: ", ")
     }
 
-    static func targetTitle(for hit: DonutHit, slots: [DonutSlot]) -> String {
+    static func targetTitle(for hit: DonutHit, slots: [DonutSlot], language: ConversionLanguage = .english) -> String {
         switch hit {
         case .slice(let index):
-            return slots.indices.contains(index) ? slots[index].title : "Convert"
+            return slots.indices.contains(index) ? slots[index].title : ConversionLocalizer.text(.convert, language: language)
         case .groupHeader(let index):
-            return slots.indices.contains(index) ? slots[index].title : "Convert"
+            return slots.indices.contains(index) ? slots[index].title : ConversionLocalizer.text(.convert, language: language)
         case .subSlice(let groupIndex, let memberIndex):
             guard slots.indices.contains(groupIndex),
-                  slots[groupIndex].members.indices.contains(memberIndex) else { return "Convert" }
+                  slots[groupIndex].members.indices.contains(memberIndex) else {
+                return ConversionLocalizer.text(.convert, language: language)
+            }
             return slots[groupIndex].members[memberIndex].title
         case .hub, .outside:
             return "—"

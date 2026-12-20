@@ -13,7 +13,7 @@ final class ConversionsWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        panel.title = "Conversions"
+        panel.title = ConversionLocalizer.text(.conversionsWindow, language: center.conversionLanguage)
         panel.minSize = NSSize(width: 480, height: 320)
         panel.isFloatingPanel = false
         panel.hidesOnDeactivate = false
@@ -33,6 +33,11 @@ final class ConversionsWindowController: NSWindowController {
 struct ConversionsView: View {
     @ObservedObject var center: ConversionCenter
 
+    private var language: ConversionLanguage { center.conversionLanguage }
+    private func t(_ key: ConversionString) -> String {
+        ConversionLocalizer.text(key, language: language)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -42,9 +47,9 @@ struct ConversionsView: View {
                     Image(systemName: "arrow.triangle.2.circlepath.circle")
                         .font(.system(size: 34, weight: .regular))
                         .foregroundStyle(.tertiary)
-                    Text("No Conversions Yet")
+                    Text(t(.noConversionsYet))
                         .font(.headline)
-                    Text("Right-click a file and choose Convert to… to change its format. Progress and results appear here.")
+                    Text(t(.emptyConversionsHint))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -56,6 +61,7 @@ struct ConversionsView: View {
                 List(center.jobs) { job in
                     ConversionJobRow(
                         job: job,
+                        language: language,
                         onCancel: { center.cancel(job) },
                         onReveal: { center.reveal(job) },
                         onOpen: { center.open(job) }
@@ -70,31 +76,32 @@ struct ConversionsView: View {
             }
         }
         .frame(minWidth: 480, minHeight: 320)
+        .environment(\.layoutDirection, center.conversionIsRightToLeft ? .rightToLeft : .leftToRight)
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text(center.hasActiveJobs ? "\(center.activeJobCount) active" : "No active conversions")
+            Text(center.hasActiveJobs ? "\(center.activeJobCount) \(t(.activeCount))" : t(.noActiveConversions))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
             Spacer()
             Menu {
-                Button("Cancel All") { center.cancelAllJobs() }
+                Button(t(.cancelAll)) { center.cancelAllJobs() }
                     .disabled(!center.hasActiveJobs)
-                Button("Clear Finished") { center.clearFinishedJobs() }
+                Button(t(.clearFinished)) { center.clearFinishedJobs() }
                     .disabled(center.finishedJobs.isEmpty)
                 Divider()
-                Button("Reveal Last Output") { center.revealLastOutput() }
+                Button(t(.revealLastOutput)) { center.revealLastOutput() }
                     .disabled(center.lastSucceededJob == nil)
-                Button("Open Last Output") { center.openLastOutput() }
+                Button(t(.openLastOutput)) { center.openLastOutput() }
                     .disabled(center.lastSucceededJob == nil)
             } label: {
-                Label("Actions", systemImage: "ellipsis.circle")
+                Label(t(.actions), systemImage: "ellipsis.circle")
                     .labelStyle(.iconOnly)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .accessibilityLabel("Conversion actions")
+            .accessibilityLabel(t(.conversionActions))
         }
         .controlSize(.small)
         .padding(.horizontal, 12)
@@ -104,10 +111,10 @@ struct ConversionsView: View {
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("History")
+                Text(t(.history))
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Button("Clear History") { center.clearHistory() }
+                Button(t(.clearHistory)) { center.clearHistory() }
                     .buttonStyle(.link)
                     .font(.system(size: 11))
                     .disabled(center.historyEntries.isEmpty)
@@ -116,7 +123,7 @@ struct ConversionsView: View {
             .padding(.top, 8)
             .padding(.bottom, 4)
             if center.historyEntries.isEmpty {
-                Text("Finished conversions appear here for quick reference.")
+                Text(t(.historyEmpty))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
@@ -125,7 +132,7 @@ struct ConversionsView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(center.historyEntries) { entry in
-                            ConversionHistoryRow(entry: entry, onReveal: {
+                            ConversionHistoryRow(entry: entry, language: language, onReveal: {
                                 center.revealHistoryEntry(entry)
                             })
                             Divider()
@@ -141,6 +148,7 @@ struct ConversionsView: View {
 @MainActor
 private struct ConversionHistoryRow: View {
     let entry: ConversionHistoryEntry
+    let language: ConversionLanguage
     let onReveal: () -> Void
 
     private static let timeFormatter: DateFormatter = {
@@ -175,7 +183,7 @@ private struct ConversionHistoryRow: View {
             }
             Spacer(minLength: 6)
             if entry.outputPath != nil {
-                Button("Reveal") { onReveal() }
+                Button(ConversionLocalizer.text(.reveal, language: language)) { onReveal() }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
             }
@@ -188,9 +196,14 @@ private struct ConversionHistoryRow: View {
 @MainActor
 struct ConversionJobRow: View {
     let job: ConversionJob
+    let language: ConversionLanguage = .english
     let onCancel: () -> Void
     let onReveal: () -> Void
     let onOpen: () -> Void
+
+    private func t(_ key: ConversionString) -> String {
+        ConversionLocalizer.text(key, language: language)
+    }
 
     private var statusColor: Color {
         switch job.state {
@@ -213,11 +226,16 @@ struct ConversionJobRow: View {
 
     private var statusText: String {
         switch job.state {
-        case .queued: return "Waiting"
-        case .running: return job.isCancelling ? "Cancelling…" : "Converting… \(Int((job.fraction * 100).rounded()))%"
-        case .succeeded: return "Done"
-        case .failed: return "Failed"
-        case .cancelled: return "Cancelled"
+        case .queued: return t(.waiting)
+        case .running:
+            if job.isCancelling { return t(.cancelling) }
+            if language == .english {
+                return "Converting… \(Int((job.fraction * 100).rounded()))%"
+            }
+            return "\(t(.converting)) \(Int((job.fraction * 100).rounded()))%"
+        case .succeeded: return t(.doneStatus)
+        case .failed: return t(.failedStatus)
+        case .cancelled: return t(.cancelled)
         }
     }
 
@@ -232,12 +250,12 @@ struct ConversionJobRow: View {
                     .font(.headline)
                     .lineLimit(1)
                 if job.isBatch {
-                    Text("Merge order: \(job.mergeOrderText)")
+                    Text("\(t(.mergeOrder)): \(job.mergeOrderText)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .truncationMode(.middle)
-                        .accessibilityLabel("Merge order: \(job.mergeOrderText)")
+                        .accessibilityLabel("\(t(.mergeOrder)): \(job.mergeOrderText)")
                 }
                 if job.state == .running {
                     ProgressView(value: min(max(job.fraction, 0), 1))
@@ -264,16 +282,16 @@ struct ConversionJobRow: View {
                 HStack(spacing: 8) {
                     Spacer()
                     if job.state.isActive {
-                        Button(job.isCancelling ? "Cancelling…" : "Cancel") {
+                        Button(job.isCancelling ? t(.cancelling) : t(.cancel)) {
                             onCancel()
                         }
                         .disabled(job.isCancelling)
                     }
                     if job.state == .succeeded {
-                        Button("Reveal in Finder") {
+                        Button(t(.revealInFinder)) {
                             onReveal()
                         }
-                        Button("Open") {
+                        Button(t(.open)) {
                             onOpen()
                         }
                     }

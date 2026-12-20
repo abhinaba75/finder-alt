@@ -38,6 +38,9 @@ final class DonutRingView: NSView {
     var openGroupIndex: Int?
     var hubTitle: String = "Convert"
     var hubSubtitle: String = "Drag to a format"
+    var look = DonutLookSettings.defaultValue
+    var isRightToLeft = false
+    var language: ConversionLanguage = .english
     var progress = DonutProgressState()
     var onCancelTapped: (() -> Void)?
     var onRevealTapped: (() -> Void)?
@@ -103,7 +106,7 @@ final class DonutRingView: NSView {
         guard !visibleSlots.isEmpty else { return }
         let angles = geometry.sliceAngles(count: visibleSlots.count)
         let span = 360.0 / Double(visibleSlots.count)
-        let gap = visibleSlots.count > 1 ? min(1.5, span * 0.08) : 0
+        let gap = visibleSlots.count > 1 ? min(CGFloat(look.slotGap), CGFloat(span) * 0.3) : 0
 
         for (index, slot) in visibleSlots.enumerated() {
             let slice = angles[index]
@@ -131,16 +134,16 @@ final class DonutRingView: NSView {
             path.lineWidth = 1
             path.stroke()
 
-            let fontSize = max(9, min(12, CGFloat(span) * 0.26))
+            let fontSize = max(7, min(CGFloat(look.labelSize), max(9, CGFloat(span) * 0.30)))
             let labelPoint = point(center: center, radius: CGFloat((geometry.innerRadius + geometry.outerRadius) / 2), degrees: slice.center)
             let textColor: NSColor = (isHighlighted || isGroupOpen) ? .white : .labelColor
-            drawCentered(
-                slot.isGroup && !isGroupOpen ? slot.title : slot.title,
+            drawSlotContent(
+                title: slot.title,
+                icon: slot.icon,
                 at: labelPoint,
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
-                    .foregroundColor: textColor
-                ]
+                degrees: slice.center,
+                fontSize: fontSize,
+                color: textColor
             )
         }
 
@@ -176,15 +179,15 @@ final class DonutRingView: NSView {
                     path.lineWidth = 1
                     path.stroke()
                     let memberSpan = entry.end - entry.start
-                    let memberFont = max(8, min(12, CGFloat(memberSpan) * 0.24))
+                    let memberFont = max(7, min(CGFloat(look.labelSize), max(8, CGFloat(memberSpan) * 0.28)))
                     let memberRadius = CGFloat((geometry.outerRadius + geometry.subRingGap + geometry.subRingOuterRadius) / 2)
-                    drawCentered(
-                        member.title,
+                    drawSlotContent(
+                        title: member.title,
+                        icon: member.icon,
                         at: point(center: center, radius: memberRadius, degrees: entry.center),
-                        attributes: [
-                            .font: NSFont.systemFont(ofSize: memberFont, weight: .semibold),
-                            .foregroundColor: selected ? NSColor.white : NSColor.labelColor
-                        ]
+                        degrees: entry.center,
+                        fontSize: memberFont,
+                        color: selected ? NSColor.white : NSColor.labelColor
                     )
                 }
             }
@@ -219,7 +222,7 @@ final class DonutRingView: NSView {
             title,
             at: CGPoint(x: center.x, y: center.y - hubLineHeight * 0.25),
             attributes: [
-                .font: NSFont.systemFont(ofSize: max(10, min(15, hubRadius * 0.42)), weight: .semibold),
+                .font: NSFont.systemFont(ofSize: max(9, min(CGFloat(look.centreSize), hubRadius * 0.62)), weight: .semibold),
                 .foregroundColor: NSColor.labelColor
             ]
         )
@@ -351,7 +354,7 @@ final class DonutRingView: NSView {
             NSColor.controlAccentColor.setFill()
             button.fill()
             drawCentered(
-                "Reveal",
+                ConversionLocalizer.text(.reveal, language: language),
                 at: CGPoint(x: revealFrame.midX, y: revealFrame.midY),
                 attributes: [
                     .font: NSFont.systemFont(ofSize: max(9, 11 * scale), weight: .semibold),
@@ -436,6 +439,45 @@ final class DonutRingView: NSView {
         for p in innerPoints.reversed() { path.line(to: p) }
         path.close()
         return path
+    }
+
+    private func drawSlotContent(title: String, icon: String, at point: CGPoint, degrees: Double, fontSize: CGFloat, color: NSColor) {
+        let radians = degrees * .pi / 180
+        let radial = CGPoint(x: CGFloat(sin(radians)), y: CGFloat(cos(radians)))
+        let iconSize = max(7, fontSize + 1)
+        if look.showsLabels {
+            drawSymbol(
+                icon,
+                at: CGPoint(x: point.x + radial.x * (fontSize * 0.8), y: point.y + radial.y * (fontSize * 0.8)),
+                size: iconSize,
+                color: color
+            )
+            drawCentered(
+                title,
+                at: CGPoint(x: point.x - radial.x * (fontSize * 0.7), y: point.y - radial.y * (fontSize * 0.7)),
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
+                    .foregroundColor: color
+                ]
+            )
+        } else {
+            drawSymbol(icon, at: point, size: iconSize + 2, color: color)
+        }
+    }
+
+    private func drawSymbol(_ name: String, at point: CGPoint, size: CGFloat, color: NSColor) {
+        let symbolName = DonutProfileSymbols.isAllowed(name) ? name : DonutProfileSymbols.defaultSymbol
+        guard let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) else { return }
+        let config = NSImage.SymbolConfiguration(pointSize: max(7, size), weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        let image = base.withSymbolConfiguration(config) ?? base
+        let side = max(9, size + 3)
+        image.draw(
+            in: NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
+            from: .zero,
+            operation: .sourceOver,
+            fraction: 1
+        )
     }
 
     private func drawCentered(_ string: String, at point: CGPoint, attributes: [NSAttributedString.Key: Any]) {

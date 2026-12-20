@@ -1621,6 +1621,218 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // 29. Donut profiles: built-ins, custom profile editor methods, validation and the switch.
+        let standardDefaults = UserDefaults.standard
+        let savedProfilesData = standardDefaults.data(forKey: DonutProfileStore.defaultsKey)
+        let savedProfilesActive = standardDefaults.string(forKey: DonutProfileStore.activeKey)
+        let savedLookData = standardDefaults.data(forKey: DonutLookStore.defaultsKey)
+        let savedLanguageRaw = standardDefaults.string(forKey: ConversionLanguageStore.defaultsKey)
+        let donutPrefs = FileePreferences(defaults: .standard)
+        settings.set(true, forKey: "ui.customProfiles")
+        settings.set(true, forKey: "ui.groups")
+        settings.set(true, forKey: "ui.appearance")
+        settings.set(true, forKey: "ui.localization")
+        donutPrefs.resetProfiles()
+        let builtInNames = donutPrefs.profileList.map(\.name)
+        let builtInsOK = builtInNames == ["Photo", "Documents", "Media", "Everything"]
+        var auditProfile = DonutProfile(
+            id: "custom.audit",
+            name: "Audit Profile",
+            isEnabled: true,
+            slots: [
+                .group(id: "group.images", label: "Images", icon: "circle.fill", members: [
+                    DonutProfileMember(formatID: "jpeg"), DonutProfileMember(formatID: "heic")
+                ]),
+                .single(formatID: "pdf")
+            ]
+        )
+        let addProfileErrors = donutPrefs.addProfile(auditProfile)
+        let useProfileErrors = donutPrefs.setActiveProfile("custom.audit")
+        let addFormatErrors = donutPrefs.addFormatToProfile(profileID: "custom.audit", formatID: "bmp")
+        let addMemberErrors = donutPrefs.addFormatToProfile(profileID: "custom.audit", formatID: "markdown", slotID: "group.images")
+        let moveSlotErrors = donutPrefs.moveProfileSlot(profileID: "custom.audit", from: 1, to: 0)
+        let moveMemberErrors = donutPrefs.moveProfileMember(profileID: "custom.audit", slotID: "group.images", from: 0, to: 1)
+        let editedProfile = donutPrefs.profileList.first(where: { $0.id == "custom.audit" })
+        let editorOK = addProfileErrors.isEmpty && useProfileErrors.isEmpty && addFormatErrors.isEmpty
+            && addMemberErrors.isEmpty && moveSlotErrors.isEmpty && moveMemberErrors.isEmpty
+            && editedProfile?.slots.map(\.displayLabel) == ["PDF", "Images", "BMP"]
+            && editedProfile?.slots[1].members.map(\.formatID) == ["heic", "jpeg", "markdown"]
+        let customSlots = center.auditDonutSlots(for: [pngURL]) ?? []
+        let customSlotsOK = customSlots.prefix(3).map(\.title) == ["PDF", "Images", "BMP"]
+            && customSlots.count >= 3
+            && customSlots[1].members.map(\.title) == ["HEIC", "JPEG"]
+        settings.set(false, forKey: "ui.groups")
+        let flatSlots = center.auditDonutSlots(for: [pngURL]) ?? []
+        let flatOK = flatSlots.prefix(4).map(\.title) == ["PDF", "HEIC", "JPEG", "BMP"]
+        settings.set(true, forKey: "ui.groups")
+        settings.set(false, forKey: "ui.customProfiles")
+        let defaultSlots = center.auditDonutSlots(for: [pngURL]) ?? []
+        let profilesOffOK = defaultSlots.prefix(2).map(\.title) == ["Images", "PDF"]
+            && defaultSlots.count >= 2
+            && defaultSlots[0].members.map(\.title) == ["JPEG", "HEIC", "WebP", "TIFF", "BMP"]
+        settings.set(true, forKey: "ui.customProfiles")
+        let emptyProfileErrors = donutPrefs.addProfile(DonutProfile(id: "custom.empty", name: "Empty", slots: []))
+        let bigProfile = DonutProfile(id: "custom.big", name: "Big", slots: (0..<13).map { index in
+            DonutProfileSlot(id: "big.\(index)", label: "Slot \(index)", icon: "tag", formatID: "pdf")
+        })
+        let bigProfileErrors = donutPrefs.addProfile(bigProfile)
+        let wideGroup = DonutProfile(id: "custom.wide", name: "Wide", slots: [
+            .group(id: "wide.group", label: "Wide", icon: "folder", members: ["png", "jpeg", "heic", "webp", "tiff", "bmp", "pdf"].map { DonutProfileMember(formatID: $0) })
+        ])
+        let wideGroupErrors = donutPrefs.addProfile(wideGroup)
+        let duplicateProfile = DonutProfile(id: "custom.dup", name: "Dup", slots: [
+            .single(formatID: "pdf"),
+            .group(id: "dup.group", label: "Dup", icon: "folder", members: [DonutProfileMember(formatID: "pdf")])
+        ])
+        let duplicateErrors = donutPrefs.addProfile(duplicateProfile)
+        let badIconErrors = donutPrefs.addProfile(DonutProfile(id: "custom.icon", name: "Icon", slots: [.single(formatID: "pdf", icon: "star.fill")]))
+        let validationOK = emptyProfileErrors.contains(where: { $0.contains("at least one slot") })
+            && bigProfileErrors.contains(where: { $0.contains("at most 12 slots") })
+            && wideGroupErrors.contains(where: { $0.contains("more than 6 formats") })
+            && duplicateErrors.contains(where: { $0.contains("Duplicate format slot pdf") })
+            && badIconErrors.contains(where: { $0.contains("icon") })
+        let disableErrors = donutPrefs.setProfileEnabled(false, id: "custom.audit")
+        let disabledUseErrors = donutPrefs.setActiveProfile("custom.audit")
+        let disabledOK = disableErrors.isEmpty && !disabledUseErrors.isEmpty
+            && donutPrefs.activeProfileID != "custom.audit"
+        _ = donutPrefs.setProfileEnabled(true, id: "custom.audit")
+        _ = donutPrefs.setActiveProfile("custom.audit")
+        addRow(
+            "donut.profiles.editor",
+            view: "filee",
+            action: "Use the Filee settings profile methods: list built-ins, add and activate a custom profile, add formats, move slots and group members, disable and enable it, then turn ui.customProfiles and ui.groups off",
+            expected: "Built-ins Photo, Documents, Media and Everything; custom profile edits apply to the real donut slots; invalid profiles are refused; switches off restore the default donut",
+            observed: "builtins=\(builtInNames) editor=\(editorOK) slots=\(customSlots.map(\.title)) members=\(customSlots.count > 1 ? customSlots[1].members.map(\.title) : []) flat=\(flatSlots.map(\.title)) off=\(defaultSlots.map(\.title)) validation=\(validationOK) disabled=\(disabledOK)",
+            passed: builtInsOK && editorOK && customSlotsOK && flatOK && profilesOffOK && validationOK && disabledOK,
+            proof: "conversion-audit"
+        )
+
+        // 30. Live preview updates with order, labels and icons through the same preview methods.
+        var liveProfile = editedProfile ?? auditProfile
+        liveProfile.slots[0].label = "Read"
+        liveProfile.slots[0].icon = "tag"
+        liveProfile.slots[1].label = "Pics"
+        liveProfile.slots[1].icon = "folder"
+        if !liveProfile.slots[1].members.isEmpty {
+            liveProfile.slots[1].members[0].label = "HEIF"
+            liveProfile.slots[1].members[0].icon = "clock"
+        }
+        let previewSnapshot = donutPrefs.previewSnapshot(for: liveProfile)
+        let previewTitles = previewSnapshot.slots.map(\.title)
+        let previewOK = previewSnapshot.slots.count >= 2
+            && previewTitles[0] == "Read" && previewSnapshot.slots[0].icon == "tag"
+            && previewTitles[1] == "Pics" && previewSnapshot.slots[1].icon == "folder"
+            && previewSnapshot.slots[1].members.first?.title == "HEIF"
+            && previewSnapshot.slots[1].members.first?.icon == "clock"
+            && previewSnapshot.groupsEnabled
+        settings.set(false, forKey: "ui.groups")
+        let flatPreview = donutPrefs.previewSnapshot(for: liveProfile)
+        let flatPreviewOK = flatPreview.slots.allSatisfy { !$0.isGroup }
+            && flatPreview.slots.first?.title == "Read"
+        settings.set(true, forKey: "ui.groups")
+        addRow(
+            "donut.preview.live",
+            view: "filee",
+            action: "Change slot order, label and icon on the profile editor copy and read the same preview snapshot the live preview view draws",
+            expected: "Preview slots follow the new order, label and icon immediately; groups flatten when ui.groups is off",
+            observed: "titles=\(previewTitles) icons=\(previewSnapshot.slots.map(\.icon)) member=\(previewSnapshot.slots.count > 1 && !previewSnapshot.slots[1].members.isEmpty ? previewSnapshot.slots[1].members[0].title + "/" + previewSnapshot.slots[1].members[0].icon : "none") flat=\(flatPreview.slots.map(\.title))",
+            passed: previewOK && flatPreviewOK,
+            proof: "conversion-audit"
+        )
+
+        // 31. Look controls clamp out-of-range values, apply to the real donut and restore defaults when off.
+        donutPrefs.setRingThickness(999)
+        donutPrefs.setSlotGap(-5)
+        donutPrefs.setLabelSize(100)
+        donutPrefs.setCentreSize(1)
+        donutPrefs.setShowsLabels(false)
+        donutPrefs.setTheme(.dark)
+        let clampedLook = donutPrefs.look
+        let clampOK = clampedLook.ringThickness == DonutLookSettings.ringThicknessRange.upperBound
+            && clampedLook.slotGap == DonutLookSettings.slotGapRange.lowerBound
+            && clampedLook.labelSize == DonutLookSettings.labelSizeRange.upperBound
+            && clampedLook.centreSize == DonutLookSettings.centreSizeRange.lowerBound
+            && !clampedLook.showsLabels && clampedLook.theme == .dark
+        let lookOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let lookSnap = center.donutAuditSnapshot
+        let lookAppliedOK = lookOpened && lookSnap.slotGap == 0 && lookSnap.labelSize == 18
+            && lookSnap.centreSize == 10 && !lookSnap.showsLabels && lookSnap.theme == "dark"
+        _ = center.handleDonutKey(.escape)
+        right.auditResetConversionGesture()
+        settings.set(false, forKey: "ui.appearance")
+        let appearOffOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let appearOffSnap = center.donutAuditSnapshot
+        let appearOffOK = appearOffOpened && appearOffSnap.ringThickness == DonutLookSettings.defaultValue.ringThickness
+            && appearOffSnap.slotGap == DonutLookSettings.defaultValue.slotGap
+            && appearOffSnap.labelSize == DonutLookSettings.defaultValue.labelSize
+            && appearOffSnap.centreSize == DonutLookSettings.defaultValue.centreSize
+            && appearOffSnap.showsLabels && appearOffSnap.theme == "system"
+        _ = center.handleDonutKey(.escape)
+        right.auditResetConversionGesture()
+        settings.set(true, forKey: "ui.appearance")
+        addRow(
+            "donut.look.clamp",
+            view: "filee",
+            action: "Send out-of-range ring thickness, slot gap, label size, centre size, labels and theme through the look controls and open the real donut, then turn ui.appearance off",
+            expected: "Values clamp to 40-110, 0-6, 9-18 and 10-22; the donut uses the clamped labels and dark theme; ui.appearance off restores the default look",
+            observed: "clamped=\(clampedLook.ringThickness)/\(clampedLook.slotGap)/\(clampedLook.labelSize)/\(clampedLook.centreSize)/\(clampedLook.theme.rawValue) clamp=\(clampOK) applied=\(lookAppliedOK)/\(lookSnap.theme) off=\(appearOffOK)/\(appearOffSnap.theme)",
+            passed: clampOK && lookAppliedOK && appearOffOK,
+            proof: "conversion-audit"
+        )
+
+        // 32. RTL pass: Arabic strings, mirrored donut hit testing and right-to-left menu direction.
+        donutPrefs.resetProfiles()
+        donutPrefs.setLanguage(.ar)
+        let arabicLanguage = center.conversionLanguage
+        let arabicConvert = ConversionLocalizer.text(.convert, language: arabicLanguage)
+        let arabicMenuDirection = right.auditConvertMenuLayoutDirection(for: [pngURL]) ?? "none"
+        let arabicMenuTitle = right.auditConvertMenuTitle(for: [pngURL]) ?? "none"
+        let rtlOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let rtlBase = center.donutAuditSnapshot
+        center.auditMoveDonutCursor(angle: 90, radiusFraction: 0.7, timestamp: ProcessInfo.processInfo.systemUptime)
+        let rtlHighlight = center.donutAuditSnapshot.highlighted
+        let rtlOK = arabicLanguage == .ar && rtlOpened && rtlBase.isRightToLeft && rtlBase.language == "ar"
+            && arabicConvert != "Convert"
+            && arabicMenuDirection == "rtl"
+            && arabicMenuTitle.contains(arabicConvert)
+            && rtlHighlight == "PDF"
+            && center.conversionLayoutDirection == .rightToLeft
+        _ = center.handleDonutKey(.escape)
+        right.auditResetConversionGesture()
+        settings.set(false, forKey: "ui.localization")
+        let offLanguage = center.conversionLanguage
+        let offMenuDirection = right.auditConvertMenuLayoutDirection(for: [pngURL]) ?? "none"
+        let ltrOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let ltrBase = center.donutAuditSnapshot
+        center.auditMoveDonutCursor(angle: 90, radiusFraction: 0.7, timestamp: ProcessInfo.processInfo.systemUptime)
+        let ltrHighlight = center.donutAuditSnapshot.highlighted
+        let localizationOffOK = offLanguage == .english && offMenuDirection == "ltr" && ltrOpened
+            && !ltrBase.isRightToLeft && ltrBase.language == "en" && ltrHighlight == "PDF"
+            && center.conversionLayoutDirection == .leftToRight
+        _ = center.handleDonutKey(.escape)
+        right.auditResetConversionGesture()
+        settings.set(true, forKey: "ui.localization")
+        let languageRestored = center.conversionLanguage == .ar && right.auditConvertMenuLayoutDirection(for: [pngURL]) == "rtl"
+        addRow(
+            "donut.localization.rtl",
+            view: "donut",
+            action: "Choose Arabic in the language picker methods, open the donut and move to the PDF angle, read the Convert to menu direction, then turn ui.localization off",
+            expected: "Arabic strings replace English; ring hit testing mirrors so the same logical angle hits PDF; menu is right-to-left; switch off restores English, left-to-right ring and menu",
+            observed: "language=\(arabicLanguage.rawValue) convert=\(arabicConvert) menu=\(arabicMenuDirection)/\(arabicMenuTitle) rtlHighlight=\(rtlHighlight) off=\(offLanguage.rawValue)/\(offMenuDirection)/\(ltrHighlight) restored=\(languageRestored)",
+            passed: rtlOK && localizationOffOK && languageRestored,
+            proof: "conversion-audit"
+        )
+
+        // Restore donut profiles, look, language and switches changed by the audit.
+        settings.set(true, forKey: "ui.customProfiles")
+        settings.set(true, forKey: "ui.groups")
+        settings.set(true, forKey: "ui.appearance")
+        settings.set(true, forKey: "ui.localization")
+        if let savedProfilesData { standardDefaults.set(savedProfilesData, forKey: DonutProfileStore.defaultsKey) } else { standardDefaults.removeObject(forKey: DonutProfileStore.defaultsKey) }
+        if let savedProfilesActive { standardDefaults.set(savedProfilesActive, forKey: DonutProfileStore.activeKey) } else { standardDefaults.removeObject(forKey: DonutProfileStore.activeKey) }
+        if let savedLookData { standardDefaults.set(savedLookData, forKey: DonutLookStore.defaultsKey) } else { standardDefaults.removeObject(forKey: DonutLookStore.defaultsKey) }
+        if let savedLanguageRaw { standardDefaults.set(savedLanguageRaw, forKey: ConversionLanguageStore.defaultsKey) } else { standardDefaults.removeObject(forKey: ConversionLanguageStore.defaultsKey) }
+
         // Restore settings, rules, presets, history and prompts.
         center.prompts.responseProvider = savedPromptProvider
         center.prompts.resetRequests()

@@ -2214,9 +2214,13 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private func buildConvertSubmenu(plan: ConversionMenuPlan, title: String) -> NSMenu {
         let submenu = NSMenu(title: title)
         submenu.autoenablesItems = false
+        let language = context.conversion.conversionLanguage
+        submenu.userInterfaceLayoutDirection = context.conversion.conversionIsRightToLeft ? .rightToLeft : .leftToRight
         if plan.targets.isEmpty {
             let placeholder = NSMenuItem(
-                title: plan.sources.isEmpty ? "Select Files to Convert" : "No Supported Conversions",
+                title: plan.sources.isEmpty
+                    ? ConversionLocalizer.text(.selectFilesToConvert, language: language)
+                    : ConversionLocalizer.text(.noSupportedConversions, language: language),
                 action: nil,
                 keyEquivalent: ""
             )
@@ -2251,8 +2255,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         let sources = model.selectedItems.map(\.url)
         guard let plan = context.conversion.menuPlan(for: sources) else { return nil }
         convertMenuSources = plan.sources
-        let item = NSMenuItem(title: "Convert to…", action: nil, keyEquivalent: "")
-        item.submenu = buildConvertSubmenu(plan: plan, title: "Convert to…")
+        let title = ConversionLocalizer.text(.convertToEllipsis, language: context.conversion.conversionLanguage)
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = buildConvertSubmenu(plan: plan, title: title)
         item.isEnabled = !plan.targets.isEmpty
         return item
     }
@@ -3804,7 +3809,8 @@ extension FilePaneViewController {
             return
         }
         convertMenuSources = plan.sources
-        let menu = buildConvertSubmenu(plan: plan, title: "Convert to…")
+        let title = ConversionLocalizer.text(.convertToEllipsis, language: context.conversion.conversionLanguage)
+        let menu = buildConvertSubmenu(plan: plan, title: title)
         guard !menu.items.isEmpty else { return }
         let origin: NSPoint
         if let screenPoint, let window = view.window {
@@ -3822,6 +3828,24 @@ extension FilePaneViewController {
               let plan = context.conversion.actionPlan(for: sources),
               plan.isEnabled else { return nil }
         return buildConvertSubmenu(plan: plan, title: "Convert to…").items.map(\.title)
+    }
+
+    /// Audit helper: layout direction of the Convert to menu for a selection.
+    func auditConvertMenuLayoutDirection(for sources: [URL]) -> String? {
+        guard context.conversion.isSwitchOn("enabled"),
+              let plan = context.conversion.actionPlan(for: sources) else { return nil }
+        let title = ConversionLocalizer.text(.convertToEllipsis, language: context.conversion.conversionLanguage)
+        let menu = buildConvertSubmenu(plan: plan, title: title)
+        return menu.userInterfaceLayoutDirection == .rightToLeft ? "rtl" : "ltr"
+    }
+
+    /// Audit helper: localized placeholder or menu title for a selection.
+    func auditConvertMenuTitle(for sources: [URL]) -> String? {
+        guard context.conversion.isSwitchOn("enabled"),
+              let plan = context.conversion.actionPlan(for: sources) else { return nil }
+        let language = context.conversion.conversionLanguage
+        return ConversionLocalizer.text(.convertToEllipsis, language: language)
+            + "|" + buildConvertSubmenu(plan: plan, title: ConversionLocalizer.text(.convertToEllipsis, language: language)).title
     }
 
     /// Opens the donut for the current selection from the keyboard command.

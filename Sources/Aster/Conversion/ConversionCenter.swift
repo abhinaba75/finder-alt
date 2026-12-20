@@ -12,6 +12,14 @@ struct DonutAuditSnapshot: Equatable {
     let progressPhase: String?
     let jobCount: Int
     let progressFraction: Double?
+    let isRightToLeft: Bool
+    let language: String
+    let ringThickness: Double
+    let slotGap: Double
+    let labelSize: Double
+    let centreSize: Double
+    let showsLabels: Bool
+    let theme: String
 }
 
 /// App-facing owner of the conversion queue and the Option-drag donut.
@@ -28,6 +36,9 @@ final class ConversionCenter: ObservableObject {
     let onboarding: ConversionOnboardingController
     let ruleStore: ConversionRuleStore
     let presetStore: ConversionPresetStore
+    let profileStore: DonutProfileStore
+    let lookStore: DonutLookStore
+    let languageStore: ConversionLanguageStore
     let prompts = ConversionPromptController()
     /// Tests and audit can replace this to simulate a Trash failure.
     var trashOriginalHandler: ((URL) throws -> Void) = { url in
@@ -73,6 +84,9 @@ final class ConversionCenter: ObservableObject {
         let presetStore = ConversionPresetStore(defaults: defaults)
         self.presetStore = presetStore
         self.presets = presetStore.presets
+        self.profileStore = DonutProfileStore(defaults: defaults)
+        self.lookStore = DonutLookStore(defaults: defaults)
+        self.languageStore = ConversionLanguageStore(defaults: defaults)
         let client = ConversionClient(helperURL: helperURL)
         self.client = client
         let queue = ConversionQueue(transport: client, maxConcurrentJobs: 2)
@@ -141,6 +155,26 @@ final class ConversionCenter: ObservableObject {
     }
 
     var showsHistory: Bool { settings.isOn(key: "ui.history") }
+
+    /// Language used by the donut and Conversions windows. Off means English.
+    var conversionLanguage: ConversionLanguage {
+        guard settings.isOn(key: "ui.localization") else { return .english }
+        return languageStore.resolved()
+    }
+
+    /// Right-to-left conversion layout for the ring and menus.
+    var conversionIsRightToLeft: Bool {
+        conversionLanguage.isRightToLeft
+    }
+
+    var conversionLayoutDirection: ConversionTextDirection {
+        conversionIsRightToLeft ? .rightToLeft : .leftToRight
+    }
+
+    /// Look controls for the donut. Off restores the default look.
+    var donutLook: DonutLookSettings {
+        lookStore.effectiveLook(appearanceEnabled: settings.isOn(key: "ui.appearance"))
+    }
 
     var activeJobCount: Int { jobs.filter { $0.state.isActive }.count }
     var hasActiveJobs: Bool { activeJobCount > 0 }
@@ -458,8 +492,23 @@ final class ConversionCenter: ObservableObject {
     var isDonutGestureActive: Bool { tracker.isActive }
 
     /// Builds the donut slots for a selection with the current switches.
+    /// With profiles off, the default donut builder is used.
     private func donutSlots(for plan: ConversionMenuPlan) -> [DonutSlot] {
-        DonutBuilder.slots(for: plan, groupsEnabled: settings.isOn(key: "ui.groups"))
+        let groupsEnabled = settings.isOn(key: "ui.groups")
+        guard settings.isOn(key: "ui.customProfiles") else {
+            return DonutBuilder.slots(for: plan, groupsEnabled: groupsEnabled)
+        }
+        profileStore.reload()
+        guard let profile = profileStore.activeProfile(customProfilesEnabled: true) else {
+            return DonutBuilder.slots(for: plan, groupsEnabled: groupsEnabled)
+        }
+        return DonutBuilder.profileSlots(for: plan, profile: profile, groupsEnabled: groupsEnabled)
+    }
+
+    /// Audit helper: the slots the donut would use for a selection.
+    func auditDonutSlots(for sources: [URL]) -> [DonutSlot]? {
+        guard let plan = donutPlan(for: sources) else { return nil }
+        return donutSlots(for: plan)
     }
 
     /// Arms the gesture on mouse-down. The swich `entry.dragGesture` must be
@@ -553,7 +602,7 @@ final class ConversionCenter: ObservableObject {
             highlighted = .subSlice(groupIndex: 0, memberIndex: 0)
         }
         applyHighlight(highlighted)
-        donut.announceHighlightIfNeeded(DonutAccessibility.describe(hit: highlighted, slots: gestureSlots))
+        donut.announceHighlightIfNeeded(DonutAccessibility.describe(hit: highlighted, slots: gestureSlots, language: conversionLanguage))
         return true
     }
 
@@ -568,13 +617,21 @@ final class ConversionCenter: ObservableObject {
     }
 
     private func presentDonut(at point: ConversionPoint) {
-        guard donut.showActions(slots: gestureSlots, cursor: point) else {
+        guard donut.showActions(
+            slots: gestureSlots,
+            cursor: point,
+            look: donutLook,
+            isRightToLeft: conversionIsRightToLeft,
+            language: conversionLanguage
+        ) else {
             tracker.cancel(.tooSmall)
             finishGesture(.cancelled(.tooSmall))
             return
         }
         donut.setHighlight(.hub, openGroupIndex: nil)
-        donut.announceHighlightIfNeeded("Conversion formats: \(DonutController.ringSummary(slots: gestureSlots))")
+        let language = conversionLanguage
+        let summary = DonutController.ringSummary(slots: gestureSlots, language: language)
+        donut.announceHighlightIfNeeded("\(ConversionLocalizer.text(.conversionFormats, language: language)): \(summary)")
         if gestureKeyboardMode {
             highlighted = .slice(index: 0)
             if gestureSlots.indices.contains(0), gestureSlots[0].isGroup {
@@ -610,7 +667,7 @@ final class ConversionCenter: ObservableObject {
         if highlighted != hit {
             highlighted = hit
             if gestureKeyboardMode {
-                donut.announceHighlightIfNeeded(DonutAccessibility.describe(hit: hit, slots: gestureSlots))
+                donut.announceHighlightIfNeeded(DonutAccessibility.describe(hit: hit, slots: gestureSlots, language: conversionLanguage))
             }
         }
         donut.setHighlight(hit, openGroupIndex: nextOpen)
@@ -634,7 +691,7 @@ final class ConversionCenter: ObservableObject {
         highlighted = hit
         donut.setHighlight(hit, openGroupIndex: openGroupIndex)
         if gestureKeyboardMode {
-            donut.announceHighlightIfNeeded(DonutAccessibility.describe(hit: hit, slots: gestureSlots))
+            donut.announceHighlightIfNeeded(DonutAccessibility.describe(hit: hit, slots: gestureSlots, language: conversionLanguage))
         }
     }
 
@@ -801,7 +858,8 @@ final class ConversionCenter: ObservableObject {
         progressOutputURL = nil
         progressJobIDs = added.map(\.id)
         let first = sources.first?.lastPathComponent ?? ""
-        donut.showProgress(title: "Converting to \(targetName)", detail: first)
+        let convertingTitle = ConversionLocalizer.text(.convertingTo, language: conversionLanguage)
+        donut.showProgress(title: "\(convertingTitle) \(targetName)", detail: first)
         refreshProgress(from: jobs)
     }
 
@@ -816,7 +874,8 @@ final class ConversionCenter: ObservableObject {
         let total = tracked.count
         let succeeded = tracked.filter { $0.state == .succeeded }
         if let failed = tracked.first(where: { $0.state == .failed }) {
-            donut.updateProgress(fraction: nil, phase: .failed, detail: failed.error ?? "Conversion failed")
+            let failedNotice = failed.error ?? ConversionLocalizer.text(.conversionFailed, language: conversionLanguage)
+            donut.updateProgress(fraction: nil, phase: .failed, detail: failedNotice)
             scheduleProgressHide(after: 6)
             return
         }
@@ -826,14 +885,14 @@ final class ConversionCenter: ObservableObject {
             if total == 1, let name = succeeded.first?.outputURL.lastPathComponent {
                 detail = name
             } else {
-                detail = "\(total) files ready"
+                detail = "\(total) \(ConversionLocalizer.text(.filesReady, language: conversionLanguage))"
             }
             donut.updateProgress(fraction: 1, phase: .succeeded, detail: detail)
             scheduleProgressHide(after: 6)
             return
         }
         if tracked.allSatisfy({ $0.state == .cancelled }) {
-            donut.updateProgress(fraction: nil, phase: .cancelled, detail: "Cancelled")
+            donut.updateProgress(fraction: nil, phase: .cancelled, detail: ConversionLocalizer.text(.cancelled, language: conversionLanguage))
             scheduleProgressHide(after: 1.5)
             return
         }
@@ -841,7 +900,9 @@ final class ConversionCenter: ObservableObject {
         let fraction: Double? = active.map { $0.state == .running ? $0.fraction : 0 }
         let detail: String
         if total > 1 {
-            detail = "\(succeeded.count) of \(total) done"
+            let ofWord = ConversionLocalizer.text(.doneOf, language: conversionLanguage)
+            let doneWord = ConversionLocalizer.text(.done, language: conversionLanguage)
+            detail = "\(succeeded.count) \(ofWord) \(total) \(doneWord)"
         } else {
             detail = active?.sourceURL.lastPathComponent ?? ""
         }
@@ -853,7 +914,7 @@ final class ConversionCenter: ObservableObject {
         for job in tracked where job.state == .queued || job.state == .running {
             cancel(job)
         }
-        donut.updateProgress(fraction: nil, phase: .cancelled, detail: "Cancelled")
+        donut.updateProgress(fraction: nil, phase: .cancelled, detail: ConversionLocalizer.text(.cancelled, language: conversionLanguage))
         scheduleProgressHide(after: 1.5)
     }
 
@@ -896,10 +957,18 @@ final class ConversionCenter: ObservableObject {
             visible: donut.isVisible,
             face: donut.face.rawValue,
             slots: donut.slots.map(\.title),
-            highlighted: DonutAccessibility.describe(hit: donut.highlighted, slots: donut.slots),
+            highlighted: DonutAccessibility.describe(hit: donut.highlighted, slots: donut.slots, language: donut.language),
             progressPhase: donut.hasProgress ? donut.progress.phase.rawValue : nil,
             jobCount: tracked.count,
-            progressFraction: donut.hasProgress ? donut.progress.fraction : nil
+            progressFraction: donut.hasProgress ? donut.progress.fraction : nil,
+            isRightToLeft: donut.isRightToLeft,
+            language: donut.language.rawValue,
+            ringThickness: donut.look.ringThickness,
+            slotGap: donut.look.slotGap,
+            labelSize: donut.look.labelSize,
+            centreSize: donut.look.centreSize,
+            showsLabels: donut.look.showsLabels,
+            theme: donut.look.theme.rawValue
         )
     }
 

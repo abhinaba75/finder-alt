@@ -9,6 +9,9 @@ final class FileePreferences: ObservableObject {
     private let options: ConversionPreferences
     private let rules: ConversionRuleStore
     private let presets: ConversionPresetStore
+    private let profiles: DonutProfileStore
+    private let lookStore: DonutLookStore
+    private let languageStore: ConversionLanguageStore
     @Published private(set) var values: [String: Bool]
     @Published private(set) var gestureModifier: ConversionGestureModifier
     @Published private(set) var shortcut: ConversionShortcut
@@ -19,6 +22,11 @@ final class FileePreferences: ObservableObject {
     @Published private(set) var presetList: [ConversionPreset]
     @Published private(set) var presetErrors: [String] = []
     @Published private(set) var dataMessage: String?
+    @Published private(set) var profileList: [DonutProfile]
+    @Published private(set) var activeProfileID: String
+    @Published private(set) var profileErrors: [String] = []
+    @Published private(set) var look: DonutLookSettings
+    @Published private(set) var language: ConversionLanguage?
 
     /// Audit and tests can replace the confirmation alert.
     var confirmationHandler: ((String, String, String) -> Bool)?
@@ -28,11 +36,17 @@ final class FileePreferences: ObservableObject {
         let options = ConversionPreferences(defaults: defaults)
         let rules = ConversionRuleStore(defaults: defaults)
         let presets = ConversionPresetStore(defaults: defaults)
+        let profiles = DonutProfileStore(defaults: defaults)
+        let lookStore = DonutLookStore(defaults: defaults)
+        let languageStore = ConversionLanguageStore(defaults: defaults)
         self.defaults = defaults
         self.store = store
         self.options = options
         self.rules = rules
         self.presets = presets
+        self.profiles = profiles
+        self.lookStore = lookStore
+        self.languageStore = languageStore
         self.values = store.allValues
         self.gestureModifier = options.gestureModifier
         self.shortcut = options.resolvedShortcut
@@ -40,6 +54,10 @@ final class FileePreferences: ObservableObject {
         self.overwriteConfirmed = rules.overwriteConfirmed
         self.trashOriginalConfirmed = rules.trashOriginalConfirmed
         self.presetList = presets.presets
+        self.profileList = profiles.profiles
+        self.activeProfileID = profiles.activeProfileID
+        self.look = lookStore.look
+        self.language = languageStore.selected
     }
 
     func isOn(_ toggle: ConversionToggle) -> Bool {
@@ -113,6 +131,267 @@ final class FileePreferences: ObservableObject {
         trashOriginalConfirmed = rules.trashOriginalConfirmed
         presetErrors = []
         dataMessage = nil
+        lookStore.resetToDefaults()
+        look = lookStore.look
+        languageStore.resetToDefaults()
+        language = nil
+        profiles.reload()
+        profileList = profiles.profiles
+        activeProfileID = profiles.effectiveActiveProfileID(customProfilesEnabled: isKeyOn("ui.customProfiles"))
+        profileErrors = []
+        NotificationCenter.default.post(name: .conversionDonutLookChanged, object: nil)
+        NotificationCenter.default.post(name: .conversionLanguageChanged, object: nil)
+    }
+
+    // MARK: Donut profiles
+
+    /// Profiles shown by the settings list. Built-ins are read-only when
+    /// custom profiles are off and custom profiles stay on disk.
+    var visibleProfiles: [DonutProfile] {
+        profiles.effectiveProfiles(customProfilesEnabled: isKeyOn("ui.customProfiles"))
+    }
+
+    func isProfileActive(_ id: String) -> Bool {
+        isKeyOn("ui.customProfiles") && id == activeProfileID
+    }
+
+    private func publishProfiles() {
+        profileList = profiles.profiles
+        activeProfileID = profiles.effectiveActiveProfileID(customProfilesEnabled: isKeyOn("ui.customProfiles"))
+        NotificationCenter.default.post(name: .conversionDonutProfilesChanged, object: nil)
+    }
+
+    private func requireCustomProfiles() -> [String]? {
+        isKeyOn("ui.customProfiles") ? nil : ["Turn on Custom donut profiles to edit profiles."]
+    }
+
+    /// Switches the active profile. Returns validation errors when refused.
+    @discardableResult
+    func setActiveProfile(_ id: String) -> [String] {
+        if let error = requireCustomProfiles() {
+            profileErrors = error
+            return error
+        }
+        let errors = profiles.setActive(id)
+        profileErrors = errors
+        if errors.isEmpty { publishProfiles() }
+        return errors
+    }
+
+    @discardableResult
+    func addProfile(_ profile: DonutProfile) -> [String] {
+        if let error = requireCustomProfiles() {
+            profileErrors = error
+            return error
+        }
+        let errors = profiles.add(profile)
+        profileErrors = errors
+        if errors.isEmpty { publishProfiles() }
+        return errors
+    }
+
+    @discardableResult
+    func saveProfile(_ profile: DonutProfile) -> [String] {
+        if let error = requireCustomProfiles() {
+            profileErrors = error
+            return error
+        }
+        let errors = profiles.save(profile)
+        profileErrors = errors
+        if errors.isEmpty { publishProfiles() }
+        return errors
+    }
+
+    @discardableResult
+    func deleteProfile(id: String) -> [String] {
+        if let error = requireCustomProfiles() {
+            profileErrors = error
+            return error
+        }
+        let errors = profiles.remove(id: id)
+        profileErrors = errors
+        if errors.isEmpty { publishProfiles() }
+        return errors
+    }
+
+    @discardableResult
+    func setProfileEnabled(_ isEnabled: Bool, id: String) -> [String] {
+        if let error = requireCustomProfiles() {
+            profileErrors = error
+            return error
+        }
+        let errors = profiles.setEnabled(isEnabled, forProfileID: id)
+        profileErrors = errors
+        if errors.isEmpty { publishProfiles() }
+        return errors
+    }
+
+    @discardableResult
+    func moveProfileSlot(profileID: String, from index: Int, to target: Int) -> [String] {
+        guard let profile = profiles.profile(id: profileID) else { return ["Profile not found."] }
+        guard profile.slots.indices.contains(index) else { return ["Slot position is out of range."] }
+        var copy = profile
+        let errors = DonutProfileEditing.moveSlot(id: copy.slots[index].id, toIndex: target, in: &copy)
+        guard errors.isEmpty else {
+            profileErrors = errors
+            return errors
+        }
+        return saveProfile(copy)
+    }
+
+    @discardableResult
+    func moveProfileMember(profileID: String, slotID: String, from index: Int, to target: Int) -> [String] {
+        guard let profile = profiles.profile(id: profileID),
+              let slot = profile.slots.first(where: { $0.id == slotID }),
+              slot.members.indices.contains(index) else { return ["Group member position is out of range."] }
+        var copy = profile
+        let errors = DonutProfileEditing.moveMember(formatID: slot.members[index].formatID, inGroupWithID: slotID, toIndex: target, in: &copy)
+        guard errors.isEmpty else {
+            profileErrors = errors
+            return errors
+        }
+        return saveProfile(copy)
+    }
+
+    @discardableResult
+    func addFormatToProfile(profileID: String, formatID: String, slotID: String? = nil) -> [String] {
+        guard let profile = profiles.profile(id: profileID) else { return ["Profile not found."] }
+        var copy = profile
+        let errors: [String]
+        if let slotID {
+            errors = DonutProfileEditing.addMember(formatID, toGroupWithID: slotID, in: &copy)
+        } else {
+            errors = DonutProfileEditing.addFormat(formatID, to: &copy)
+        }
+        guard errors.isEmpty else {
+            profileErrors = errors
+            NotificationCenter.default.post(name: .conversionDonutProfilesChanged, object: nil)
+            return errors
+        }
+        return saveProfile(copy)
+    }
+
+    @discardableResult
+    func addGroupToProfile(profileID: String) -> [String] {
+        guard let profile = profiles.profile(id: profileID) else { return ["Profile not found."] }
+        var copy = profile
+        let errors = DonutProfileEditing.addGroup(to: &copy)
+        guard errors.isEmpty else {
+            profileErrors = errors
+            return errors
+        }
+        return saveProfile(copy)
+    }
+
+    @discardableResult
+    func removeSlotFromProfile(profileID: String, slotID: String) -> [String] {
+        guard let profile = profiles.profile(id: profileID) else { return ["Profile not found."] }
+        var copy = profile
+        let errors = DonutProfileEditing.removeSlot(id: slotID, from: &copy)
+        guard errors.isEmpty else {
+            profileErrors = errors
+            return errors
+        }
+        return saveProfile(copy)
+    }
+
+    @discardableResult
+    func removeMemberFromProfile(profileID: String, slotID: String, formatID: String) -> [String] {
+        guard let profile = profiles.profile(id: profileID) else { return ["Profile not found."] }
+        var copy = profile
+        let errors = DonutProfileEditing.removeMember(formatID: formatID, fromGroupWithID: slotID, in: &copy)
+        guard errors.isEmpty else {
+            profileErrors = errors
+            return errors
+        }
+        return saveProfile(copy)
+    }
+
+    func resetProfiles() {
+        profiles.resetToDefaults()
+        profileErrors = []
+        publishProfiles()
+    }
+
+    /// The live preview uses the same builder and look as the real donut.
+    func previewSlots(for profile: DonutProfile) -> [DonutSlot] {
+        DonutBuilder.previewSlots(for: profile, groupsEnabled: isKeyOn("ui.groups"))
+    }
+
+    func previewSnapshot(for profile: DonutProfile) -> DonutPreviewSnapshot {
+        DonutPreviewSnapshot(
+            slots: previewSlots(for: profile),
+            look: effectiveLook,
+            isRightToLeft: effectiveLanguage.isRightToLeft,
+            language: effectiveLanguage,
+            groupsEnabled: isKeyOn("ui.groups")
+        )
+    }
+
+    // MARK: Donut look
+
+    var effectiveLook: DonutLookSettings {
+        isKeyOn("ui.appearance") ? look : .defaultValue
+    }
+
+    var effectiveLanguage: ConversionLanguage {
+        guard isKeyOn("ui.localization") else { return .english }
+        return language ?? languageStore.resolved()
+    }
+
+    private func setLook(_ newValue: DonutLookSettings) {
+        look = lookStore.save(newValue)
+        NotificationCenter.default.post(name: .conversionDonutLookChanged, object: nil)
+    }
+
+    func setRingThickness(_ value: Double) {
+        var copy = look
+        copy.ringThickness = value
+        setLook(copy)
+    }
+
+    func setSlotGap(_ value: Double) {
+        var copy = look
+        copy.slotGap = value
+        setLook(copy)
+    }
+
+    func setLabelSize(_ value: Double) {
+        var copy = look
+        copy.labelSize = value
+        setLook(copy)
+    }
+
+    func setCentreSize(_ value: Double) {
+        var copy = look
+        copy.centreSize = value
+        setLook(copy)
+    }
+
+    func setShowsLabels(_ value: Bool) {
+        var copy = look
+        copy.showsLabels = value
+        setLook(copy)
+    }
+
+    func setTheme(_ value: DonutThemeMode) {
+        var copy = look
+        copy.theme = value
+        setLook(copy)
+    }
+
+    func resetLook() {
+        lookStore.resetToDefaults()
+        look = lookStore.look
+        NotificationCenter.default.post(name: .conversionDonutLookChanged, object: nil)
+    }
+
+    // MARK: Donut language
+
+    func setLanguage(_ newValue: ConversionLanguage?) {
+        languageStore.selected = newValue
+        language = languageStore.selected
+        NotificationCenter.default.post(name: .conversionLanguageChanged, object: nil)
     }
 
     // MARK: Output rule
@@ -270,7 +549,22 @@ final class FileePreferences: ObservableObject {
         presets.reload()
         presetList = presets.presets
         presetErrors = []
+        profiles.reload()
+        profileList = profiles.profiles
+        activeProfileID = profiles.effectiveActiveProfileID(customProfilesEnabled: isKeyOn("ui.customProfiles"))
+        profileErrors = []
+        look = lookStore.look
+        language = languageStore.selected
     }
+}
+
+/// Snapshot of the editor preview, shared by the preview view and the audit.
+struct DonutPreviewSnapshot: Equatable {
+    let slots: [DonutSlot]
+    let look: DonutLookSettings
+    let isRightToLeft: Bool
+    let language: ConversionLanguage
+    let groupsEnabled: Bool
 }
 
 @MainActor
@@ -297,6 +591,7 @@ struct FileeSettingsView: View {
             .padding(.vertical, 10)
             Divider()
             List {
+                ConversionDonutSettingsSection(preferences: preferences)
                 ConversionRuleSettingsSections(preferences: preferences)
                 ConversionPresetSettingsSection(preferences: preferences)
                 ConversionDataSettingsSection(preferences: preferences)

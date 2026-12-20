@@ -116,6 +116,10 @@ public enum ConversionString: String, CaseIterable, Sendable {
     case selectFilesToConvert = "selectFilesToConvert"
     case noSupportedConversions = "noSupportedConversions"
     case convertToEllipsis = "convertToEllipsis"
+    case conversionsWindow = "conversionsWindow"
+    case conversionActions = "conversionActions"
+    case noConversionsYet = "noConversionsYet"
+    case emptyConversionsHint = "emptyConversionsHint"
     case a11yHub = "a11yHub"
     case a11yOutside = "a11yOutside"
     case a11yGroup = "a11yGroup"
@@ -161,6 +165,10 @@ public enum ConversionString: String, CaseIterable, Sendable {
         case .selectFilesToConvert: return "Select Files to Convert"
         case .noSupportedConversions: return "No Supported Conversions"
         case .convertToEllipsis: return "Convert to…"
+        case .conversionsWindow: return "Conversions"
+        case .conversionActions: return "Conversion actions"
+        case .noConversionsYet: return "No Conversions Yet"
+        case .emptyConversionsHint: return "Right-click a file and choose Convert to… to change its format. Progress and results appear here."
         case .a11yHub: return "Conversion hub. Move onto a format to choose."
         case .a11yOutside: return "Outside formats. Release to cancel."
         case .a11yGroup: return "{title} group, {count} formats. Pause to open."
@@ -585,6 +593,18 @@ public enum ConversionLocalization {
             "ja": "変換…",
             "fa": "تبدیل به…",
             "es": "Convertir a…",
+        ],
+        "conversionsWindow": [
+            "en": "Conversions",
+        ],
+        "conversionActions": [
+            "en": "Conversion actions",
+        ],
+        "noConversionsYet": [
+            "en": "No Conversions Yet",
+        ],
+        "emptyConversionsHint": [
+            "en": "Right-click a file and choose Convert to… to change its format. Progress and results appear here.",
         ],
         "a11yHub": [
             "en": "Conversion hub. Move onto a format to choose.",

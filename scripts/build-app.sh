@@ -44,6 +44,16 @@ if [[ -f "$ROOT/Packaging/AppIcon.icns" ]]; then
     cp "$ROOT/Packaging/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
 fi
 
+# String Catalog for the donut and Conversions windows.
+if [[ -f "$ROOT/Sources/AsterCore/Resources/Localizable.xcstrings" ]]; then
+    cp "$ROOT/Sources/AsterCore/Resources/Localizable.xcstrings" "$CONTENTS/Resources/Localizable.xcstrings"
+fi
+for bundle in "$BIN_DIR"/*.bundle; do
+    if [[ -d "$bundle" ]]; then
+        cp -R "$bundle" "$CONTENTS/Resources/"
+    fi
+done
+
 # Ad-hoc signing lets the app run on the Mac that built it. For distribution,
 # set CODE_SIGN_IDENTITY to a Developer ID Application identity.
 # scripts/build-dmg.sh packages the app as a DMG and adds optional notarization.

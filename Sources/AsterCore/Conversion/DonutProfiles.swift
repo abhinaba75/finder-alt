@@ -1,5 +1,11 @@
 import Foundation
 
+public extension Notification.Name {
+    static let conversionDonutProfilesChanged = Notification.Name("aster.conversion.donutProfilesChanged")
+    static let conversionDonutLookChanged = Notification.Name("aster.conversion.donutLookChanged")
+    static let conversionLanguageChanged = Notification.Name("aster.conversion.languageChanged")
+}
+
 /// SF Symbols that Aster already uses. Profile icons are picked from this
 /// list so the donut stays inside the app's existing icon set.
 public enum DonutProfileSymbols {
