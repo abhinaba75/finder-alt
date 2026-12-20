@@ -102,6 +102,15 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         browser.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         browser.onRenameKey = { [weak self] in self?.beginRenameSelection() }
         browser.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        browser.onConversionMouseDown = { [weak self] event, items in
+            self?.handleColumnConversionMouseDown(event, items: items) ?? false
+        }
+        browser.onConversionMouseDragged = { [weak self] event in
+            self?.handleConversionDrag(event) ?? false
+        }
+        browser.onConversionMouseUp = { [weak self] event in
+            self?.handleConversionEnd(event) ?? false
+        }
         browser.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
         browser.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
         browser.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
@@ -133,6 +142,15 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         gallery.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         gallery.onRenameKey = { [weak self] in self?.beginRenameSelection() }
         gallery.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        gallery.onConversionMouseDown = { [weak self] event, pressed, selected in
+            self?.handleGalleryConversionMouseDown(event, pressed: pressed, selected: selected) ?? false
+        }
+        gallery.onConversionMouseDragged = { [weak self] event in
+            self?.handleConversionDrag(event) ?? false
+        }
+        gallery.onConversionMouseUp = { [weak self] event in
+            self?.handleConversionEnd(event) ?? false
+        }
         gallery.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
         gallery.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
         gallery.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
@@ -163,6 +181,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private var iconPendingCollapseID: FileItem.ID?
     private var iconDragStarted = false
     private var iconDragActive = false
+    private var conversionPendingCollapseID: FileItem.ID?
 
     private var cancellables = Set<AnyCancellable>()
     private var isSyncingSelection = false
@@ -529,6 +548,15 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         listTable.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
         listTable.onEscapeKey = { [weak self] in self?.deselectAll() }
         listTable.onMouseDown = { [weak self] in self?.activate() }
+        listTable.onConversionMouseDown = { [weak self] event in
+            self?.handleListConversionMouseDown(event) ?? false
+        }
+        listTable.onConversionMouseDragged = { [weak self] event in
+            self?.handleConversionDrag(event) ?? false
+        }
+        listTable.onConversionMouseUp = { [weak self] event in
+            self?.handleConversionEnd(event) ?? false
+        }
         listTable.onMenu = { [weak self] event in
             guard let self else { return nil }
             let point = self.listTable.convert(event.locationInWindow, from: nil)
@@ -3114,6 +3142,15 @@ extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDe
                 self?.iconDragStarted = false
                 self?.iconPressedItemID = nil
             }
+            fileCell.onConversionMouseDown = { [weak self] event in
+                self?.handleIconConversionMouseDown(indexPath: indexPath, event: event) ?? false
+            }
+            fileCell.onConversionMouseDragged = { [weak self] event in
+                self?.handleConversionDrag(event) ?? false
+            }
+            fileCell.onConversionMouseUp = { [weak self] event in
+                self?.handleConversionEnd(event) ?? false
+            }
         }
         return cell
     }
@@ -3541,5 +3578,143 @@ final class PaneEmptyStateView: NSView {
 
     @objc private func actionClicked() {
         onAction?()
+    }
+}
+
+// MARK: - Conversion donut gesture
+
+extension FilePaneViewController {
+    private func conversionScreenPoint(for event: NSEvent) -> NSPoint {
+        if let window = event.window ?? view.window {
+            return window.convertPoint(toScreen: event.locationInWindow)
+        }
+        return NSEvent.mouseLocation
+    }
+
+    private func isOptionOnly(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return flags.contains(.option) && !flags.contains(.command) && !flags.contains(.shift)
+    }
+
+    private func beginConversionGesture(at screenPoint: NSPoint, sources: [URL]) -> Bool {
+        activate()
+        return context.conversion.beginDonutGesture(sources: sources, atScreenPoint: screenPoint, modifierHeld: true)
+    }
+
+    func handleListConversionMouseDown(_ event: NSEvent) -> Bool {
+        guard let window = view.window, isOptionOnly(event) else { return false }
+        let point = listTable.convert(event.locationInWindow, from: nil)
+        let row = listTable.row(at: point)
+        guard row >= 0, row < model.items.count else { return false }
+        let item = model.items[row]
+        let alreadySelected = model.selectedIDs.contains(item.id)
+        let sources: [URL]
+        if alreadySelected {
+            sources = model.selectedItems.map(\.url)
+            conversionPendingCollapseID = model.selectedIDs.count > 1 ? item.id : nil
+        } else {
+            conversionPendingCollapseID = nil
+            model.selectedIDs = [item.id]
+            sources = [item.url]
+        }
+        window.makeFirstResponder(listTable)
+        guard beginConversionGesture(at: conversionScreenPoint(for: event), sources: sources) else { return false }
+        return true
+    }
+
+    func handleIconConversionMouseDown(indexPath: IndexPath, event: NSEvent) -> Bool {
+        guard let window = view.window, isOptionOnly(event), indexPath.item < model.items.count else { return false }
+        let item = model.items[indexPath.item]
+        activate()
+        window.makeFirstResponder(iconCollection)
+        let alreadySelected = model.selectedIDs.contains(item.id)
+        if !alreadySelected {
+            model.selectedIDs = [item.id]
+            iconAnchorID = item.id
+            conversionPendingCollapseID = nil
+        } else {
+            conversionPendingCollapseID = model.selectedIDs.count > 1 ? item.id : nil
+        }
+        let sources = iconDraggedItems(forPressedID: item.id).map(\.url)
+        guard beginConversionGesture(at: conversionScreenPoint(for: event), sources: sources) else { return false }
+        iconPressedItemID = item.id
+        iconMouseDownPoint = event.locationInWindow
+        iconDragStarted = false
+        iconDragActive = false
+        iconPendingCollapseID = nil
+        return true
+    }
+
+    func handleColumnConversionMouseDown(_ event: NSEvent, items: [FileItem]) -> Bool {
+        guard let window = view.window, let first = items.first else { return false }
+        window.makeFirstResponder(columnBrowser)
+        conversionPendingCollapseID = items.count > 1 ? first.id : nil
+        return beginConversionGesture(at: conversionScreenPoint(for: event), sources: items.map(\.url))
+    }
+
+    func handleGalleryConversionMouseDown(_ event: NSEvent, pressed: FileItem, selected: [FileItem]) -> Bool {
+        guard let window = view.window else { return false }
+        window.makeFirstResponder(galleryView)
+        conversionPendingCollapseID = selected.count > 1 ? pressed.id : nil
+        let sources = selected.isEmpty ? [pressed.url] : selected.map(\.url)
+        return beginConversionGesture(at: conversionScreenPoint(for: event), sources: sources)
+    }
+
+    func handleConversionDrag(_ event: NSEvent) -> Bool {
+        guard context.conversion.isDonutGestureActive else { return false }
+        context.conversion.updateDonutGesture(atScreenPoint: conversionScreenPoint(for: event))
+        return true
+    }
+
+    func handleConversionEnd(_ event: NSEvent) -> Bool {
+        guard context.conversion.isDonutGestureActive else {
+            conversionPendingCollapseID = nil
+            auditClearIconDragState()
+            return false
+        }
+        let outcome = context.conversion.endDonutGesture(
+            atScreenPoint: conversionScreenPoint(for: event),
+            modifierHeld: event.modifierFlags.contains(.option)
+        )
+        finishConversionGesture(outcome)
+        auditClearIconDragState()
+        return true
+    }
+
+    private func finishConversionGesture(_ outcome: ConversionGestureOutcome) {
+        if case .click = outcome, let pending = conversionPendingCollapseID,
+           model.selectedIDs.count > 1, model.selectedIDs.contains(pending) {
+            model.selectedIDs = [pending]
+            if model.viewMode == .icons { iconAnchorID = pending }
+        }
+        conversionPendingCollapseID = nil
+    }
+
+    /// Opens the donut for the current selection from the keyboard command.
+    func openConversionDonut() {
+        guard view.window != nil else { return }
+        activate()
+        let sources = model.selectedItems.map(\.url)
+        guard !sources.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let anchorWindow = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let screen = view.window?.convertPoint(toScreen: anchorWindow) ?? NSEvent.mouseLocation
+        if !context.conversion.openDonutKeyboard(sources: sources, anchorScreenPoint: screen) {
+            NSSound.beep()
+        }
+    }
+
+    func auditConversionAnchorPoint() -> NSPoint? {
+        guard let window = view.window else { return nil }
+        let anchorWindow = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        return window.convertPoint(toScreen: anchorWindow)
+    }
+
+    func auditResetConversionGesture() {
+        context.conversion.cancelDonutGesture(.cancelled)
+        conversionPendingCollapseID = nil
+        auditClearIconDragState()
     }
 }

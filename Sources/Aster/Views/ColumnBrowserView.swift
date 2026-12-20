@@ -13,6 +13,9 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
     var onRenameKey: (() -> Void)?
     var onQuickLookKey: (() -> Void)?
     var onInteract: (() -> Void)?
+    var onConversionMouseDown: ((NSEvent, [FileItem]) -> Bool)?
+    var onConversionMouseDragged: ((NSEvent) -> Bool)?
+    var onConversionMouseUp: ((NSEvent) -> Bool)?
     var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
     var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
     var onDropExit: (() -> Void)?
@@ -220,6 +223,24 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
             return self.onContextMenu?(selected.first, event)
         }
         column.onMouseDown = { [weak self] in self?.onInteract?() }
+        column.onConversionMouseDown = { [weak self, weak column] event in
+            guard let self, let column, isFinal else { return false }
+            let point = column.convert(event.locationInWindow, from: nil)
+            let row = column.row(at: point)
+            guard row >= 0, row < column.items.count else { return false }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags.contains(.option), !flags.contains(.command), !flags.contains(.shift) else { return false }
+            if !column.selectedRowIndexes.contains(row) {
+                column.select(rows: IndexSet(integer: row), notify: true)
+            }
+            return self.onConversionMouseDown?(event, column.selectedItems) ?? false
+        }
+        column.onConversionMouseDragged = { [weak self] event in
+            self?.onConversionMouseDragged?(event) ?? false
+        }
+        column.onConversionMouseUp = { [weak self] event in
+            self?.onConversionMouseUp?(event) ?? false
+        }
     }
 
     /// Returns the folder row under a window point, if any. Used for drop
@@ -409,6 +430,9 @@ final class ColumnTableView: NSTableView {
     var onRenameKey: (() -> Void)?
     var onQuickLookKey: (() -> Void)?
     var onMouseDown: (() -> Void)?
+    var onConversionMouseDown: ((NSEvent) -> Bool)?
+    var onConversionMouseDragged: ((NSEvent) -> Bool)?
+    var onConversionMouseUp: ((NSEvent) -> Bool)?
     var isProgrammaticSelection = false
 
     var selectedItems: [FileItem] {
@@ -438,11 +462,22 @@ final class ColumnTableView: NSTableView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if onConversionMouseDown?(event) == true { return }
         onMouseDown?()
         super.mouseDown(with: event)
         if event.clickCount == 2 {
             onDoubleClick?(selectedItems)
         }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if onConversionMouseDragged?(event) == true { return }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if onConversionMouseUp?(event) == true { return }
+        super.mouseUp(with: event)
     }
 
     override func keyDown(with event: NSEvent) {

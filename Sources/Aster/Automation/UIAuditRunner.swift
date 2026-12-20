@@ -218,6 +218,9 @@ final class UIAuditRunner {
         writeAuditSnapshot("ui-audit-pre-eject.json")
         await runEjectChecks()
         auditStage("eject checks done")
+        auditStage("conversion donut")
+        await runConversionAudit()
+        auditStage("conversion donut done")
 
         context.favorites.remove(id: favoriteDir.standardizedFileURL.path)
         workspace.auditSetSidebar(width: 320, collapsed: false)
@@ -353,6 +356,225 @@ final class UIAuditRunner {
             await settle(0.08)
         }
         return nil
+    }
+
+    // MARK: - Conversion donut audit
+
+    /// Drives the Option-drag donut through the same conversion center
+    /// methods the AppKit mouse and key handlers call. The harness cannot send
+    /// synthetic NSEvents, so these rows cover the donut open, angle
+    /// highlight, group dwell, keyboard commands, commit to the queue,
+    /// progress face, reveal, cancel and both switches.
+    private func runConversionAudit() async {
+        guard let right, let workspace else { return }
+        let center = context.conversion
+        let settings = center.settings
+        let pngURL = sourceDir.appendingPathComponent("donut-audit.png")
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: pngURL, options: .atomic)
+        }
+        workspace.auditSelectPane(right)
+        _ = await navigate(right, to: sourceDir)
+        guard let itemID = await waitForItem(in: right, url: pngURL),
+              let anchor = right.auditConversionAnchorPoint() else {
+            addRow(
+                "donut.open.list",
+                view: "donut",
+                action: "Option-drag a PNG selection in the list",
+                expected: "Donut visible with Images group and PDF",
+                observed: "PNG fixture or pane anchor missing",
+                passed: false,
+                proof: "conversion-audit"
+            )
+            return
+        }
+        right.auditSetSelection([itemID])
+        await settle(0.2)
+        let base = ProcessInfo.processInfo.systemUptime
+        let baselineJobIDs = Set(center.jobs.map(\.id))
+
+        // 1. Mouse gesture: opens on drag threshold and follows cursor angle.
+        let started = center.beginDonutGesture(sources: [pngURL], atScreenPoint: anchor, modifierHeld: true)
+        center.updateDonutGesture(atScreenPoint: NSPoint(x: anchor.x + 36, y: anchor.y + 20), timestamp: base)
+        let opened = center.donutAuditSnapshot
+        let openOK = started && opened.visible && opened.face == "actions"
+            && opened.slots.contains("Images") && opened.slots.contains("PDF")
+        addRow(
+            "donut.open.list",
+            view: "donut",
+            action: "Option-drag a PNG selection in the list",
+            expected: "Donut visible, actions face, Images group and PDF slots",
+            observed: "started=\(started) visible=\(opened.visible) face=\(opened.face) slots=\(opened.slots)",
+            passed: openOK,
+            proof: "conversion-audit"
+        )
+
+        center.auditMoveDonutCursor(angle: 150, radiusFraction: 0.7, timestamp: base + 0.05)
+        let pdfHighlight = center.donutAuditSnapshot.highlighted
+        center.auditMoveDonutCursor(angle: 0, radiusFraction: 0.7, timestamp: base + 1.0)
+        center.auditMoveDonutCursor(angle: 0, radiusFraction: 0.7, timestamp: base + 1.2)
+        let groupHighlight = center.donutAuditSnapshot.highlighted
+        center.auditMoveDonutToSubSlice(groupIndex: 0, memberIndex: 1, timestamp: base + 1.3)
+        let memberHighlight = center.donutAuditSnapshot.highlighted
+        let highlightOK = pdfHighlight == "PDF"
+            && groupHighlight.contains("Images group")
+            && memberHighlight == "HEIC, Images group"
+        addRow(
+            "donut.highlight.follow",
+            view: "donut",
+            action: "Move cursor angle and dwell on the Images group",
+            expected: "PDF at 150 degrees, Images group at 0 degrees after dwell, HEIC in the sub-ring",
+            observed: "pdf=\(pdfHighlight) group=\(groupHighlight) member=\(memberHighlight)",
+            passed: highlightOK,
+            proof: "conversion-audit"
+        )
+
+        let escapeConsumed = center.handleDonutKey(.escape)
+        let afterEscape = center.donutAuditSnapshot
+        let escapeOK = escapeConsumed && !afterEscape.visible
+            && center.jobs.filter { !baselineJobIDs.contains($0.id) }.isEmpty
+        addRow(
+            "donut.cancel.escape",
+            view: "donut",
+            action: "Press Escape while the mouse donut is open",
+            expected: "Donut closes and no job is queued",
+            observed: "consumed=\(escapeConsumed) visible=\(afterEscape.visible) newJobs=\(center.jobs.count - baselineJobIDs.count)",
+            passed: escapeOK,
+            proof: "conversion-audit"
+        )
+        right.auditResetConversionGesture()
+
+        // 2. Keyboard command: opens with a group member highlighted, arrows move.
+        let kbOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let firstHighlight = center.donutAuditSnapshot.highlighted
+        _ = center.handleDonutKey(.right)
+        let rightHighlight = center.donutAuditSnapshot.highlighted
+        _ = center.handleDonutKey(.left)
+        let backHighlight = center.donutAuditSnapshot.highlighted
+        let kbSnap = center.donutAuditSnapshot
+        let kbOK = kbOpened && kbSnap.visible && kbSnap.face == "actions"
+            && firstHighlight == "JPEG, Images group"
+            && rightHighlight == "HEIC, Images group"
+            && backHighlight == "JPEG, Images group"
+        addRow(
+            "donut.keyboard.open",
+            view: "donut",
+            action: "Open donut with the keyboard command and press arrows",
+            expected: "Actions face, JPEG highlighted first, arrows move to HEIC and back",
+            observed: "opened=\(kbOpened) visible=\(kbSnap.visible) first=\(firstHighlight) right=\(rightHighlight) back=\(backHighlight)",
+            passed: kbOK,
+            proof: "conversion-audit"
+        )
+
+        // 3. Return commits into the queue and the progress face appears; Tab flips.
+        let beforeCommit = center.jobs.count
+        let returnConsumed = center.handleDonutKey(.returnKey)
+        await settle(0.15)
+        let committed = center.donutAuditSnapshot
+        let tabToActions = center.handleDonutKey(.tab)
+        let actionsFace = center.donutAuditSnapshot.face
+        let tabToProgress = center.handleDonutKey(.tab)
+        let progressFace = center.donutAuditSnapshot.face
+        let commitOK = kbOK && returnConsumed && committed.face == "progress"
+            && committed.jobCount == 1 && center.jobs.count == beforeCommit + 1
+            && tabToActions && actionsFace == "actions"
+            && tabToProgress && progressFace == "progress"
+        addRow(
+            "donut.commit",
+            view: "donut",
+            action: "Press Return on JPEG, then Tab to flip faces",
+            expected: "Job queued, progress face shown, Tab flips actions and progress",
+            observed: "consumed=\(returnConsumed) face=\(committed.face) tracked=\(committed.jobCount) jobs=\(center.jobs.count - beforeCommit) actions=\(actionsFace) progress=\(progressFace)",
+            passed: commitOK,
+            proof: "conversion-audit"
+        )
+
+        // 4. Progress ring completes, then Return reveals and closes.
+        let succeeded = await waitFor(20) { center.donutAuditSnapshot.progressPhase == "succeeded" }
+        let successSnap = center.donutAuditSnapshot
+        var revealOK = false
+        if succeeded {
+            let revealKey = center.handleDonutKey(.returnKey)
+            await settle(0.25)
+            let afterReveal = center.donutAuditSnapshot
+            revealOK = successSnap.visible && successSnap.face == "progress" && revealKey && !afterReveal.visible
+        } else {
+            center.cancelDonutProgress()
+            await settle(1.8)
+        }
+        addRow(
+            "donut.progress.reveal",
+            view: "donut",
+            action: "Wait for the progress ring to finish and press Return",
+            expected: "Progress phase succeeded, Reveal runs and the ring closes",
+            observed: "phase=\(successSnap.progressPhase ?? "none") visible=\(successSnap.visible) ok=\(revealOK)",
+            passed: revealOK,
+            proof: "conversion-audit"
+        )
+
+        // 5. Cancel on the progress face stops the job and closes the ring.
+        let cancelOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let cancelCommitted = cancelOpened ? center.handleDonutKey(.returnKey) : false
+        await settle(0.15)
+        let runningSnap = center.donutAuditSnapshot
+        center.cancelDonutProgress()
+        await settle(1.9)
+        let cancelledSnap = center.donutAuditSnapshot
+        let newJobs = center.jobs.filter { !baselineJobIDs.contains($0.id) }
+        let settled = newJobs.allSatisfy { $0.state != .running && $0.state != .queued }
+        let cancelOK = cancelCommitted && runningSnap.face == "progress" && settled && !cancelledSnap.visible
+        addRow(
+            "donut.progress.cancel",
+            view: "donut",
+            action: "Commit and use Cancel on the progress face",
+            expected: "Progress face shows, Cancel stops the job, ring closes",
+            observed: "committed=\(cancelCommitted) face=\(runningSnap.face) settled=\(settled) visible=\(cancelledSnap.visible)",
+            passed: cancelOK,
+            proof: "conversion-audit"
+        )
+        right.auditResetConversionGesture()
+
+        // 6. entry.dragGesture off: no mouse or keyboard donut.
+        settings.set(false, forKey: "entry.dragGesture")
+        let dragOffBegin = center.beginDonutGesture(sources: [pngURL], atScreenPoint: anchor, modifierHeld: true)
+        let dragOffKeyboard = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let dragOffSnap = center.donutAuditSnapshot
+        let dragOffOK = !dragOffBegin && !dragOffKeyboard && !dragOffSnap.visible
+        addRow(
+            "donut.switch.dragGestureOff",
+            view: "donut",
+            action: "Turn entry.dragGesture off and try mouse and keyboard open",
+            expected: "No donut appears",
+            observed: "mouse=\(dragOffBegin) keyboard=\(dragOffKeyboard) visible=\(dragOffSnap.visible)",
+            passed: dragOffOK,
+            proof: "conversion-audit"
+        )
+        settings.set(true, forKey: "entry.dragGesture")
+
+        // 7. ui.progressRing off: commit queues the job without a progress face.
+        let jobsBeforeOff = center.jobs.count
+        settings.set(false, forKey: "ui.progressRing")
+        let offOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let offCommitted = offOpened ? center.handleDonutKey(.returnKey) : false
+        await settle(0.25)
+        let offSnap = center.donutAuditSnapshot
+        let offOK = offOpened && offCommitted && !offSnap.visible
+            && offSnap.progressPhase == nil && center.jobs.count == jobsBeforeOff + 1
+        addRow(
+            "donut.switch.progressRingOff",
+            view: "donut",
+            action: "Turn ui.progressRing off and commit from the donut",
+            expected: "Job queued and no progress ring drawn",
+            observed: "opened=\(offOpened) committed=\(offCommitted) visible=\(offSnap.visible) phase=\(offSnap.progressPhase ?? "none") jobs=\(center.jobs.count - jobsBeforeOff)",
+            passed: offOK,
+            proof: "conversion-audit"
+        )
+        settings.set(true, forKey: "ui.progressRing")
+        for job in center.jobs.dropFirst(jobsBeforeOff) where job.state == .queued || job.state == .running {
+            center.cancel(job)
+        }
+        await settle(0.4)
     }
 
     private func describeScreen(_ screen: NSScreen?) -> String {

@@ -792,6 +792,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         activePane.compressSelection()
     }
 
+    @objc func convertSelection(_ sender: Any?) {
+        activePane.openConversionDonut()
+    }
+
     @objc func moveSelectionToTrash(_ sender: Any?) {
         activePane.moveSelectionToTrash()
     }
@@ -996,6 +1000,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return selectionCount > 0
         case #selector(compressSelection(_:)):
             return selectionCount > 0 && !model.isVirtual
+        case #selector(convertSelection(_:)):
+            guard selectionCount > 0,
+                  let plan = context.conversion.donutPlan(for: model.selectedItems.map(\.url)) else { return false }
+            return plan.isEnabled
         case #selector(moveSelectionToTrash(_:)), #selector(deleteSelectionImmediately(_:)),
              #selector(getInfoSelection(_:)), #selector(revealSelectionInFinder(_:)):
             return selectionCount > 0

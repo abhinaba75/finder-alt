@@ -328,6 +328,19 @@ final class DonutGeometryTests: XCTestCase {
         XCTAssertEqual(DonutBuilder.slots(for: noTargets!).count, 0)
     }
 
+    func testGroupsSwitchFlattensSubRing() {
+        let plan = ConversionMenuPlan(sources: [URL(fileURLWithPath: "/tmp/a.png")], targets: [
+            ConversionTargetOption(formatID: "jpeg", title: "JPEG", familyKey: nil),
+            ConversionTargetOption(formatID: "heic", title: "HEIC", familyKey: nil),
+            ConversionTargetOption(formatID: "pdf", title: "PDF", familyKey: nil)
+        ])
+        let slots = DonutBuilder.slots(for: plan, groupsEnabled: false)
+        XCTAssertEqual(slots.map(\.title), ["JPEG", "HEIC", "PDF"])
+        XCTAssertFalse(slots.contains(where: \.isGroup))
+        XCTAssertEqual(DonutBuilder.formatID(for: DonutSelection(slotIndex: 1), in: slots), "heic")
+        XCTAssertEqual(DonutBuilder.formatID(for: DonutSelection(slotIndex: 2), in: slots), "pdf")
+    }
+
     func testShortLabels() {
         XCTAssertEqual(ConversionSupport.shortLabel(forFormatID: "jpeg"), "JPEG")
         XCTAssertEqual(ConversionSupport.shortLabel(forFormatID: "webp"), "WebP")

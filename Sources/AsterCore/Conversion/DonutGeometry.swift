@@ -314,13 +314,13 @@ public enum DonutBuilder {
         }
     }
 
-    public static func slots(for plan: ConversionMenuPlan) -> [DonutSlot] {
+    public static func slots(for plan: ConversionMenuPlan, groupsEnabled: Bool = true) -> [DonutSlot] {
         var result: [DonutSlot] = []
         var groupIndexByID: [String: Int] = [:]
         for target in plan.targets {
             guard let format = FileFormatCatalogue.format(forID: target.formatID) else { continue }
             let label = ConversionSupport.shortLabel(forFormatID: format.id)
-            if let group = group(for: format.category) {
+            if let group = groupsEnabled ? group(for: format.category) : nil {
                 if let index = groupIndexByID[group.id] {
                     var existing = result[index]
                     guard existing.members.count < maxGroupMembers else { continue }
