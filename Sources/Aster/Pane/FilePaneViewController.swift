@@ -182,6 +182,10 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private var renderedItems: [FileItem] = []
     private var renderedMode: PaneViewMode?
     private var renderedLocationKey = ""
+    // What the (possibly hidden) list table currently holds. Switching view
+    // modes reuses those rows when the folder and items did not change.
+    private var renderedListRevision = -1
+    private var renderedListLocationKey = ""
 
     private struct RefreshFlags: OptionSet {
         let rawValue: Int
@@ -809,29 +813,35 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
         switch model.viewMode {
         case .list:
-            if modeChanged || locationChanged || diff.requiresReload || (diff.isEmpty && metadataChanged) {
-                let reloadToken = PerformanceProbe.shared.beginPhase("ReloadTable", detail: "\(model.items.count) rows")
-                listTable.reloadData()
-                PerformanceProbe.shared.endPhase(reloadToken)
-            } else if diff.canApplyIncrementally {
-                let reloadToken = PerformanceProbe.shared.beginPhase("ReloadTable", detail: "incremental")
-                listTable.beginUpdates()
-                if !diff.removedOldIndexes.isEmpty {
-                    listTable.removeRows(at: IndexSet(diff.removedOldIndexes), withAnimation: [])
+            let listStale = renderedListLocationKey != newLocationKey
+                || renderedListRevision != model.itemsRevision
+            if listStale {
+                if modeChanged || locationChanged || diff.requiresReload || (diff.isEmpty && metadataChanged) {
+                    let reloadToken = PerformanceProbe.shared.beginPhase("ReloadTable", detail: "\(model.items.count) rows")
+                    listTable.reloadData()
+                    PerformanceProbe.shared.endPhase(reloadToken)
+                } else if diff.canApplyIncrementally {
+                    let reloadToken = PerformanceProbe.shared.beginPhase("ReloadTable", detail: "incremental")
+                    listTable.beginUpdates()
+                    if !diff.removedOldIndexes.isEmpty {
+                        listTable.removeRows(at: IndexSet(diff.removedOldIndexes), withAnimation: [])
+                    }
+                    if !diff.insertedNewIndexes.isEmpty {
+                        listTable.insertRows(at: IndexSet(diff.insertedNewIndexes), withAnimation: [])
+                    }
+                    listTable.endUpdates()
+                    PerformanceProbe.shared.endPhase(reloadToken)
                 }
-                if !diff.insertedNewIndexes.isEmpty {
-                    listTable.insertRows(at: IndexSet(diff.insertedNewIndexes), withAnimation: [])
-                }
-                listTable.endUpdates()
-                PerformanceProbe.shared.endPhase(reloadToken)
             }
             fitListColumns()
-            if locationChanged {
+            if locationChanged || renderedListLocationKey != newLocationKey {
                 listScroll.contentView.scroll(to: .zero)
                 listScroll.reflectScrolledClipView(listScroll.contentView)
             } else {
                 scheduleListColumnFit()
             }
+            renderedListRevision = model.itemsRevision
+            renderedListLocationKey = newLocationKey
         case .icons:
             ensureIconView()
             if modeChanged || locationChanged || diff.requiresReload || (diff.isEmpty && metadataChanged) {
@@ -3008,10 +3018,6 @@ extension FilePaneViewController: NSTableViewDataSource, NSTableViewDelegate {
 
     private func textCell(_ tableView: NSTableView) -> TextCellView {
         (tableView.makeView(withIdentifier: TextCellView.identifier, owner: nil) as? TextCellView) ?? TextCellView(frame: .zero)
-    }
-
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        28
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {

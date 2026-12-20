@@ -455,39 +455,19 @@ final class NameCellView: NSTableCellView {
         super.init(frame: frameRect)
         identifier = Self.identifier
 
-        icon.translatesAutoresizingMaskIntoConstraints = false
         icon.imageScaling = .scaleProportionallyUpOrDown
 
-        label.translatesAutoresizingMaskIntoConstraints = false
         label.lineBreakMode = .byTruncatingMiddle
         label.drawsBackground = false
         label.isBordered = false
         label.isEditable = false
         label.isSelectable = false
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        dots.translatesAutoresizingMaskIntoConstraints = false
-        dots.setContentCompressionResistancePriority(.required, for: .horizontal)
-        dots.setContentHuggingPriority(.required, for: .horizontal)
 
         addSubview(icon)
         addSubview(label)
         addSubview(dots)
         self.imageView = icon
         self.textField = label
-
-        NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 20),
-            icon.heightAnchor.constraint(equalToConstant: 20),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: dots.leadingAnchor, constant: -6),
-            dots.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            dots.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dots.widthAnchor.constraint(lessThanOrEqualToConstant: 55),
-        ])
     }
 
     required init?(coder: NSCoder) {
@@ -500,6 +480,41 @@ final class NameCellView: NSTableCellView {
         label.toolTip = item.name
         dots.tags = tags
         dots.isHidden = tags.isEmpty
+        needsLayout = true
+    }
+
+    /// Frames are computed directly. Auto Layout constraints for every reused
+    /// cell cost tens of milliseconds on a Retina display when a list appears.
+    override func layout() {
+        super.layout()
+        let bounds = self.bounds
+        let height = bounds.height
+        let iconSize: CGFloat = 20
+        icon.frame = NSRect(
+            x: 4,
+            y: ((height - iconSize) / 2).rounded(),
+            width: iconSize,
+            height: iconSize
+        )
+        let dotsSize = dots.isHidden ? .zero : dots.intrinsicContentSize
+        let dotsWidth = min(55, max(0, dotsSize.width))
+        let dotsHeight = min(12, max(10, dotsSize.height))
+        let dotsX = max(icon.frame.maxX, bounds.width - 8 - dotsWidth)
+        dots.frame = NSRect(
+            x: dotsX,
+            y: ((height - dotsHeight) / 2).rounded(),
+            width: dotsWidth,
+            height: dotsHeight
+        )
+        let labelX = icon.frame.maxX + 7
+        let labelRight = dots.isHidden ? bounds.width - 8 : dotsX - 6
+        let labelHeight = min(height, ceil(label.intrinsicContentSize.height))
+        label.frame = NSRect(
+            x: labelX,
+            y: ((height - labelHeight) / 2).rounded(),
+            width: max(0, labelRight - labelX),
+            height: labelHeight
+        )
     }
 }
 
@@ -510,17 +525,11 @@ final class TextCellView: NSTableCellView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         identifier = Self.identifier
-        label.translatesAutoresizingMaskIntoConstraints = false
         label.lineBreakMode = .byTruncatingMiddle
         label.textColor = .secondaryLabelColor
         label.font = .systemFont(ofSize: 12)
         addSubview(label)
         textField = label
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
     }
 
     required init?(coder: NSCoder) {
@@ -531,6 +540,19 @@ final class TextCellView: NSTableCellView {
         label.stringValue = text
         label.alignment = alignment
         label.textColor = tint
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let bounds = self.bounds
+        let height = min(bounds.height, ceil(label.intrinsicContentSize.height))
+        label.frame = NSRect(
+            x: 4,
+            y: ((bounds.height - height) / 2).rounded(),
+            width: max(0, bounds.width - 8),
+            height: height
+        )
     }
 }
 
@@ -542,21 +564,10 @@ final class TagsCellView: NSTableCellView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         identifier = Self.identifier
-        dots.translatesAutoresizingMaskIntoConstraints = false
-        label.translatesAutoresizingMaskIntoConstraints = false
         label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
         addSubview(dots)
         addSubview(label)
-        NSLayoutConstraint.activate([
-            dots.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            dots.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dots.widthAnchor.constraint(lessThanOrEqualToConstant: 55),
-            dots.heightAnchor.constraint(equalToConstant: 12),
-            label.leadingAnchor.constraint(equalTo: dots.trailingAnchor, constant: 6),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
     }
 
     required init?(coder: NSCoder) {
@@ -569,6 +580,29 @@ final class TagsCellView: NSTableCellView {
         let names = tags.map { TagPalette.cleanName($0) }.joined(separator: ", ")
         label.stringValue = names
         label.isHidden = names.isEmpty
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let bounds = self.bounds
+        let dotsSize = dots.isHidden ? .zero : dots.intrinsicContentSize
+        let dotsWidth = min(55, max(0, dotsSize.width))
+        let dotsHeight = min(12, max(10, bounds.height))
+        dots.frame = NSRect(
+            x: 4,
+            y: ((bounds.height - dotsHeight) / 2).rounded(),
+            width: dotsWidth,
+            height: dotsHeight
+        )
+        let labelX = dots.isHidden ? 4 : dots.frame.maxX + 6
+        let labelHeight = min(bounds.height, ceil(label.intrinsicContentSize.height))
+        label.frame = NSRect(
+            x: labelX,
+            y: ((bounds.height - labelHeight) / 2).rounded(),
+            width: max(0, bounds.width - labelX - 4),
+            height: labelHeight
+        )
     }
 }
 

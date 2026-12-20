@@ -27,7 +27,12 @@ enum PaneLoadState: Equatable {
 @MainActor
 final class PaneModel: ObservableObject {
     @Published private(set) var currentURL: URL
-    @Published private(set) var items: [FileItem] = []
+    @Published private(set) var items: [FileItem] = [] {
+        didSet { itemsRevision &+= 1 }
+    }
+    /// Bumped whenever the visible items change, so a hidden view can tell
+    /// whether its rows are still current without comparing every item.
+    private(set) var itemsRevision = 0
     @Published private(set) var state: PaneLoadState = .idle
     @Published var selectedIDs: Set<FileItem.ID> = []
     @Published var viewMode: PaneViewMode = .list

@@ -46,6 +46,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var lastChromeTitle = ""
     private var lastViewMode: PaneViewMode?
     private var lastSortMenuKey = ""
+    private var toolbarInstalled = false
+    private var toolbarInstallScheduled = false
 
     init(initialURL: URL, coordinator: AppCoordinator) {
         self.context = coordinator.context
@@ -95,10 +97,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             self?.syncChrome()
         }
 
-        PerformanceProbe.shared.measure("TabToolbar") {
-            setupToolbar()
-            window.toolbarStyle = .unified
-        }
+        scheduleToolbarInstall()
         PerformanceProbe.shared.measure("TabBind") {
             bindActivePane()
         }
@@ -233,6 +232,31 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     // MARK: Toolbar
+
+    /// Creating the toolbar and its unified titlebar layout is the most
+    /// expensive part of opening a window. Install it on a later run loop turn
+    /// so the new window shows its content first.
+    private func scheduleToolbarInstall() {
+        guard !toolbarInstalled, !toolbarInstallScheduled else { return }
+        toolbarInstallScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+            self?.installToolbarIfNeeded()
+        }
+    }
+
+    private func installToolbarIfNeeded() {
+        toolbarInstallScheduled = false
+        guard !toolbarInstalled, let window else { return }
+        toolbarInstalled = true
+        PerformanceProbe.shared.measure("TabToolbar") {
+            setupToolbar()
+            window.toolbarStyle = .unified
+        }
+        // The chrome pass in init ran before the toolbar items existed.
+        lastViewMode = nil
+        lastSortMenuKey = ""
+        syncChrome()
+    }
 
     private func setupToolbar() {
         let toolbar = NSToolbar(identifier: NSToolbar.Identifier("Aster.MainToolbar"))
