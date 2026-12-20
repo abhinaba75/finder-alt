@@ -19,14 +19,16 @@ CONTENTS="$APP_BUNDLE/Contents"
 
 HELPER_PRODUCT="AsterConvert"
 echo "Building $PRODUCT ($CONFIGURATION)..."
-swift build -c "$CONFIGURATION" --product "$PRODUCT"
-swift build -c "$CONFIGURATION" --product "$HELPER_PRODUCT"
-# Build the CLI in its own scratch path: on a case-insensitive volume the
-# "aster" product would otherwise share the output path of the "Aster" app.
+# Use separate scratch paths for the app and the CLI: on a case-insensitive
+# volume the "aster" product would otherwise share the output path of the
+# "Aster" app, and test builds would share its build folder.
+APP_SCRATCH="$ROOT/.build/app"
+swift build -c "$CONFIGURATION" --scratch-path "$APP_SCRATCH" --product "$PRODUCT"
+swift build -c "$CONFIGURATION" --scratch-path "$APP_SCRATCH" --product "$HELPER_PRODUCT"
 CLI_PRODUCT="aster"
 CLI_SCRATCH="$ROOT/.build/cli"
 swift build -c "$CONFIGURATION" --product "$CLI_PRODUCT" --scratch-path "$CLI_SCRATCH"
-BIN_DIR="$(swift build -c "$CONFIGURATION" --show-bin-path)"
+BIN_DIR="$(swift build -c "$CONFIGURATION" --scratch-path "$APP_SCRATCH" --show-bin-path)"
 CLI_BIN_DIR="$(swift build -c "$CONFIGURATION" --scratch-path "$CLI_SCRATCH" --show-bin-path)"
 BIN="$BIN_DIR/$PRODUCT"
 if [[ ! -x "$BIN" ]]; then

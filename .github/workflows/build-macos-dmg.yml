@@ -30,6 +30,7 @@ jobs:
 
       - name: Run core tests
         run: |
+          rm -rf .build
           swift build --product AsterConvert
           swift test
 
