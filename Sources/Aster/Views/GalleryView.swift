@@ -203,7 +203,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
 
     override func layout() {
         super.layout()
-        guard bounds.width > 0 else { return }
+        guard !isHiddenOrHasHiddenAncestor, bounds.width > 0 else { return }
         if abs(bounds.width - lastLayoutSize.width) > 0.5 || abs(bounds.height - lastLayoutSize.height) > 0.5 {
             applyResponsiveLayout()
         }
@@ -253,6 +253,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         defer { PerformanceProbe.shared.endPhase(phase) }
         let folderChanged = lastConfiguredURL?.standardizedFileURL != currentURL.standardizedFileURL
             || lastConfiguredURL == nil
+        let indexPhase = PerformanceProbe.shared.beginPhase("GalleryIndex", detail: "\(items.count) items")
         let newIDs = items.map(\.id)
         let sameItems = !folderChanged && newIDs == lastItemIDs && items.count == self.items.count
         let listChanged = !sameItems
@@ -266,16 +267,40 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
             }
             indexByID = indexes
             lastItemIDs = newIDs
+        }
+        PerformanceProbe.shared.endPhase(indexPhase)
+        lastConfiguredURL = currentURL
+        if listChanged {
+            let reloadPhase = PerformanceProbe.shared.beginPhase("GalleryReload", detail: "\(items.count) items")
             filmstripCollection.reloadData()
             updateFilmstripFrame()
+            PerformanceProbe.shared.endPhase(reloadPhase)
         }
-        lastConfiguredURL = currentURL
         if folderChanged {
             filmstripScroll.contentView.scroll(to: .zero)
             filmstripScroll.reflectScrolledClipView(filmstripScroll.contentView)
         }
         applySelectionToTiles()
         updatePreview()
+    }
+
+    /// Releases filmstrip state while another view mode is showing. This keeps
+    /// a hidden 10,000 item collection from participating in window layout.
+    func clearHiddenState() {
+        guard !items.isEmpty else { return }
+        previewTask?.cancel()
+        previewTask = nil
+        previewGeneration += 1
+        items = []
+        selectedIDs = []
+        indexByID = [:]
+        lastItemIDs = []
+        lastConfiguredURL = nil
+        filmstripCollection.reloadData()
+        let clip = filmstripScroll.contentView.bounds
+        filmstripCollection.frame = NSRect(x: 0, y: 0, width: max(1, clip.width), height: max(98, clip.height))
+        filmstripLayout.invalidateLayout()
+        filmstripCollection.needsLayout = true
     }
 
     func updateSelection(_ ids: Set<FileItem.ID>) {
@@ -525,7 +550,8 @@ final class GalleryFilmstripLayout: NSCollectionViewLayout {
     }
 
     private func ensureGeometry() {
-        if needsPrepare { refreshGeometry() }
+        refreshGeometry()
+        needsPrepare = false
     }
 
     override var collectionViewContentSize: NSSize {

@@ -73,6 +73,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }()
     private let iconScroll = NSScrollView()
     private let iconCollection = FileCollectionView()
+    private var iconViewConfigured = false
     private var columnBrowserBuilt = false
     private var galleryViewBuilt = false
     private lazy var columnBrowser: ColumnBrowserView = {
@@ -237,6 +238,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             scheduleListColumnFit()
         }
         if model.viewMode == .icons {
+            ensureIconView()
             updateCollectionFrame()
         }
         if abs(view.bounds.width - lastHeaderWidth) > 0.5 {
@@ -312,6 +314,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     // MARK: Interface
 
     private func buildInterface() {
+        let phase = PerformanceProbe.shared.beginPhase("PaneBuild", detail: paneTitle)
+        defer { PerformanceProbe.shared.endPhase(phase) }
         activeBar.translatesAutoresizingMaskIntoConstraints = false
         activeBar.wantsLayer = true
         activeBar.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
@@ -419,7 +423,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         rootView.addSubview(contentView)
 
         buildListScroll()
-        buildIconScroll()
 
         overlayView.translatesAutoresizingMaskIntoConstraints = false
         overlayView.onAction = { [weak self] in self?.overlayActionTriggered() }
@@ -547,7 +550,11 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         pin(listScroll)
     }
 
-    private func buildIconScroll() {
+    private func ensureIconView() {
+        guard !iconViewConfigured else { return }
+        iconViewConfigured = true
+        let phase = PerformanceProbe.shared.beginPhase("PaneIconViewBuild", detail: paneTitle)
+        defer { PerformanceProbe.shared.endPhase(phase) }
         iconScroll.scrollerStyle = .overlay
         let layout = AdaptiveIconFlowLayout()
         layout.applyMetrics(forWidth: 300, height: 300)
@@ -601,7 +608,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         iconScroll.drawsBackground = false
         iconScroll.borderType = .noBorder
         iconScroll.documentView = iconCollection
-        contentView.addSubview(iconScroll)
+        contentView.addSubview(iconScroll, positioned: .below, relativeTo: overlayView)
         pin(iconScroll)
     }
 
@@ -822,6 +829,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                 scheduleListColumnFit()
             }
         case .icons:
+            ensureIconView()
             if modeChanged || locationChanged || diff.requiresReload || (diff.isEmpty && metadataChanged) {
                 iconCollection.reloadData()
             } else if diff.canApplyIncrementally {
@@ -872,8 +880,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         let phase = PerformanceProbe.shared.beginPhase("ViewModeSwitch", detail: model.viewMode.rawValue)
         defer { PerformanceProbe.shared.endPhase(phase) }
         if model.viewMode == .list { fitListColumns() }
+        if model.viewMode == .icons { ensureIconView() }
         listScroll.isHidden = model.viewMode != .list
-        iconScroll.isHidden = model.viewMode != .icons
+        if iconViewConfigured { iconScroll.isHidden = model.viewMode != .icons }
         if model.viewMode == .columns, !columnBrowserBuilt {
             columnBrowserBuilt = true
             _ = columnBrowser
@@ -883,7 +892,14 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             _ = galleryView
         }
         if columnBrowserBuilt { columnBrowser.isHidden = model.viewMode != .columns }
-        if galleryViewBuilt { galleryView.isHidden = model.viewMode != .gallery }
+        if galleryViewBuilt {
+            galleryView.isHidden = model.viewMode != .gallery
+            if model.viewMode == .gallery {
+                galleryView.needsLayout = true
+            } else {
+                galleryView.clearHiddenState()
+            }
+        }
         if reload {
             reloadItemsUI()
         } else {
@@ -1257,7 +1273,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     private func updateCollectionFrame() {
-        guard isViewLoaded, iconScroll.contentSize.width > 1 else { return }
+        guard isViewLoaded, iconViewConfigured, iconScroll.contentSize.width > 1 else { return }
         let phase = PerformanceProbe.shared.beginPhase("PaneLayout", detail: "collection")
         defer { PerformanceProbe.shared.endPhase(phase) }
         let availableWidth = iconScroll.contentSize.width
@@ -1307,6 +1323,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                 }
             }
         case .icons:
+            ensureIconView()
             var indexPaths = Set<IndexPath>()
             for id in model.selectedIDs {
                 if let index = model.index(for: id) {
@@ -2903,7 +2920,7 @@ extension FilePaneViewController {
                 }
             }
         }
-        if model.viewMode == .icons {
+        if model.viewMode == .icons, iconViewConfigured {
             if iconCollection.frame.width > iconScroll.contentSize.width + 1.5 {
                 problems.append("icon collection width \(Int(iconCollection.frame.width)) exceeds scroll content \(Int(iconScroll.contentSize.width))")
             }

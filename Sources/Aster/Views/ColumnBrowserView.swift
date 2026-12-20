@@ -108,37 +108,41 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
         let ancestors = Self.ancestorFolders(of: folder)
         let commonPrefix = zip(columnFolders, ancestors).prefix { $0 == $1 }.count
-        let canReuse = commonPrefix == columnFolders.count && ancestors.count >= columnFolders.count
-        if !canReuse {
-            removeAllColumns()
-            columnFolders = ancestors
-            for (index, ancestor) in ancestors.enumerated() {
-                let isFinal = index == ancestors.count - 1
-                let built = makeColumn(isFinal: isFinal, folder: ancestor)
-                columns.append(built.column)
-                stack.addArrangedSubview(built.scroll)
-                built.scroll.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
+        let keep = min(commonPrefix, columns.count, ancestors.count, columnFolders.count)
+        if keep < columns.count {
+            for column in columns[keep...] {
+                let view = column.enclosingScrollView ?? column
+                stack.removeArrangedSubview(view)
+                view.removeFromSuperview()
             }
-        } else {
-            // Ancestors are unchanged; only append columns deeper than before.
-            for index in columnFolders.count..<ancestors.count {
-                let isFinal = index == ancestors.count - 1
-                let built = makeColumn(isFinal: isFinal, folder: ancestors[index])
-                columns.append(built.column)
-                stack.addArrangedSubview(built.scroll)
-                built.scroll.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
-            }
-            columnFolders = ancestors
-            // The previous final column becomes an ancestor column.
-            if ancestors.count > 1, columns.count >= 2 {
-                let promoted = columns[columns.count - 2]
-                promoted.allowsMultipleSelection = false
-                configureColumnHandlers(promoted, isFinal: false, folder: ancestors[ancestors.count - 2])
+            columns.removeSubrange(keep...)
+        }
+        if keep > 0, keep - 1 < columns.count, keep - 1 < ancestors.count {
+            let wasFinalColumn = keep == columnFolders.count
+            let lastKeptIsFinal = keep == ancestors.count
+            if wasFinalColumn {
+                configureColumnHandlers(
+                    columns[keep - 1],
+                    isFinal: lastKeptIsFinal,
+                    folder: ancestors[keep - 1]
+                )
             }
         }
+        var index = keep
+        while index < ancestors.count {
+            let isFinal = index == ancestors.count - 1
+            let built = makeColumn(isFinal: isFinal, folder: ancestors[index])
+            columns.append(built.column)
+            stack.addArrangedSubview(built.scroll)
+            built.scroll.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
+            index += 1
+        }
+        columnFolders = ancestors
 
         guard let finalColumn = columns.last else { return }
-        finalColumn.allowsMultipleSelection = true
+        if let finalIndex = columns.firstIndex(where: { $0 === finalColumn }), finalIndex < ancestors.count {
+            configureColumnHandlers(finalColumn, isFinal: true, folder: ancestors[finalIndex])
+        }
         finalColumn.items = items
         finalColumn.loadedFolder = folder
         finalColumn.select(ids: selectedIDs, notify: false)
@@ -390,13 +394,21 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
 /// Table used inside one column of the column browser.
 final class ColumnTableView: NSTableView {
     var loadedFolder: URL?
+    private var indexByID: [FileItem.ID: Int] = [:]
     var items: [FileItem] = [] {
         didSet {
             let same = oldValue.count == items.count && zip(oldValue, items).allSatisfy { old, new in
                 old.id == new.id && old.name == new.name && old.size == new.size
                     && old.isDirectory == new.isDirectory && old.modificationDate == new.modificationDate
             }
-            if !same { reloadData() }
+            if !same {
+                indexByID.removeAll(keepingCapacity: true)
+                indexByID.reserveCapacity(items.count)
+                for (index, item) in items.enumerated() {
+                    indexByID[item.id] = index
+                }
+                reloadData()
+            }
         }
     }
     var onSelect: (([FileItem]) -> Void)?
@@ -413,8 +425,16 @@ final class ColumnTableView: NSTableView {
     }
 
     func select(ids: Set<FileItem.ID>, notify: Bool) {
-        let indexes = IndexSet(items.indices.filter { ids.contains(items[$0].id) })
-        select(rows: indexes, notify: notify)
+        var indexes = IndexSet()
+        for id in ids {
+            if let index = indexByID[id] { indexes.insert(index) }
+        }
+        if indexes != selectedRowIndexes {
+            select(rows: indexes, notify: false)
+        }
+        if notify {
+            onSelect?(selectedItems)
+        }
     }
 
     func select(rows: IndexSet, notify: Bool) {
