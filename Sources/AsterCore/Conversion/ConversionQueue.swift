@@ -1,5 +1,34 @@
 import Foundation
 
+/// Extra options for one queued job: explicit output path, quality, a joined
+/// source list and what to do with the original after success.
+public struct ConversionEnqueueOptions {
+    public var outputURL: URL?
+    public var overwrite: Bool
+    public var quality: Double?
+    public var mergeSources: [URL]
+    public var mergeOrder: ConversionMergeOrder?
+    /// Called after success for single-file jobs. A throw keeps both files
+    /// and records a notice on the job.
+    public var trashOriginal: ((URL) throws -> Void)?
+
+    public init(
+        outputURL: URL? = nil,
+        overwrite: Bool = false,
+        quality: Double? = nil,
+        mergeSources: [URL] = [],
+        mergeOrder: ConversionMergeOrder? = nil,
+        trashOriginal: ((URL) throws -> Void)? = nil
+    ) {
+        self.outputURL = outputURL
+        self.overwrite = overwrite
+        self.quality = quality
+        self.mergeSources = mergeSources
+        self.mergeOrder = mergeOrder
+        self.trashOriginal = trashOriginal
+    }
+}
+
 /// Runs conversion jobs through a helper transport with a concurrency limit.
 /// Jobs start in the order they were added. Progress, completion and errors
 /// are reported per job. Callbacks may arrive on a background thread.
@@ -10,6 +39,7 @@ public final class ConversionQueue {
     private var storage: [ConversionJob] = []
     private var pendingIDs: [String] = []
     private var runningIDs: Set<String> = []
+    private var jobOptions: [String: ConversionEnqueueOptions] = [:]
 
     /// Called whenever a job is added, starts, reports progress or finishes.
     public var onChange: (([ConversionJob]) -> Void)?
@@ -34,9 +64,26 @@ public final class ConversionQueue {
         return storage
     }
 
-    /// Adds one job and starts it when a slot is free.
+    /// Adds one plain conversion job next to its source.
     @discardableResult
     public func enqueue(source: URL, target: FileFormat) -> ConversionJob {
+        if let job = enqueue(sources: [source], target: target, options: ConversionEnqueueOptions()) {
+            return job
+        }
+        fatalError("Could not enqueue a conversion job")
+    }
+
+    /// Adds one job. When `options.mergeSources` has several files the job
+    /// joins them into one output; `sources` is used for plain jobs.
+    @discardableResult
+    public func enqueue(
+        sources: [URL],
+        target: FileFormat,
+        options: ConversionEnqueueOptions = ConversionEnqueueOptions()
+    ) -> ConversionJob? {
+        let merged = options.mergeSources.count > 1 ? options.mergeSources : []
+        let allSources = merged.isEmpty ? sources : merged
+        guard let first = allSources.first else { return nil }
         let extensionName = ConversionSupport.outputExtension(forFormatID: target.id)
             ?? target.extensions.first
             ?? "out"
@@ -44,16 +91,29 @@ public final class ConversionQueue {
 
         lock.lock()
         let reserved = Set(storage.map { $0.outputURL.standardizedFileURL.path })
-        let output = ConversionOutputNaming.outputURL(for: source, targetExtension: extensionName, reserved: reserved)
+        let output: URL
+        if let explicit = options.outputURL {
+            output = explicit
+        } else {
+            output = ConversionOutputNaming.outputURL(
+                for: first,
+                targetExtension: extensionName,
+                reserved: reserved,
+                fileExists: options.overwrite ? { _ in false } : { FileManager.default.fileExists(atPath: $0) }
+            )
+        }
         let job = ConversionJob(
             id: id,
-            sourceURL: source,
+            sourceURL: first,
             targetFormatID: target.id,
             targetName: target.name,
-            outputURL: output
+            outputURL: output,
+            batchSources: merged,
+            batchOrder: merged.isEmpty ? nil : options.mergeOrder
         )
         storage.append(job)
         pendingIDs.append(id)
+        jobOptions[id] = options
         let snapshot = storage
         let handler = onChange
         lock.unlock()
@@ -79,6 +139,7 @@ public final class ConversionQueue {
             pendingIDs.removeAll { $0 == id }
             storage[index].state = .cancelled
             storage[index].isCancelling = false
+            jobOptions[id] = nil
             finished = storage[index]
             changed = true
         case .running:
@@ -118,7 +179,11 @@ public final class ConversionQueue {
     public func clearFinished() {
         lock.lock()
         let before = storage.count
+        let finishedIDs = storage.filter { !$0.state.isActive }.map(\.id)
         storage.removeAll { !$0.state.isActive }
+        for id in finishedIDs {
+            jobOptions[id] = nil
+        }
         let changed = storage.count != before
         let snapshot = storage
         let handler = onChange
@@ -139,6 +204,7 @@ public final class ConversionQueue {
             storage[index].state = .failed
             storage[index].error = reason
             storage[index].errorCode = ConversionErrorCode.cancelled.rawValue
+            jobOptions[id] = nil
             finished.append(storage[index])
         }
         let snapshot = storage
@@ -157,7 +223,7 @@ public final class ConversionQueue {
 
     private func startPendingJobs() {
         lock.lock()
-        var jobsToStart: [ConversionJob] = []
+        var jobsToStart: [(ConversionJob, ConversionHelperRequest)] = []
         while runningIDs.count < maxConcurrentJobs, !pendingIDs.isEmpty {
             let id = pendingIDs.removeFirst()
             guard let index = storage.firstIndex(where: { $0.id == id }),
@@ -166,8 +232,31 @@ public final class ConversionQueue {
             storage[index].fraction = 0
             storage[index].error = nil
             storage[index].errorCode = nil
+            storage[index].notice = nil
             runningIDs.insert(id)
-            jobsToStart.append(storage[index])
+            let job = storage[index]
+            let options = jobOptions[id]
+            let request: ConversionHelperRequest
+            if let merge = options?.mergeSources, merge.count > 1 {
+                request = ConversionHelperRequest(
+                    type: .merge,
+                    id: job.id,
+                    sources: merge.map(\.path),
+                    target: job.targetFormatID,
+                    output: job.outputURL.path,
+                    quality: options?.quality
+                )
+            } else {
+                request = ConversionHelperRequest(
+                    type: .convert,
+                    id: job.id,
+                    source: job.sourceURL.path,
+                    target: job.targetFormatID,
+                    output: job.outputURL.path,
+                    quality: options?.quality
+                )
+            }
+            jobsToStart.append((job, request))
         }
         let snapshot = storage
         let changeHandler = onChange
@@ -175,14 +264,7 @@ public final class ConversionQueue {
 
         guard !jobsToStart.isEmpty else { return }
         changeHandler?(snapshot)
-        for job in jobsToStart {
-            let request = ConversionHelperRequest(
-                type: .convert,
-                id: job.id,
-                source: job.sourceURL.path,
-                target: job.targetFormatID,
-                output: job.outputURL.path
-            )
+        for (job, request) in jobsToStart {
             do {
                 try transport.send(request)
             } catch {
@@ -237,8 +319,17 @@ public final class ConversionQueue {
             storage[index].isCancelling = false
             storage[index].error = error
             storage[index].errorCode = errorCode
+            let options = jobOptions[event.id]
+            jobOptions[event.id] = nil
             if state == .succeeded {
                 storage[index].fraction = 1
+                if let trash = options?.trashOriginal, (options?.mergeSources.count ?? 0) <= 1 {
+                    do {
+                        try trash(storage[index].sourceURL)
+                    } catch {
+                        storage[index].notice = "Conversion finished, but the original could not be moved to Trash. Both files are kept."
+                    }
+                }
             }
             let finished = storage[index]
             let snapshot = storage
@@ -262,6 +353,7 @@ public final class ConversionQueue {
         }
         runningIDs.remove(id)
         pendingIDs.removeAll { $0 == id }
+        jobOptions[id] = nil
         storage[index].state = state
         storage[index].isCancelling = false
         storage[index].error = error
@@ -289,6 +381,7 @@ public final class ConversionQueue {
             storage[index].isCancelling = false
             storage[index].error = message
             storage[index].errorCode = ConversionErrorCode.helper.rawValue
+            jobOptions[id] = nil
             failed.append(storage[index])
         }
         let snapshot = storage

@@ -24,6 +24,11 @@ public struct ConversionJob: Identifiable, Equatable, Sendable {
     public var error: String?
     public var errorCode: String?
     public var isCancelling: Bool
+    /// Extra notice shown with a finished job, such as a Trash failure.
+    public var notice: String?
+    /// Sources in merge order when this job joins several files into one.
+    public var batchSources: [URL]
+    public var batchOrder: ConversionMergeOrder?
 
     public init(
         id: String,
@@ -35,7 +40,10 @@ public struct ConversionJob: Identifiable, Equatable, Sendable {
         fraction: Double = 0,
         error: String? = nil,
         errorCode: String? = nil,
-        isCancelling: Bool = false
+        isCancelling: Bool = false,
+        notice: String? = nil,
+        batchSources: [URL] = [],
+        batchOrder: ConversionMergeOrder? = nil
     ) {
         self.id = id
         self.sourceURL = sourceURL
@@ -47,9 +55,32 @@ public struct ConversionJob: Identifiable, Equatable, Sendable {
         self.error = error
         self.errorCode = errorCode
         self.isCancelling = isCancelling
+        self.notice = notice
+        self.batchSources = batchSources
+        self.batchOrder = batchOrder
     }
 
     public var sourceName: String { sourceURL.lastPathComponent }
+
+    public var isBatch: Bool { batchSources.count > 1 }
+
+    /// Job title shown in the Conversions window and history.
+    public var displayName: String {
+        if isBatch {
+            return "\(batchSources.count) files → \(targetLabel)"
+        }
+        return "\(sourceName) → \(targetLabel)"
+    }
+
+    /// Sources in merge order for the Conversions window.
+    public var mergeOrderNames: [String] {
+        batchSources.map(\.lastPathComponent)
+    }
+
+    public var mergeOrderText: String {
+        guard isBatch else { return "" }
+        return mergeOrderNames.joined(separator: " → ")
+    }
 
     public var targetLabel: String {
         outputURL.pathExtension.uppercased()

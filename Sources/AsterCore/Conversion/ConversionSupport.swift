@@ -163,11 +163,14 @@ public struct ConversionTargetOption: Equatable, Hashable, Sendable {
     public let title: String
     /// Family switch that must be on for this target.
     public let familyKey: String?
+    /// Set when this target comes from a named preset.
+    public let presetID: String?
 
-    public init(formatID: String, title: String, familyKey: String?) {
+    public init(formatID: String, title: String, familyKey: String?, presetID: String? = nil) {
         self.formatID = formatID
         self.title = title
         self.familyKey = familyKey
+        self.presetID = presetID
     }
 }
 
@@ -190,19 +193,31 @@ public enum ConversionMenuBuilder {
     /// Returns `nil` when the master switch or the context menu switch is off,
     /// so the entry point disappears. Returns a plan with no targets when
     /// nothing is selected or no target fits the selection.
-    public static func plan(for sources: [URL], isSwitchOn: (String) -> Bool) -> ConversionMenuPlan? {
+    public static func plan(
+        for sources: [URL],
+        presets: [ConversionPreset] = [],
+        isSwitchOn: (String) -> Bool
+    ) -> ConversionMenuPlan? {
         guard isSwitchOn("enabled"), isSwitchOn("entry.contextMenu") else { return nil }
-        return makePlan(for: sources, isSwitchOn: isSwitchOn)
+        return makePlan(for: sources, presets: presets, isSwitchOn: isSwitchOn)
     }
 
     /// Plan for the Option-drag donut. It depends on the master switch and
     /// the family switches, not on the context menu switch.
-    public static func donutPlan(for sources: [URL], isSwitchOn: (String) -> Bool) -> ConversionMenuPlan? {
+    public static func donutPlan(
+        for sources: [URL],
+        presets: [ConversionPreset] = [],
+        isSwitchOn: (String) -> Bool
+    ) -> ConversionMenuPlan? {
         guard isSwitchOn("enabled") else { return nil }
-        return makePlan(for: sources, isSwitchOn: isSwitchOn)
+        return makePlan(for: sources, presets: presets, isSwitchOn: isSwitchOn)
     }
 
-    private static func makePlan(for sources: [URL], isSwitchOn: (String) -> Bool) -> ConversionMenuPlan {
+    private static func makePlan(
+        for sources: [URL],
+        presets: [ConversionPreset],
+        isSwitchOn: (String) -> Bool
+    ) -> ConversionMenuPlan {
         let files = sources.filter { url in
             if url.hasDirectoryPath { return false }
             var isDirectory: ObjCBool = false
@@ -236,6 +251,29 @@ public enum ConversionMenuBuilder {
         for options in perSource.dropFirst() {
             let allowed = Set(options.map(\.formatID))
             common = common.filter { allowed.contains($0.formatID) }
+        }
+
+        // Batch joins: add Join targets that the selection can become one file.
+        if files.count > 1 {
+            let existing = Set(common.map(\.formatID))
+            for join in ConversionBatchJoin.joinTargets(for: files, isSwitchOn: isSwitchOn)
+                where !existing.contains(join.formatID) {
+                common.append(join)
+            }
+        }
+
+        // Named presets for the selection, when custom presets are on.
+        if isSwitchOn("presets.custom") {
+            let existingPresets = Set(common.compactMap(\.presetID))
+            for preset in presets where preset.isValid && !existingPresets.contains(preset.id)
+                && preset.matches(sources: files, isSwitchOn: isSwitchOn) {
+                common.append(ConversionTargetOption(
+                    formatID: preset.targetFormatID,
+                    title: preset.name,
+                    familyKey: FileFormatCatalogue.format(forID: preset.targetFormatID).flatMap { ConversionSupport.familyKey(forTarget: $0) },
+                    presetID: preset.id
+                ))
+            }
         }
         return ConversionMenuPlan(sources: files, targets: common)
     }

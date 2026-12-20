@@ -59,7 +59,8 @@ final class HelperServer {
             let flag = cancelFlags[request.id]
             stateLock.unlock()
             flag?.cancel()
-        case ConversionHelperRequest.Kind.convert.rawValue:
+        case ConversionHelperRequest.Kind.convert.rawValue,
+             ConversionHelperRequest.Kind.merge.rawValue:
             start(request)
         default:
             writer.send(ConversionHelperEvent(
@@ -73,7 +74,16 @@ final class HelperServer {
     }
 
     private func start(_ request: ConversionHelperRequest) {
-        guard let source = request.source, !source.isEmpty,
+        let isMerge = request.type == ConversionHelperRequest.Kind.merge.rawValue
+        let sources: [String]
+        if isMerge {
+            sources = (request.sources ?? []).filter { !$0.isEmpty }
+        } else if let source = request.source, !source.isEmpty {
+            sources = [source]
+        } else {
+            sources = []
+        }
+        guard !sources.isEmpty,
               let target = request.target, !target.isEmpty,
               let output = request.output, !output.isEmpty else {
             writer.send(ConversionHelperEvent(
@@ -92,11 +102,11 @@ final class HelperServer {
         stateLock.unlock()
 
         workerQueue.async { [weak self] in
-            self?.runJob(id: request.id, source: source, target: target, output: output, flag: flag)
+            self?.runJob(id: request.id, sources: sources, target: target, output: output, quality: request.quality, flag: flag)
         }
     }
 
-    private func runJob(id: String, source: String, target: String, output: String, flag: CancelFlag) {
+    private func runJob(id: String, sources: [String], target: String, output: String, quality: Double?, flag: CancelFlag) {
         defer {
             stateLock.lock()
             cancelFlags[id] = nil
@@ -104,15 +114,29 @@ final class HelperServer {
         }
 
         writer.send(ConversionHelperEvent(type: .progress, id: id, fraction: 0, message: "Preparing…"))
-        let result = ConversionEngine.convert(
-            source: URL(fileURLWithPath: source),
-            targetFormatID: target,
-            output: URL(fileURLWithPath: output),
-            progress: { [weak self] fraction, message in
-                self?.writer.send(ConversionHelperEvent(type: .progress, id: id, fraction: fraction, message: message))
-            },
-            isCancelled: { flag.isCancelled }
-        )
+        let result: Result<URL, EngineError>
+        if sources.count > 1 {
+            result = ConversionEngine.merge(
+                sources: sources.map { URL(fileURLWithPath: $0) },
+                targetFormatID: target,
+                output: URL(fileURLWithPath: output),
+                progress: { [weak self] fraction, message in
+                    self?.writer.send(ConversionHelperEvent(type: .progress, id: id, fraction: fraction, message: message))
+                },
+                isCancelled: { flag.isCancelled }
+            )
+        } else {
+            result = ConversionEngine.convert(
+                source: URL(fileURLWithPath: sources[0]),
+                targetFormatID: target,
+                output: URL(fileURLWithPath: output),
+                quality: quality,
+                progress: { [weak self] fraction, message in
+                    self?.writer.send(ConversionHelperEvent(type: .progress, id: id, fraction: fraction, message: message))
+                },
+                isCancelled: { flag.isCancelled }
+            )
+        }
 
         switch result {
         case .success(let url):

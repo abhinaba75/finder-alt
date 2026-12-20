@@ -40,7 +40,7 @@ public struct ConversionHistoryEntry: Codable, Equatable, Sendable, Identifiable
     public init?(job: ConversionJob, timestamp: Date = Date()) {
         guard !job.state.isActive else { return nil }
         self.init(
-            jobName: "\(job.sourceName) → \(job.targetLabel)",
+            jobName: job.displayName,
             sourcePath: job.sourceURL.path,
             targetFormatID: job.targetFormatID,
             targetLabel: job.targetLabel,

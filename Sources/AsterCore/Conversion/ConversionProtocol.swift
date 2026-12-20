@@ -4,21 +4,34 @@ import Foundation
 public struct ConversionHelperRequest: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case convert
+        case merge
         case cancel
     }
 
     public var type: String
     public var id: String
     public var source: String?
+    public var sources: [String]?
     public var target: String?
     public var output: String?
+    public var quality: Double?
 
-    public init(type: Kind, id: String, source: String? = nil, target: String? = nil, output: String? = nil) {
+    public init(
+        type: Kind,
+        id: String,
+        source: String? = nil,
+        sources: [String]? = nil,
+        target: String? = nil,
+        output: String? = nil,
+        quality: Double? = nil
+    ) {
         self.type = type.rawValue
         self.id = id
         self.source = source
+        self.sources = sources
         self.target = target
         self.output = output
+        self.quality = quality
     }
 }
 

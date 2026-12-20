@@ -16,7 +16,9 @@ struct EngineError: Error {
 }
 
 /// Routes one job to the engine for its conversion kind and keeps the output
-/// folder clean when a job fails or is cancelled.
+/// folder clean when a job fails or is cancelled. Jobs write a hidden temp
+/// file first and replace the final output only after success, so an existing
+/// output stays in place when a conversion fails.
 enum ConversionEngine {
     typealias Progress = (Double, String) -> Void
 
@@ -24,6 +26,7 @@ enum ConversionEngine {
         source: URL,
         targetFormatID: String,
         output: URL,
+        quality: Double? = nil,
         progress: @escaping Progress,
         isCancelled: () -> Bool
     ) -> Result<URL, EngineError> {
@@ -42,36 +45,107 @@ enum ConversionEngine {
                 message: "Converting \(detail) to \(targetFormatID) is not supported yet."
             ))
         }
-        let directory = output.deletingLastPathComponent()
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return .failure(EngineError(code: ConversionErrorCode.unwritable.rawValue, message: "The output folder does not exist."))
-        }
 
-        do {
+        return writeAtomically(output: output, progress: progress, isCancelled: isCancelled) { temp in
             switch route.kind {
             case .imageIO:
-                try ImageIOConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
+                try ImageIOConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, quality: quality, progress: progress, isCancelled: isCancelled)
             case .pdfToImage:
-                try PDFConverter.pdfToImage(source: source, targetFormatID: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
+                try PDFConverter.pdfToImage(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .imageToPDF:
-                try PDFConverter.imageToPDF(source: source, output: output, progress: progress, isCancelled: isCancelled)
+                try PDFConverter.imageToPDF(source: source, output: temp, progress: progress, isCancelled: isCancelled)
             case .textCodec:
-                try TextCodec.convert(source: source, targetFormatID: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
+                try TextCodec.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .hwpxToText:
-                try HWPXConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
+                try HWPXConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             }
+        }
+    }
+
+    /// Joins several sources into one output: images to one PDF or multipage
+    /// TIFF, and text files to one text, Markdown or HTML document.
+    static func merge(
+        sources: [URL],
+        targetFormatID: String,
+        output: URL,
+        progress: @escaping Progress,
+        isCancelled: () -> Bool
+    ) -> Result<URL, EngineError> {
+        if isCancelled() { return .failure(.cancelled) }
+        guard let first = sources.first else {
+            return .failure(EngineError(code: ConversionErrorCode.invalid.rawValue, message: "No files were selected to join."))
+        }
+        for source in sources {
+            guard FileManager.default.fileExists(atPath: source.path) else {
+                return .failure(EngineError(code: ConversionErrorCode.unreadable.rawValue, message: "“\(source.lastPathComponent)” cannot be found."))
+            }
+            guard source.standardizedFileURL.path != output.standardizedFileURL.path else {
+                return .failure(EngineError(code: ConversionErrorCode.invalid.rawValue, message: "The output cannot replace a source file."))
+            }
+        }
+        let categories = sources.map { FormatDetector.detect(fileURL: $0).category }
+        let allImages = categories.allSatisfy { $0 == .image }
+        let allText = categories.allSatisfy { $0 == .code }
+        if allImages, targetFormatID == "pdf" || targetFormatID == "tiff" {
+            return writeAtomically(output: output, progress: progress, isCancelled: isCancelled) { temp in
+                if targetFormatID == "pdf" {
+                    try PDFConverter.mergeImagesToPDF(sources: sources, output: temp, progress: progress, isCancelled: isCancelled)
+                } else {
+                    try ImageIOConverter.mergeImagesToTIFF(sources: sources, output: temp, progress: progress, isCancelled: isCancelled)
+                }
+            }
+        }
+        if allText, ["text", "markdown", "html"].contains(targetFormatID) {
+            return writeAtomically(output: output, progress: progress, isCancelled: isCancelled) { temp in
+                try TextCodec.merge(sources: sources, targetFormatID: targetFormatID, output: temp, progress: progress, isCancelled: isCancelled)
+            }
+        }
+        return .failure(EngineError(
+            code: ConversionErrorCode.unsupported.rawValue,
+            message: "Joining \(first.pathExtension.lowercased()) files into \(targetFormatID) is not supported yet."
+        ))
+    }
+
+    /// Runs the writer against a temp file and moves it into place only on
+    /// success. An existing output is replaced atomically at that point.
+    private static func writeAtomically(
+        output: URL,
+        progress: @escaping Progress,
+        isCancelled: () -> Bool,
+        body: (URL) throws -> Void
+    ) -> Result<URL, EngineError> {
+        let directory = output.deletingLastPathComponent()
+        var isDirectory: ObjCBool = false
+        if !FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory) {
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                return .failure(EngineError(code: ConversionErrorCode.unwritable.rawValue, message: "The output folder could not be created."))
+            }
+        } else if !isDirectory.boolValue {
+            return .failure(EngineError(code: ConversionErrorCode.unwritable.rawValue, message: "The output folder is not a folder."))
+        }
+
+        let ext = output.pathExtension
+        let temp = directory.appendingPathComponent(".aster-tmp-\(UUID().uuidString)\(ext.isEmpty ? "" : ".\(ext)")")
+        do {
+            try body(temp)
             if isCancelled() {
-                try? FileManager.default.removeItem(at: output)
+                try? FileManager.default.removeItem(at: temp)
                 return .failure(.cancelled)
+            }
+            if FileManager.default.fileExists(atPath: output.path) {
+                _ = try FileManager.default.replaceItemAt(output, withItemAt: temp)
+            } else {
+                try FileManager.default.moveItem(at: temp, to: output)
             }
             progress(1.0, "Done")
             return .success(output)
         } catch let error as EngineError {
-            try? FileManager.default.removeItem(at: output)
+            try? FileManager.default.removeItem(at: temp)
             return .failure(error)
         } catch {
-            try? FileManager.default.removeItem(at: output)
+            try? FileManager.default.removeItem(at: temp)
             return .failure(EngineError(code: ConversionErrorCode.invalid.rawValue, message: error.localizedDescription))
         }
     }

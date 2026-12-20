@@ -46,29 +46,52 @@ enum PDFConverter {
         progress: ConversionEngine.Progress,
         isCancelled: () -> Bool
     ) throws {
+        try imagesToPDF(sources: [source], output: output, progress: progress, isCancelled: isCancelled)
+    }
+
+    /// Places each image on its own page of one PDF, in the given order.
+    static func mergeImagesToPDF(
+        sources: [URL],
+        output: URL,
+        progress: ConversionEngine.Progress,
+        isCancelled: () -> Bool
+    ) throws {
+        try imagesToPDF(sources: sources, output: output, progress: progress, isCancelled: isCancelled)
+    }
+
+    private static func imagesToPDF(
+        sources: [URL],
+        output: URL,
+        progress: ConversionEngine.Progress,
+        isCancelled: () -> Bool
+    ) throws {
         if isCancelled() { throw EngineError.cancelled }
-        progress(0.2, "Reading image…")
-        guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil) else {
-            throw EngineError(
-                code: "read",
-                message: "“\(source.lastPathComponent)” is not an image this Mac can read."
-            )
-        }
-        let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
-        guard let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, options as CFDictionary) else {
-            throw EngineError(
-                code: "read",
-                message: "The image data in “\(source.lastPathComponent)” cannot be decoded."
-            )
-        }
-        if isCancelled() { throw EngineError.cancelled }
-        progress(0.6, "Building PDF…")
-        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        guard let page = PDFPage(image: image) else {
-            throw EngineError(code: "invalid", message: "The image could not be placed on a PDF page.")
-        }
         let document = PDFDocument()
-        document.insert(page, at: 0)
+        let total = Double(max(1, sources.count))
+        for (index, source) in sources.enumerated() {
+            if isCancelled() { throw EngineError.cancelled }
+            progress(0.1 + Double(index) / total * 0.6, "Reading \(source.lastPathComponent)…")
+            guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil) else {
+                throw EngineError(
+                    code: "read",
+                    message: "“\(source.lastPathComponent)” is not an image this Mac can read."
+                )
+            }
+            let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+            guard let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, options as CFDictionary) else {
+                throw EngineError(
+                    code: "read",
+                    message: "The image data in “\(source.lastPathComponent)” cannot be decoded."
+                )
+            }
+            let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            guard let page = PDFPage(image: image) else {
+                throw EngineError(code: "invalid", message: "“\(source.lastPathComponent)” could not be placed on a PDF page.")
+            }
+            document.insert(page, at: index)
+        }
+        if isCancelled() { throw EngineError.cancelled }
+        progress(0.8, "Building PDF…")
         guard document.write(to: output) else {
             throw EngineError(
                 code: "write",

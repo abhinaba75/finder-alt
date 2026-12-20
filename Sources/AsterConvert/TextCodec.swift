@@ -301,3 +301,69 @@ enum TextCodec {
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
     }
 }
+
+
+// MARK: - Batch join
+
+extension TextCodec {
+    /// Joins several text files into one text, Markdown or HTML document.
+    static func merge(
+        sources: [URL],
+        targetFormatID: String,
+        output: URL,
+        progress: ConversionEngine.Progress,
+        isCancelled: () -> Bool
+    ) throws {
+        let total = Double(max(1, sources.count))
+        var textParts: [String] = []
+        var markdownParts: [String] = []
+        var htmlSections: [String] = []
+        for (index, source) in sources.enumerated() {
+            if isCancelled() { throw EngineError.cancelled }
+            progress(Double(index) / total * 0.7, "Reading \(source.lastPathComponent)…")
+            guard let data = try? Data(contentsOf: source) else {
+                throw EngineError(code: "read", message: "“\(source.lastPathComponent)” cannot be read.")
+            }
+            guard let text = decode(data) else {
+                throw EngineError(code: "read", message: "“\(source.lastPathComponent)” is not text this Mac can read.")
+            }
+            let kind = sourceKind(for: source)
+            let name = source.deletingPathExtension().lastPathComponent
+            switch targetFormatID {
+            case "text":
+                textParts.append(plainText(from: text, source: kind))
+            case "markdown":
+                markdownParts.append("## \(name)\n\n\(markdown(from: text, source: kind))")
+            case "html":
+                htmlSections.append("<h2>\(escapeHTML(name))</h2>\n\(htmlBody(from: text, source: kind, title: name))")
+            default:
+                throw EngineError(code: "unsupported", message: "\(targetFormatID) is not a text format.")
+            }
+        }
+        if isCancelled() { throw EngineError.cancelled }
+        let result: String
+        switch targetFormatID {
+        case "text":
+            result = textParts.joined(separator: "\n\n")
+        case "markdown":
+            result = markdownParts.joined(separator: "\n\n")
+        default:
+            result = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Joined Document</title>\n</head>\n<body>\n\(htmlSections.joined(separator: "\n"))\n</body>\n</html>\n"
+        }
+        do {
+            try result.write(to: output, atomically: true, encoding: .utf8)
+        } catch {
+            throw EngineError(code: "write", message: "The text could not be written to “\(output.lastPathComponent)”.")
+        }
+    }
+
+    private static func htmlBody(from text: String, source: SourceKind, title: String) -> String {
+        let full = html(from: text, source: source, title: title)
+        guard source != .html else { return full }
+        if let range = full.range(of: "<body>\n"), let end = full.range(of: "\n</body>", range: range.upperBound..<full.endIndex) {
+            return String(full[range.upperBound..<end.lowerBound])
+        }
+        return full
+    }
+
+}
