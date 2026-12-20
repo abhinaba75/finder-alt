@@ -236,6 +236,7 @@ final class ConversionCenter: ObservableObject {
             added.append(queue.enqueue(source: source, target: target))
         }
         guard !added.isEmpty else { return [] }
+        jobs = queue.jobs
         showOnboardingIfNeeded()
         if openWindow {
             onShowWindow?()
