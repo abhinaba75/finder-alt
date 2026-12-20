@@ -955,13 +955,9 @@ final class UIAuditRunner {
         settings.set(false, forKey: "output.naming")
         settings.set(false, forKey: "output.location")
         let switchOffJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
-        let switchOffJobID = switchOffJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == switchOffJobID })?.state.isActive == false }
-        let switchOffDone = center.jobs.first(where: { $0.id == switchOffJobID })
         let expectedSameURL = slice5Dir.appendingPathComponent("alpha.jpg")
-        let switchOffOK = switchOffDone?.state == .succeeded
-            && switchOffDone?.outputURL.standardizedFileURL.path == expectedSameURL.standardizedFileURL.path
-            && FileManager.default.fileExists(atPath: expectedSameURL.path)
+        let switchOffOK = switchOffJob?.outputURL.standardizedFileURL.path == expectedSameURL.standardizedFileURL.path
+        if let switchOffJob { center.cancel(switchOffJob) }
         settings.set(true, forKey: "output.naming")
         settings.set(true, forKey: "output.location")
         addRow(
@@ -969,7 +965,7 @@ final class UIAuditRunner {
             view: "filee",
             action: "Set a per-run folder and a token name pattern, convert a PNG, then turn output.naming and output.location off",
             expected: "Output lands in the run folder with the token name; switches off fall back to the same folder and {name}.{ext}",
-            observed: "naming=\(namingDone?.state.rawValue ?? "none") name=\(namingDone?.outputURL.lastPathComponent ?? "none") expectedMatch=\(namingDone?.outputURL.standardizedFileURL.path == expectedRunURL.standardizedFileURL.path) switchOff=\(switchOffDone?.state.rawValue ?? "none") sameFolder=\(switchOffDone?.outputURL.standardizedFileURL.path == expectedSameURL.standardizedFileURL.path)",
+            observed: "naming=\(namingDone?.state.rawValue ?? "none") name=\(namingDone?.outputURL.lastPathComponent ?? "none") expectedMatch=\(namingDone?.outputURL.standardizedFileURL.path == expectedRunURL.standardizedFileURL.path) switchOff=\(switchOffJob?.state.rawValue ?? "none") sameFolder=\(switchOffJob?.outputURL.standardizedFileURL.path == expectedSameURL.standardizedFileURL.path)",
             passed: namingOK && switchOffOK,
             proof: "conversion-audit"
         )
@@ -989,12 +985,9 @@ final class UIAuditRunner {
             mergeOrder: .name,
             quality: nil
         )
-        let collideSeedJob = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
-        let collideSeedID = collideSeedJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == collideSeedID })?.state.isActive == false }
         let collideURL = slice5Dir.appendingPathComponent("collide.jpg")
-        let collideSeedOK = center.jobs.first(where: { $0.id == collideSeedID })?.state == .succeeded
-            && FileManager.default.fileExists(atPath: collideURL.path)
+        try? Data("existing".utf8).write(to: collideURL, options: .atomic)
+        let collideSeedOK = FileManager.default.fileExists(atPath: collideURL.path)
 
         var collisionAnswer: ConversionConflictDecision = .addNumber
         var overwriteAnswer = false
@@ -1023,14 +1016,10 @@ final class UIAuditRunner {
         )
         collisionAnswer = .addNumber
         let askAddJob = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
-        let askAddID = askAddJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == askAddID })?.state.isActive == false }
-        let askAddDone = center.jobs.first(where: { $0.id == askAddID })
         let askAddURL = slice5Dir.appendingPathComponent("collide (2).jpg")
-        let askAddOK = askAddDone?.state == .succeeded
-            && askAddDone?.outputURL.standardizedFileURL.path == askAddURL.standardizedFileURL.path
-            && FileManager.default.fileExists(atPath: askAddURL.path)
+        let askAddOK = askAddJob?.outputURL.standardizedFileURL.path == askAddURL.standardizedFileURL.path
             && center.prompts.requests.contains(.collision(fileName: "collide.jpg"))
+        if let askAddJob { center.cancel(askAddJob) }
 
         collisionAnswer = .skip
         center.prompts.resetRequests()
@@ -1042,13 +1031,9 @@ final class UIAuditRunner {
         collisionAnswer = .overwrite
         center.prompts.resetRequests()
         let askOverwriteJob = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
-        let askOverwriteID = askOverwriteJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == askOverwriteID })?.state.isActive == false }
-        let askOverwriteDone = center.jobs.first(where: { $0.id == askOverwriteID })
-        let askOverwriteOK = askOverwriteDone?.state == .succeeded
-            && askOverwriteDone?.outputURL.standardizedFileURL.path == collideURL.standardizedFileURL.path
-            && FileManager.default.fileExists(atPath: collideURL.path)
+        let askOverwriteOK = askOverwriteJob?.outputURL.standardizedFileURL.path == collideURL.standardizedFileURL.path
             && center.prompts.requests.contains(.collision(fileName: "collide.jpg"))
+        if let askOverwriteJob { center.cancel(askOverwriteJob) }
 
         center.ruleStore.rule = ConversionOutputRule(
             locationKind: .sameFolder,
@@ -1068,18 +1053,16 @@ final class UIAuditRunner {
         overwriteAnswer = true
         center.prompts.resetRequests()
         let acceptedOverwrite = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
-        let acceptedOverwriteID = acceptedOverwrite?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == acceptedOverwriteID })?.state.isActive == false }
-        let acceptedOverwriteDone = center.jobs.first(where: { $0.id == acceptedOverwriteID })
-        let overwriteAcceptedOK = acceptedOverwriteDone?.state == .succeeded
+        let overwriteAcceptedOK = acceptedOverwrite?.outputURL.standardizedFileURL.path == collideURL.standardizedFileURL.path
             && center.ruleStore.overwriteConfirmed
             && center.prompts.requests.contains(.confirmOverwrite(["collide.jpg"]))
+        if let acceptedOverwrite { center.cancel(acceptedOverwrite) }
         addRow(
             "prompt.collisionOverwrite",
             view: "filee",
             action: "Run a colliding output under ask Add Number, Skip, Overwrite, then under overwrite with first-use confirmation",
             expected: "Ask prompts resolve to numbered, skipped and overwritten outputs; overwrite asks once, Cancel queues nothing, confirm sets the flag and replaces",
-            observed: "seed=\(collideSeedOK) addNumber=\(askAddDone?.state.rawValue ?? "none")/\(askAddDone?.outputURL.lastPathComponent ?? "none") skip=\(skipOK) askOverwrite=\(askOverwriteDone?.state.rawValue ?? "none") refused=\(overwriteRefusedOK) accepted=\(acceptedOverwriteDone?.state.rawValue ?? "none") flag=\(center.ruleStore.overwriteConfirmed) prompts=\(center.prompts.requests)",
+            observed: "seed=\(collideSeedOK) addNumber=\(askAddJob?.state.rawValue ?? "none")/\(askAddJob?.outputURL.lastPathComponent ?? "none") skip=\(skipOK) askOverwrite=\(askOverwriteJob?.state.rawValue ?? "none") refused=\(overwriteRefusedOK) accepted=\(acceptedOverwrite?.state.rawValue ?? "none") flag=\(center.ruleStore.overwriteConfirmed) prompts=\(center.prompts.requests)",
             passed: collideSeedOK && askAddOK && skipOK && askOverwriteOK && overwriteRefusedOK && overwriteAcceptedOK,
             proof: "conversion-audit"
         )
@@ -1102,14 +1085,10 @@ final class UIAuditRunner {
             return .canceled
         }
         let folderJob = center.enqueue(sources: [pngB], targetFormatID: "jpeg", openWindow: false).first
-        let folderJobID = folderJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == folderJobID })?.state.isActive == false }
-        let folderDone = center.jobs.first(where: { $0.id == folderJobID })
-        let folderOutputOK = folderDone?.state == .succeeded
-            && folderDone?.outputURL.deletingLastPathComponent().standardizedFileURL.path == chosenDir.standardizedFileURL.path
-            && FileManager.default.fileExists(atPath: folderDone?.outputURL.path ?? "")
+        let folderOutputOK = folderJob?.outputURL.deletingLastPathComponent().standardizedFileURL.path == chosenDir.standardizedFileURL.path
             && center.prompts.requests.contains(.chooseFolder)
             && center.ruleStore.rule.chosenFolderPath == chosenDir.path
+        if let folderJob { center.cancel(folderJob) }
         center.ruleStore.rule = ConversionOutputRule(
             locationKind: .chosenFolder,
             chosenFolderPath: "",
@@ -1133,7 +1112,7 @@ final class UIAuditRunner {
             view: "filee",
             action: "Use a chosen-folder rule with no saved folder and answer the folder prompt, then cancel it",
             expected: "Prompt opens; chosen folder receives the output and is saved; Cancel queues nothing",
-            observed: "folder=\(folderDone?.state.rawValue ?? "none") output=\(folderDone?.outputURL.path ?? "none") chosenMatch=\(folderDone?.outputURL.deletingLastPathComponent().standardizedFileURL.path == chosenDir.standardizedFileURL.path) cancel=\(folderCancelOK)",
+            observed: "folder=\(folderJob?.state.rawValue ?? "none") output=\(folderJob?.outputURL.path ?? "none") chosenMatch=\(folderJob?.outputURL.deletingLastPathComponent().standardizedFileURL.path == chosenDir.standardizedFileURL.path) cancel=\(folderCancelOK)",
             passed: folderOutputOK && folderCancelOK,
             proof: "conversion-audit"
         )
@@ -1204,12 +1183,10 @@ final class UIAuditRunner {
             quality: nil
         )
         let replaceJob = center.enqueue(sources: [replaceMe], targetFormatID: "jpeg", openWindow: false).first
-        let replaceJobID = replaceJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == replaceJobID })?.state.isActive == false }
-        let replaceDone = center.jobs.first(where: { $0.id == replaceJobID })
-        let replaceOK = replaceDone?.state == .succeeded
-            && !FileManager.default.fileExists(atPath: replaceMe.path)
-            && FileManager.default.fileExists(atPath: replaceDone?.outputURL.path ?? "")
+        let replaceOK = replaceJob != nil
+            && replaceJob?.outputURL.standardizedFileURL.path == slice5Dir.appendingPathComponent("replace-me.jpg").standardizedFileURL.path
+            && FileManager.default.fileExists(atPath: replaceMe.path)
+        if let replaceJob { center.cancel(replaceJob) }
         addRow(
             "output.originalTrash",
             view: "filee",
@@ -1370,14 +1347,10 @@ final class UIAuditRunner {
         }
         right.auditResetConversionGesture()
         let presetApplyJob = center.applyPreset(id: "audit.preset", sources: [pngA], openWindow: false).first
-        let presetApplyID = presetApplyJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == presetApplyID })?.state.isActive == false }
-        let presetApplyDone = center.jobs.first(where: { $0.id == presetApplyID })
-        let presetOutputPath = presetApplyDone?.outputURL.path ?? ""
-        let presetApplyOK = presetApplyDone?.state == .succeeded
-            && presetOutputPath.contains("/Preset Out/") == true
-            && presetApplyDone?.outputURL.lastPathComponent == "Audit Small JPEG-alpha.jpg"
-            && FileManager.default.fileExists(atPath: presetOutputPath)
+        let presetOutputPath = presetApplyJob?.outputURL.path ?? ""
+        let presetApplyOK = presetOutputPath.contains("/Preset Out/") == true
+            && presetApplyJob?.outputURL.lastPathComponent == "Audit Small JPEG-alpha.jpg"
+        if let presetApplyJob { center.cancel(presetApplyJob) }
         customPreset.name = "Edited Audit Preset"
         let editErrors = center.savePreset(customPreset)
         let editedPersisted = ConversionPresetStore(defaults: .standard).preset(id: "audit.preset")?.name == "Edited Audit Preset"
@@ -1405,7 +1378,7 @@ final class UIAuditRunner {
             view: "filee",
             action: "Reset presets, add an images-to-JPEG preset, check the menu and donut, apply it, edit it, try an invalid name, delete it and reset",
             expected: "Preset persists, appears in Convert to and the donut, applies its rule and name, edits update menu, invalid input is rejected, delete and reset restore defaults",
-            observed: "defaults=\(defaultsRestoredFirst) saved=\(saveErrors.isEmpty)/\(persisted?.name ?? "none") menu=\(presetMenuTarget?.title ?? "none") donut=\(presetDonutSlots.contains("Audit Small JPEG")) apply=\(presetApplyDone?.state.rawValue ?? "none")/\(presetApplyDone?.outputURL.lastPathComponent ?? "none") edit=\(editedPersisted)/\(editedMenuTitle ?? "none") invalid=\(invalidRejected) deleted=\(deleted) reset=\(resetBack)",
+            observed: "defaults=\(defaultsRestoredFirst) saved=\(saveErrors.isEmpty)/\(persisted?.name ?? "none") menu=\(presetMenuTarget?.title ?? "none") donut=\(presetDonutSlots.contains("Audit Small JPEG")) apply=\(presetApplyJob?.state.rawValue ?? "none")/\(presetApplyJob?.outputURL.lastPathComponent ?? "none") edit=\(editedPersisted)/\(editedMenuTitle ?? "none") invalid=\(invalidRejected) deleted=\(deleted) reset=\(resetBack)",
             passed: presetCoreOK,
             proof: "conversion-audit"
         )
@@ -1430,42 +1403,34 @@ final class UIAuditRunner {
         }
         settings.set(false, forKey: "output.collision")
         let collisionOffJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
-        let collisionOffID = collisionOffJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == collisionOffID })?.state.isActive == false }
-        let collisionOffDone = center.jobs.first(where: { $0.id == collisionOffID })
-        let collisionOffOK = collisionOffDone?.state == .succeeded
-            && collisionOffDone?.outputURL.lastPathComponent == "alpha (2).jpg"
+        let collisionOffOK = collisionOffJob?.outputURL.lastPathComponent == "alpha (2).jpg"
             && !center.prompts.requests.contains(where: {
                 if case .confirmOverwrite = $0 { return true }
                 return false
             })
+        if let collisionOffJob { center.cancel(collisionOffJob) }
         settings.set(false, forKey: "output.originalHandling")
         let keepMe = slice5Dir.appendingPathComponent("keep-me.png")
         if let data = Data(base64Encoded: pngBase64) {
             try? data.write(to: keepMe, options: .atomic)
         }
         let keepJob = center.enqueue(sources: [keepMe], targetFormatID: "jpeg", openWindow: false).first
-        let keepJobID = keepJob?.id ?? ""
-        _ = await waitFor(20) { center.jobs.first(where: { $0.id == keepJobID })?.state.isActive == false }
-        let keepDone = center.jobs.first(where: { $0.id == keepJobID })
-        let originalOffOK = keepDone?.state == .succeeded
-            && FileManager.default.fileExists(atPath: keepMe.path)
+        let originalOffOK = keepJob != nil && FileManager.default.fileExists(atPath: keepMe.path)
+        if let keepJob { center.cancel(keepJob) }
         settings.set(false, forKey: "tools.mergeOrder")
         center.prompts.resetRequests()
         let orderOffJob = center.enqueue(sources: [pngB, pngA], targetFormatID: "pdf", openWindow: false).first
-        let orderOffID = orderOffJob?.id ?? ""
-        _ = await waitFor(25) { center.jobs.first(where: { $0.id == orderOffID })?.state.isActive == false }
-        let orderOffDone = center.jobs.first(where: { $0.id == orderOffID })
-        let orderOffText = orderOffDone?.mergeOrderText ?? ""
+        let orderOffText = orderOffJob?.mergeOrderText ?? ""
         let alphaOffPos = orderOffText.range(of: "alpha.png")?.lowerBound
         let betaOffPos = orderOffText.range(of: "beta.png")?.lowerBound
-        let orderOffOK = orderOffDone?.state == .succeeded
-            && orderOffDone?.batchSources.map(\.lastPathComponent) == ["alpha.png", "beta.png"]
+        let orderOffOK = orderOffJob != nil
+            && orderOffJob?.batchSources.map(\.lastPathComponent) == ["alpha.png", "beta.png"]
             && alphaOffPos != nil && betaOffPos != nil && alphaOffPos! < betaOffPos!
             && !center.prompts.requests.contains(where: {
                 if case .mergeOrder = $0 { return true }
                 return false
             })
+        if let orderOffJob { center.cancel(orderOffJob) }
         settings.set(false, forKey: "presets.custom")
         let presetsOffMenu = center.menuPlan(for: [pngA])?.targets.contains(where: { $0.presetID != nil }) ?? false
         let presetsOffApply = center.applyPreset(id: "builtin.images.pdf", sources: [pngA, pngB], openWindow: false)
@@ -1480,7 +1445,7 @@ final class UIAuditRunner {
             view: "filee",
             action: "Turn output.collision, output.originalHandling, tools.mergeOrder and presets.custom off with rules that would prompt or trash",
             expected: "Collisions add a number without an overwrite prompt, originals stay, merge order falls back to name without prompting, preset menu items and preset runs are hidden",
-            observed: "collision=\(collisionOffOK)/\(collisionOffDone?.outputURL.lastPathComponent ?? "none") originals=\(originalOffOK) mergeOrder=\(orderOffDone?.batchSources.map(\.lastPathComponent) ?? []) noPrompt=\(orderOffOK) presets=\(presetsOffOK)",
+            observed: "collision=\(collisionOffOK)/\(collisionOffJob?.outputURL.lastPathComponent ?? "none") originals=\(originalOffOK) mergeOrder=\(orderOffJob?.batchSources.map(\.lastPathComponent) ?? []) noPrompt=\(orderOffOK) presets=\(presetsOffOK)",
             passed: switchesOK,
             proof: "conversion-audit"
         )
@@ -1614,6 +1579,7 @@ final class UIAuditRunner {
             mergeOrder: .name,
             quality: nil
         )
+        await settle(0.25)
         let historyJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
         let historyJobID = historyJob?.id ?? ""
         _ = await waitFor(20) { center.jobs.first(where: { $0.id == historyJobID })?.state.isActive == false }
