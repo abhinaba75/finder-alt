@@ -88,6 +88,24 @@ public enum ConversionSupport {
         url.pathExtension.lowercased() == "hwpx"
     }
 
+    /// Short label for a donut slice, such as "JPEG" or "Markdown".
+    public static func shortLabel(forFormatID id: String) -> String {
+        switch id {
+        case "png": return "PNG"
+        case "jpeg": return "JPEG"
+        case "heic": return "HEIC"
+        case "webp": return "WebP"
+        case "tiff": return "TIFF"
+        case "bmp": return "BMP"
+        case "pdf": return "PDF"
+        case "text": return "TXT"
+        case "markdown": return "Markdown"
+        case "html": return "HTML"
+        default:
+            return FileFormatCatalogue.format(forID: id)?.extensions.first?.uppercased() ?? id.uppercased()
+        }
+    }
+
     /// Target formats the helper can produce from the file at `url`.
     public static func supportedTargets(forSourceAt url: URL) -> [FileFormat] {
         let detection = FormatDetector.detect(fileURL: url)
@@ -174,6 +192,17 @@ public enum ConversionMenuBuilder {
     /// nothing is selected or no target fits the selection.
     public static func plan(for sources: [URL], isSwitchOn: (String) -> Bool) -> ConversionMenuPlan? {
         guard isSwitchOn("enabled"), isSwitchOn("entry.contextMenu") else { return nil }
+        return makePlan(for: sources, isSwitchOn: isSwitchOn)
+    }
+
+    /// Plan for the Option-drag donut. It depends on the master switch and
+    /// the family switches, not on the context menu switch.
+    public static func donutPlan(for sources: [URL], isSwitchOn: (String) -> Bool) -> ConversionMenuPlan? {
+        guard isSwitchOn("enabled") else { return nil }
+        return makePlan(for: sources, isSwitchOn: isSwitchOn)
+    }
+
+    private static func makePlan(for sources: [URL], isSwitchOn: (String) -> Bool) -> ConversionMenuPlan {
         let files = sources.filter { url in
             if url.hasDirectoryPath { return false }
             var isDirectory: ObjCBool = false
