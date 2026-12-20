@@ -89,8 +89,8 @@ public enum LocalFileSystem {
         // (for example on platforms with a smaller URL resource key set).
         let needsAttributes = values == nil || (!(values?.isDirectory ?? false) && values?.fileSize == nil)
         let attributes = needsAttributes ? (try? FileManager.default.attributesOfItem(atPath: standardized.path)) : nil
-        let resolvedIsLink = values?.isSymbolicLink ?? (attributes?[.type] as? FileAttributeType == .typeSymbolicLink) ?? false
-        let resolvedIsDirectory = values?.isDirectory ?? (attributes?[.type] as? FileAttributeType == .typeDirectory) ?? false
+        let resolvedIsLink = values?.isSymbolicLink ?? (attributes?[.type] as? FileAttributeType == .typeSymbolicLink)
+        let resolvedIsDirectory = values?.isDirectory ?? (attributes?[.type] as? FileAttributeType == .typeDirectory)
         let isPackage: Bool = {
             #if canImport(Darwin)
             return values?.isPackage ?? false
@@ -105,7 +105,7 @@ public enum LocalFileSystem {
         } else {
             sizeValue = (attributes?[.size] as? NSNumber)?.int64Value
         }
-        let rawSize: Int64? = (isDirectory && !isPackage) ? nil : sizeValue
+        let rawSize: Int64? = (resolvedIsDirectory && !isPackage) ? nil : sizeValue
         let modificationDate = values?.contentModificationDate ?? attributes?[.modificationDate] as? Date
         let creationDate = values?.creationDate ?? attributes?[.creationDate] as? Date
         let dateAdded: Date? = {

@@ -34,7 +34,7 @@ public final class CostLimitedCache<Value>: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard costLimit > 0, countLimit > 0, cost <= costLimit else { return }
-        if let existing = entries[key] {
+        if entries[key] != nil {
             removeLocked(key)
         }
         while !entries.isEmpty && (totalCostLocked + cost > costLimit || entries.count >= countLimit) {
