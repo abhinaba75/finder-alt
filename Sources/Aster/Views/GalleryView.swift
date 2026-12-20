@@ -162,6 +162,9 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         // content height when the system shows scroll bars permanently.
         let filmstripHeight = min(bounds.height, CGFloat(layout.filmstripHeight) + 15)
         filmstripScroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: filmstripHeight)
+        // Let the scroll view size its clip view first, then grow the filmstrip
+        // document view using the real visible width.
+        filmstripScroll.layoutSubtreeIfNeeded()
         let previewY = min(bounds.height, filmstripHeight + 8)
         let previewHeight = max(0, bounds.height - 10 - previewY)
         previewContainer.frame = NSRect(x: 10, y: previewY, width: max(0, bounds.width - 20), height: previewHeight)
@@ -538,19 +541,6 @@ final class GalleryFilmstripLayout: NSCollectionViewLayout {
 
     override func prepare() {
         super.prepare()
-        // A reload can leave the document view at the clip width. Grow it to
-        // the full filmstrip width before item frames are calculated so no
-        // tile ever sits past the collection view's trailing edge.
-        if let collectionView {
-            let count = collectionView.numberOfItems(inSection: 0)
-            let minimum = collectionView.enclosingScrollView?.contentView.bounds.width ?? collectionView.bounds.width
-            let needed = contentWidth(forCount: count, minimumWidth: minimum)
-            if abs(collectionView.frame.width - needed) > 0.5 {
-                var frame = collectionView.frame
-                frame.size.width = needed
-                collectionView.frame = frame
-            }
-        }
         refreshGeometry()
     }
 
