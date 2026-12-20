@@ -196,7 +196,7 @@ private struct ConversionHistoryRow: View {
 @MainActor
 struct ConversionJobRow: View {
     let job: ConversionJob
-    let language: ConversionLanguage = .english
+    var language: ConversionLanguage = .english
     let onCancel: () -> Void
     let onReveal: () -> Void
     let onOpen: () -> Void
