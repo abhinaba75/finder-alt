@@ -296,8 +296,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             let raw = (anchor ?? toolbar.items.count - 1) + 1
             let index = max(0, min(raw, toolbar.items.count))
             toolbar.insertItem(withItemIdentifier: .asterConvert, at: index)
-        } else if !showsConvertToolbarItem, exists {
-            toolbar.removeItem(withItemIdentifier: .asterConvert)
+        } else if !showsConvertToolbarItem, exists,
+                  let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == .asterConvert }) {
+            toolbar.removeItem(at: index)
         }
     }
 
@@ -619,7 +620,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             item.isBordered = true
             item.target = self
             item.action = #selector(convertFromToolbar(_:))
-            item.setAccessibilityLabel("Convert Selection")
             return item
 
         case .asterNewFolder:
