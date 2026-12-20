@@ -50,7 +50,7 @@ public enum VolumeService {
     public static func mountedVolumes() -> [VolumeItem] {
         let urls = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: keys,
-            options: [.skipHiddenVolumes]
+            options: []
         ) ?? []
 
         var seen = Set<String>()
@@ -61,13 +61,20 @@ public enum VolumeService {
             let values = try? standardized.resourceValues(forKeys: Set(keys))
             let rawName = values?.volumeName ?? standardized.lastPathComponent
             let name = rawName.isEmpty ? standardized.path : rawName
+            let isRemovable = values?.volumeIsRemovable ?? false
+            let isEjectable = values?.volumeIsEjectable ?? false
+            let isLocal = values?.volumeIsLocal ?? true
+            let isRoot = standardized.path == "/"
+            // Hidden internal system volumes are not useful in the sidebar,
+            // but anything ejectable, removable or remote must stay visible.
+            guard isRoot || isEjectable || isRemovable || !isLocal else { continue }
             volumes.append(
                 VolumeItem(
                     url: standardized,
                     name: name,
-                    isRemovable: values?.volumeIsRemovable ?? false,
-                    isEjectable: values?.volumeIsEjectable ?? false,
-                    isLocal: values?.volumeIsLocal ?? true,
+                    isRemovable: isRemovable,
+                    isEjectable: isEjectable,
+                    isLocal: isLocal,
                     isReadOnly: values?.volumeIsReadOnly ?? false,
                     totalCapacity: values?.volumeTotalCapacity.map(Int64.init),
                     availableCapacity: values?.volumeAvailableCapacity.map(Int64.init)
