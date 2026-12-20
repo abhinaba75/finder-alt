@@ -75,9 +75,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         }
         window.nextResponder = self
         self.nextResponder = NSApplication.shared
-        window.center()
-        fitWindowToScreen(window)
-        _ = window.setFrameAutosaveName("Aster.MainWindow.v2")
+        PerformanceProbe.shared.measure("TabFrame") {
+            fitWindowToScreen(window)
+            _ = window.setFrameAutosaveName("Aster.MainWindow.v2")
+        }
 
         PerformanceProbe.shared.measure("TabPathBar") {
             installPathBar()

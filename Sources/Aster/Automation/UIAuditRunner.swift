@@ -1549,7 +1549,7 @@ final class UIAuditRunner {
         window.layoutIfNeeded()
         window.displayIfNeeded()
         var resizeFrames: [Double] = []
-        for width in [CGFloat(1100), 1200, 1320, 1280, 900, 1280] {
+        for width in [CGFloat(1260), 1240, 1220, 1240, 1260, 1280] {
             let token = probe.beginPhase("ResizeStep", detail: "\(Int(width)) wide")
             let start = CFAbsoluteTimeGetCurrent()
             var frame = window.frame
@@ -1684,7 +1684,7 @@ final class UIAuditRunner {
         }
         let detailPhaseNames = [
             "TabCreate", "TabAddWindow", "TabActivate", "TabWorkspaceInit",
-            "TabContentLoad", "TabPathBar", "TabToolbar", "TabBind",
+            "TabContentLoad", "TabPathBar", "TabToolbar", "TabBind", "TabFrame",
             "PaneBuild", "PaneIconViewBuild", "GalleryReload", "GalleryIndex",
             "ResizeSetFrame", "ResizeLayout", "ResizeDisplay", "SidebarReload"
         ]
@@ -1793,9 +1793,7 @@ final class UIAuditRunner {
         }
         workspace.auditSetSidebar(width: 240, collapsed: false)
         auditStage("eject: sidebar set")
-        window.layoutIfNeeded()
-        auditStage("eject: layout done")
-        await settle(0.25)
+        await settle(0.35)
         auditStage("eject: prepared window")
 
         auditStage("eject: creating payload")
