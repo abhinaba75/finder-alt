@@ -28,18 +28,44 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let headerView = NSView()
     private let paneTitleLabel = NSTextField(labelWithString: "")
     private let searchSummaryLabel = NSTextField(labelWithString: "")
-    private let scopeControl = NSSegmentedControl(labels: ["Folder", "Subfolders", "This Mac"], trackingMode: .selectOne, target: nil, action: nil)
+    private let scopePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let loadingIndicator = NSProgressIndicator()
     private let transferIndicator = NSProgressIndicator()
+    private let cancelTransferButton = NSButton()
     private let contentView = NSView()
     private let listScroll = NSScrollView()
     private let listTable = PaneTableView()
+    private let nameColumn: NSTableColumn = {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+        column.title = "Name"
+        column.width = 200
+        column.minWidth = 60
+        column.maxWidth = 2000
+        column.resizingMask = []
+        return column
+    }()
+    private let dateColumn: NSTableColumn = {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("date"))
+        column.title = "Date Modified"
+        column.width = 142
+        column.minWidth = 120
+        column.resizingMask = []
+        return column
+    }()
+    private let sizeColumn: NSTableColumn = {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("size"))
+        column.title = "Size"
+        column.width = 68
+        column.minWidth = 56
+        column.resizingMask = []
+        return column
+    }()
     private let kindColumn: NSTableColumn = {
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("kind"))
         column.title = "Kind"
-        column.width = 84
-        column.minWidth = 72
-        column.resizingMask = .userResizingMask
+        column.width = 78
+        column.minWidth = 64
+        column.resizingMask = []
         return column
     }()
     private let iconScroll = NSScrollView()
@@ -47,11 +73,25 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let columnBrowser = ColumnBrowserView()
     private let galleryView: GalleryView
     private let overlayView = PaneEmptyStateView()
+    private let dropOverlay = PaneDropOverlayView()
     private let renameField = NSTextField()
     private let statusBar = NSView()
-    private let statusSeparator = NSBox()
+    private let statusSeparator = NSView()
     private let statusLabel = NSTextField(labelWithString: "")
-    private let sortButton = NSButton()
+
+    // Header layout constraints are swapped when the pane is narrow.
+    private var rightLeadingToTitle: NSLayoutConstraint!
+    private var rightLeadingToHeader: NSLayoutConstraint!
+    private var headerScopeIsRequested = false
+    private var lastHeaderWidth: CGFloat = 0
+
+    // Custom icon drag state.
+    private var iconPressedItemID: FileItem.ID?
+    private var iconMouseDownPoint: NSPoint?
+    private var iconAnchorID: FileItem.ID?
+    private var iconPendingCollapseID: FileItem.ID?
+    private var iconDragStarted = false
+    private var iconDragActive = false
 
     private var cancellables = Set<AnyCancellable>()
     private var isSyncingSelection = false
@@ -98,36 +138,60 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     override func viewDidLayout() {
         super.viewDidLayout()
         fitListColumns()
+        scheduleListColumnFit()
         if model.viewMode == .icons {
             updateCollectionFrame()
         }
+        if abs(view.bounds.width - lastHeaderWidth) > 0.5 {
+            lastHeaderWidth = view.bounds.width
+            updateHeaderVisibility()
+        }
     }
 
-    /// Let the Name column absorb whatever width the pane has left after the
-    /// fixed columns. On narrow panes (for example a 1024-wide display or when
-    /// the preview pane is open) the Kind column yields so names stay readable
-    /// and no horizontal scrollbar appears.
+    private var listFitScheduled = false
+
+    /// Re-fits after AppKit finishes updating scroller reservation so the last
+    /// column never remains a few points wider than the clip view.
+    private func scheduleListColumnFit() {
+        guard !listFitScheduled else { return }
+        listFitScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.listFitScheduled = false
+            self.fitListColumns()
+        }
+    }
+
+    /// Fits list columns to the pane. Low-value columns yield as the pane gets
+    /// narrower and Name always uses the remaining width, so there is no
+    /// horizontal scrolling or spill outside the pane.
     private func fitListColumns() {
         let available = listScroll.contentSize.width
-        guard available > 0 else { return }
-        let shouldShowKind = available >= 470
-        let hasKind = listTable.tableColumns.contains(kindColumn)
-        if shouldShowKind && !hasKind {
-            listTable.addTableColumn(kindColumn)
-        } else if !shouldShowKind && hasKind {
-            // Removing the column (rather than hiding it) lets AppKit shrink
-            // the table width, so no horizontal scrollbar is left behind.
-            listTable.removeTableColumn(kindColumn)
+        guard available > 1 else { return }
+        let visibility = LayoutMath.listColumns(availableWidth: Double(available))
+        var desired: [NSTableColumn] = [nameColumn]
+        if visibility.showsDate { desired.append(dateColumn) }
+        if visibility.showsSize { desired.append(sizeColumn) }
+        if visibility.showsKind { desired.append(kindColumn) }
+        let currentIDs = listTable.tableColumns.map(\.identifier)
+        let desiredIDs = desired.map(\.identifier)
+        if currentIDs != desiredIDs {
+            for column in listTable.tableColumns {
+                listTable.removeTableColumn(column)
+            }
+            desired.forEach { listTable.addTableColumn($0) }
         }
-        let visibleColumns = listTable.tableColumns
-        guard let nameColumn = visibleColumns.first else { return }
-        let fixedWidth = visibleColumns.dropFirst().reduce(CGFloat(0)) { $0 + $1.width }
+        dateColumn.width = 142
+        sizeColumn.width = 68
+        kindColumn.width = 78
+        let fixedWidth = desired.dropFirst().reduce(CGFloat(0)) { $0 + $1.width }
         let target = max(nameColumn.minWidth, available - fixedWidth)
         if abs(nameColumn.width - target) > 0.5 {
             nameColumn.width = target
         }
         let totalWidth = target + fixedWidth
-        if abs(listTable.frame.width - totalWidth) > 0.5 {
+        let before = listTable.frame.width
+        if abs(before - totalWidth) > 0.5 {
             var frame = listTable.frame
             frame.size.width = totalWidth
             listTable.frame = frame
@@ -154,8 +218,11 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         paneTitleLabel.stringValue = paneTitle
         paneTitleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         paneTitleLabel.textColor = .secondaryLabelColor
-        paneTitleLabel.setContentHuggingPriority(.required, for: .horizontal)
-        paneTitleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        paneTitleLabel.lineBreakMode = .byTruncatingTail
+        paneTitleLabel.maximumNumberOfLines = 1
+        paneTitleLabel.cell?.usesSingleLineMode = true
+        paneTitleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        paneTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerView.addSubview(paneTitleLabel)
 
         searchSummaryLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -181,36 +248,40 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         transferIndicator.isHidden = true
         transferIndicator.setContentHuggingPriority(.required, for: .horizontal)
 
-        scopeControl.translatesAutoresizingMaskIntoConstraints = false
-        scopeControl.controlSize = .small
-        scopeControl.font = .systemFont(ofSize: 11)
-        scopeControl.selectedSegment = 0
-        scopeControl.target = self
-        scopeControl.action = #selector(scopeControlChanged(_:))
-        scopeControl.setToolTip("Filter items in this folder", forSegment: 0)
-        scopeControl.setToolTip("Search this folder and all subfolders", forSegment: 1)
-        scopeControl.setToolTip("Spotlight search across this Mac", forSegment: 2)
-        scopeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
-        scopeControl.widthAnchor.constraint(equalToConstant: 186).isActive = true
+        scopePopup.translatesAutoresizingMaskIntoConstraints = false
+        scopePopup.controlSize = .small
+        scopePopup.font = .systemFont(ofSize: 11)
+        scopePopup.bezelStyle = .rounded
+        scopePopup.addItems(withTitles: ["Folder", "Subfolders", "This Mac"])
+        scopePopup.selectItem(at: 0)
+        scopePopup.target = self
+        scopePopup.action = #selector(scopeControlChanged(_:))
+        scopePopup.toolTip = "Choose where to search: this folder, its subfolders, or this Mac"
+        scopePopup.isHidden = true
+        scopePopup.setAccessibilityLabel("Search Scope")
+        scopePopup.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        scopePopup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        scopePopup.widthAnchor.constraint(equalToConstant: 104).isActive = true
 
-        let rightStack = NSStackView(views: [transferIndicator, loadingIndicator, searchSummaryLabel, scopeControl])
+        let rightStack = NSStackView(views: [loadingIndicator, searchSummaryLabel, scopePopup])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
-        rightStack.spacing = 8
+        rightStack.spacing = 6
+        rightStack.detachesHiddenViews = true
         rightStack.translatesAutoresizingMaskIntoConstraints = false
-        rightStack.setHuggingPriority(.required, for: .horizontal)
+        rightStack.setHuggingPriority(.defaultLow, for: .horizontal)
         headerView.addSubview(rightStack)
 
+        rightLeadingToTitle = rightStack.leadingAnchor.constraint(greaterThanOrEqualTo: paneTitleLabel.trailingAnchor, constant: 6)
+        rightLeadingToHeader = rightStack.leadingAnchor.constraint(greaterThanOrEqualTo: headerView.leadingAnchor, constant: 8)
         NSLayoutConstraint.activate([
-            paneTitleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 14),
+            paneTitleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
             paneTitleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-            rightStack.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -10),
+            rightStack.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -8),
             rightStack.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-            rightStack.leadingAnchor.constraint(greaterThanOrEqualTo: paneTitleLabel.trailingAnchor, constant: 8),
+            rightLeadingToTitle,
             loadingIndicator.widthAnchor.constraint(equalToConstant: 14),
-            loadingIndicator.heightAnchor.constraint(equalToConstant: 14),
-            transferIndicator.widthAnchor.constraint(equalToConstant: 68),
-            transferIndicator.heightAnchor.constraint(equalToConstant: 8)
+            loadingIndicator.heightAnchor.constraint(equalToConstant: 14)
         ])
         rootView.addSubview(headerView)
 
@@ -231,6 +302,10 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             overlayView.topAnchor.constraint(equalTo: contentView.topAnchor),
             overlayView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
         ])
+
+        dropOverlay.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(dropOverlay)
+        pin(dropOverlay)
 
         buildStatusBar()
 
@@ -263,25 +338,21 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             statusBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
-            statusBar.heightAnchor.constraint(equalToConstant: 30),
+            statusBar.heightAnchor.constraint(equalToConstant: 28),
 
             statusSeparator.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor),
             statusSeparator.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor),
             statusSeparator.topAnchor.constraint(equalTo: statusBar.topAnchor),
-
-            statusLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 14),
-            statusLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: sortButton.leadingAnchor, constant: -8),
-
-            sortButton.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
-            sortButton.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+            statusSeparator.heightAnchor.constraint(equalToConstant: 1)
         ])
 
         rootView.onMouseDown = { [weak self] in self?.activate() }
         rootView.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
         rootView.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
         rootView.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        rootView.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
         rootView.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        rootView.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
     }
 
     private func buildListScroll() {
@@ -290,44 +361,33 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         listTable.delegate = self
         listTable.allowsMultipleSelection = true
         listTable.allowsColumnReordering = false
-        listTable.allowsColumnResizing = true
-        listTable.style = .fullWidth
+        listTable.allowsColumnResizing = false
+        listTable.style = .plain
         listTable.rowHeight = 28
         listTable.intercellSpacing = NSSize(width: 0, height: 2)
         listTable.gridStyleMask = []
         listTable.usesAlternatingRowBackgroundColors = false
         listTable.backgroundColor = .clear
         listTable.selectionHighlightStyle = .regular
-        listTable.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        listTable.columnAutoresizingStyle = .noColumnAutoresizing
         listTable.headerView = NSTableHeaderView()
-        listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
-        listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        listTable.registerForDraggedTypes(DraggedFileURLs.registeredTypes)
+        listTable.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        listTable.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
         listTable.setAccessibilityLabel("\(paneTitle) list")
         listTable.target = self
         listTable.doubleAction = #selector(tableDoubleClicked(_:))
 
-        let nameColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
-        nameColumn.title = "Name"
-        nameColumn.width = 200
-        nameColumn.minWidth = 96
-        nameColumn.maxWidth = 900
-        nameColumn.resizingMask = .autoresizingMask
-
-        let dateColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("date"))
-        dateColumn.title = "Date Modified"
-        dateColumn.width = 150
-        dateColumn.minWidth = 140
-        dateColumn.resizingMask = .userResizingMask
-
-        let sizeColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("size"))
-        sizeColumn.title = "Size"
-        sizeColumn.width = 60
-        sizeColumn.minWidth = 56
-        sizeColumn.resizingMask = .userResizingMask
-
         // Tags appear as coloured dots inside the name cell; a separate Tags
         // column would push Size and Kind out of the pane in a two-pane layout.
         [nameColumn, dateColumn, sizeColumn, kindColumn].forEach { listTable.addTableColumn($0) }
+
+        listTable.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        listTable.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        listTable.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        listTable.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        listTable.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        listTable.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
 
         listTable.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         listTable.onRenameKey = { [weak self] in self?.beginRenameSelection() }
@@ -350,7 +410,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
         listScroll.translatesAutoresizingMaskIntoConstraints = false
         listScroll.hasVerticalScroller = true
-        listScroll.hasHorizontalScroller = true
+        listScroll.hasHorizontalScroller = false
         listScroll.autohidesScrollers = true
         listScroll.drawsBackground = false
         listScroll.borderType = .noBorder
@@ -360,23 +420,30 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     private func buildIconScroll() {
-        let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = NSSize(width: 112, height: 112)
-        layout.minimumInteritemSpacing = 10
-        layout.minimumLineSpacing = 12
-        layout.sectionInset = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        iconScroll.scrollerStyle = .overlay
+        let layout = AdaptiveIconFlowLayout()
+        layout.applyMetrics(forWidth: 300, height: 300)
 
         iconCollection.collectionViewLayout = layout
         iconCollection.dataSource = self
         iconCollection.delegate = self
         iconCollection.isSelectable = true
         iconCollection.allowsMultipleSelection = true
+        iconCollection.allowsEmptySelection = true
         iconCollection.backgroundColors = [.clear]
         iconCollection.register(FileCollectionViewItem.self, forItemWithIdentifier: FileCollectionViewItem.identifier)
-        iconCollection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
-        iconCollection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        iconCollection.registerForDraggedTypes(DraggedFileURLs.registeredTypes)
+        iconCollection.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        iconCollection.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
         iconCollection.setAccessibilityLabel("\(paneTitle) icons")
         iconCollection.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+
+        iconCollection.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        iconCollection.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        iconCollection.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        iconCollection.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        iconCollection.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        iconCollection.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
 
         iconCollection.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         iconCollection.onRenameKey = { [weak self] in self?.beginRenameSelection() }
@@ -435,6 +502,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         columnBrowser.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         columnBrowser.onRenameKey = { [weak self] in self?.beginRenameSelection() }
         columnBrowser.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        columnBrowser.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        columnBrowser.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        columnBrowser.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        columnBrowser.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        columnBrowser.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        columnBrowser.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
         contentView.addSubview(columnBrowser)
         pin(columnBrowser)
     }
@@ -459,6 +532,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         galleryView.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         galleryView.onRenameKey = { [weak self] in self?.beginRenameSelection() }
         galleryView.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        galleryView.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        galleryView.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        galleryView.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        galleryView.onDropPrepare = { [weak self] info in self?.preparePaneDrag(info) ?? false }
+        galleryView.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
+        galleryView.onDropConclude = { [weak self] in self?.clearPaneDropFeedback() }
         contentView.addSubview(galleryView)
         pin(galleryView)
     }
@@ -467,7 +546,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         statusBar.translatesAutoresizingMaskIntoConstraints = false
 
         statusSeparator.translatesAutoresizingMaskIntoConstraints = false
-        statusSeparator.boxType = .separator
+        statusSeparator.wantsLayer = true
+        statusSeparator.layer?.backgroundColor = NSColor.separatorColor.cgColor
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = .systemFont(ofSize: 11)
@@ -475,23 +555,55 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        sortButton.translatesAutoresizingMaskIntoConstraints = false
-        sortButton.isBordered = false
-        sortButton.bezelStyle = .inline
-        sortButton.font = .systemFont(ofSize: 11)
-        sortButton.imagePosition = .imageLeading
-        sortButton.contentTintColor = .secondaryLabelColor
-        sortButton.target = self
-        sortButton.action = #selector(showSortMenu(_:))
-        sortButton.setButtonType(.momentaryChange)
-        sortButton.toolTip = "Sort items"
-        sortButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        sortButton.setContentHuggingPriority(.required, for: .horizontal)
+        statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        statusLabel.setAccessibilityLabel("\(paneTitle) status")
 
+        transferIndicator.translatesAutoresizingMaskIntoConstraints = false
+        transferIndicator.style = .bar
+        transferIndicator.controlSize = .small
+        transferIndicator.isIndeterminate = false
+        transferIndicator.minValue = 0
+        transferIndicator.maxValue = 100
+        transferIndicator.isHidden = true
+        transferIndicator.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        transferIndicator.heightAnchor.constraint(equalToConstant: 6).isActive = true
+
+        cancelTransferButton.translatesAutoresizingMaskIntoConstraints = false
+        cancelTransferButton.title = "Cancel"
+        cancelTransferButton.bezelStyle = .rounded
+        cancelTransferButton.controlSize = .small
+        cancelTransferButton.font = .systemFont(ofSize: 11)
+        cancelTransferButton.target = self
+        cancelTransferButton.action = #selector(cancelActiveTransfer(_:))
+        cancelTransferButton.toolTip = "Stop the active transfer safely"
+        cancelTransferButton.isHidden = true
+        cancelTransferButton.setAccessibilityLabel("Cancel Transfer")
+
+        let rightStack = NSStackView(views: [transferIndicator, cancelTransferButton])
+        rightStack.orientation = .horizontal
+        rightStack.alignment = .centerY
+        rightStack.spacing = 6
+        rightStack.detachesHiddenViews = true
+        rightStack.translatesAutoresizingMaskIntoConstraints = false
         statusBar.addSubview(statusSeparator)
         statusBar.addSubview(statusLabel)
-        statusBar.addSubview(sortButton)
+        statusBar.addSubview(rightStack)
         rootView.addSubview(statusBar)
+
+        NSLayoutConstraint.activate([
+            statusLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
+            statusLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -6),
+            rightStack.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -8),
+            rightStack.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+        ])
+    }
+
+    @objc private func cancelActiveTransfer(_ sender: Any?) {
+        guard let job = context.transfers.jobs.first(where: { $0.state.isActive }) else { return }
+        context.transfers.cancelJob(job.id)
+        updateTransferProgress()
+        updateStatus()
     }
 
     private func pin(_ child: NSView) {
@@ -537,7 +649,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         model.$sortOrder
             .dropFirst()
             .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in self?.updateSortUI(); self?.updateStatus() }
+                DispatchQueue.main.async { [weak self] in self?.updateStatus() }
             }
             .store(in: &cancellables)
 
@@ -605,6 +717,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         switch model.viewMode {
         case .list:
             listTable.reloadData()
+            scheduleListColumnFit()
         case .icons:
             iconCollection.reloadData()
             updateCollectionFrameSoon()
@@ -617,7 +730,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         syncSelectionToViews()
         updateOverlay()
         updateStatus()
-        updateSortUI()
         updateHeader()
 
         if let pending = pendingRenameID, model.items.contains(where: { $0.id == pending }) {
@@ -633,6 +745,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     private func updateVisibleView(reload: Bool) {
         guard isViewLoaded else { return }
+        if model.viewMode == .list { scheduleListColumnFit() }
         listScroll.isHidden = model.viewMode != .list
         iconScroll.isHidden = model.viewMode != .icons
         columnBrowser.isHidden = model.viewMode != .columns
@@ -671,7 +784,6 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         freeSpacePath = ""
         cancelRename()
         updateHeader()
-        updateSortUI()
         updateStatus()
         onPathChanged?(model.currentURL)
         onVirtualTitleChanged?(model.virtualTitle)
@@ -689,15 +801,29 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         paneTitleLabel.font = .systemFont(ofSize: 12, weight: isActivePane ? .bold : .medium)
     }
 
+    private func updateHeaderVisibility() {
+        guard isViewLoaded else { return }
+        let width = Double(view.bounds.width)
+        let showTitle = LayoutMath.showsHeaderTitle(paneWidth: width)
+        if paneTitleLabel.isHidden != !showTitle {
+            paneTitleLabel.isHidden = !showTitle
+            rightLeadingToTitle.isActive = showTitle
+            rightLeadingToHeader.isActive = !showTitle
+        }
+        let showScope = headerScopeIsRequested && LayoutMath.showsSearchScope(paneWidth: width)
+        if scopePopup.isHidden != !showScope {
+            scopePopup.isHidden = !showScope
+        }
+    }
+
     private func updateHeader() {
         let scopeIndex = PaneSearchScope.allCases.firstIndex(of: model.searchScope) ?? 0
-        if scopeControl.selectedSegment != scopeIndex {
-            scopeControl.selectedSegment = scopeIndex
+        if scopePopup.indexOfSelectedItem != scopeIndex {
+            scopePopup.selectItem(at: scopeIndex)
         }
-        scopeControl.isEnabled = !model.isVirtual
-        scopeControl.alphaValue = model.isVirtual ? 0.45 : 1
-        // Search scope pills only make sense while a query is active.
-        scopeControl.isHidden = model.searchQuery.isEmpty && !model.isSearching && !model.isRecursiveSearch
+        scopePopup.isEnabled = !model.isVirtual
+        headerScopeIsRequested = !model.searchQuery.isEmpty || model.isSearching || model.isRecursiveSearch
+        updateHeaderVisibility()
 
         if model.isSearching {
             searchSummaryLabel.stringValue = model.searchSummary ?? "Searching…"
@@ -721,21 +847,19 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         }
     }
 
-    private func updateSortUI() {
-        let order = model.sortOrder
-        let arrow = order.ascending ? "↑" : "↓"
-        sortButton.title = "Sort: \(order.field.title) \(arrow)"
-        sortButton.image = SystemSymbol.image("arrow.up.arrow.down", pointSize: 10, weight: .medium)
-        sortButton.toolTip = "Sort by \(order.field.title), \(order.ascending ? "ascending" : "descending"). Folders on top: \(order.foldersFirst ? "on" : "off")."
-    }
-
     private func updateTransferProgress() {
         guard let job = context.transfers.jobs.first(where: { $0.state.isActive }) else {
             transferIndicator.isHidden = true
             transferIndicator.doubleValue = 0
+            cancelTransferButton.isHidden = true
+            cancelTransferButton.isEnabled = true
             return
         }
         transferIndicator.isHidden = false
+        cancelTransferButton.isHidden = false
+        cancelTransferButton.isEnabled = !job.isStopping
+        cancelTransferButton.title = job.isStopping ? "Stopping…" : "Cancel"
+        cancelTransferButton.toolTip = "Stop \(job.title) safely"
         if job.state == .preparing || job.progress.totalBytes <= 0 {
             transferIndicator.isIndeterminate = true
             transferIndicator.startAnimation(nil)
@@ -854,6 +978,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private func updateStatus() {
         if let dropText = dropStatusText {
             statusLabel.stringValue = dropText
+            statusLabel.toolTip = dropText
             statusLabel.textColor = .controlAccentColor
             return
         }
@@ -920,16 +1045,22 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     private func updateCollectionFrame() {
-        guard isViewLoaded, iconScroll.contentSize.width > 0 else { return }
-        let width = max(iconScroll.contentSize.width, 100)
-        if let layout = iconCollection.collectionViewLayout {
-            layout.invalidateLayout()
-            let content = layout.collectionViewContentSize
-            let height = max(iconScroll.contentSize.height, content.height)
-            let target = NSRect(x: 0, y: 0, width: width, height: height)
-            if iconCollection.frame != target {
-                iconCollection.frame = target
-            }
+        guard isViewLoaded, iconScroll.contentSize.width > 1 else { return }
+        let availableWidth = iconScroll.contentSize.width
+        let availableHeight = iconScroll.contentSize.height
+        guard let layout = iconCollection.collectionViewLayout as? AdaptiveIconFlowLayout else { return }
+        if abs(iconCollection.frame.width - availableWidth) > 0.5 {
+            var resized = iconCollection.frame
+            resized.size.width = availableWidth
+            iconCollection.frame = resized
+        }
+        layout.applyMetrics(forWidth: availableWidth, height: availableHeight)
+        layout.invalidateLayout()
+        let content = layout.collectionViewContentSize
+        let height = max(availableHeight, content.height)
+        let target = NSRect(x: 0, y: 0, width: availableWidth, height: height)
+        if iconCollection.frame != target {
+            iconCollection.frame = target
         }
     }
 
@@ -1280,6 +1411,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             }
             model.refresh()
             onSelectionChanged?([])
+            NotificationCenter.default.post(name: .asterFileSystemDidChange, object: nil)
         }
         if let firstError {
             presentError(title: "Couldn’t Move to Trash", message: firstError.localizedDescription)
@@ -1518,28 +1650,13 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         context.settings.setDefaultSortOrder(model.sortOrder)
     }
 
-    @objc private func showSortMenu(_ sender: NSButton) {
-        activate()
-        let menu = SortMenuBuilder.build(
-            order: model.sortOrder,
-            target: self,
-            fieldAction: #selector(sortFieldChosen(_:)),
-            ascendingAction: #selector(sortAscendingChosen(_:)),
-            descendingAction: #selector(sortDescendingChosen(_:)),
-            foldersFirstAction: #selector(sortFoldersFirstToggled(_:)),
-            defaultAction: #selector(sortUseAsDefaultChosen(_:)),
-            viewOptionsAction: #selector(showViewOptionsAction(_:))
-        )
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
-    }
-
     @objc private func showViewOptionsAction(_ sender: Any?) {
         (view.window?.windowController as? WorkspaceWindowController)?.showViewOptions(sender)
     }
 
-    @objc private func scopeControlChanged(_ sender: NSSegmentedControl) {
+    @objc private func scopeControlChanged(_ sender: NSPopUpButton) {
         let scopes = PaneSearchScope.allCases
-        let index = min(max(sender.selectedSegment, 0), scopes.count - 1)
+        let index = min(max(sender.indexOfSelectedItem, 0), scopes.count - 1)
         activate()
         model.setSearchScope(scopes[index])
     }
@@ -1551,12 +1668,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             NSSound.beep()
             return
         }
-        guard let frame = renameFrame(for: item) else {
+        guard let rawFrame = renameFrame(for: item) else {
             NSSound.beep()
             return
         }
         renamingItem = item
-        renameField.frame = frame
+        renameField.frame = clampedRenameFrame(rawFrame)
         renameField.stringValue = item.name
         renameField.isHidden = false
         view.window?.makeFirstResponder(renameField)
@@ -1568,6 +1685,17 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         } else {
             renameField.selectText(nil)
         }
+    }
+
+    private func clampedRenameFrame(_ rect: NSRect) -> NSRect {
+        let container = contentView.frame
+        guard container.width > 1, container.height > 1 else { return rect }
+        let inset = container.insetBy(dx: 4, dy: 4)
+        let width = min(max(rect.width, 80), max(40, inset.width))
+        let height = min(max(rect.height, 22), max(18, inset.height))
+        let x = min(max(rect.minX, inset.minX), max(inset.minX, inset.maxX - width))
+        let y = min(max(rect.minY, inset.minY), max(inset.minY, inset.maxY - height))
+        return NSRect(x: x, y: y, width: width, height: height)
     }
 
     private func renameFrame(for item: FileItem) -> NSRect? {
@@ -1788,10 +1916,17 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     // MARK: Drag and drop
 
-    private func draggedURLs(from info: NSDraggingInfo) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
-        return (urls ?? []).map(\.standardizedFileURL)
+    private struct PaneDropTarget {
+        let destination: URL
+        let hovered: FileItem?
+        let highlightRect: NSRect?
+        let insertionLineY: CGFloat?
+        let lineLeading: CGFloat
+        let lineTrailing: CGFloat
+    }
+
+    private func isDropFolder(_ item: FileItem) -> Bool {
+        item.isDirectory && !item.isSymbolicLink && item.url.pathExtension.lowercased() != "app"
     }
 
     private func dropModifier(for info: NSDraggingInfo) -> DropModifier {
@@ -1799,142 +1934,381 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         if flags.contains(.option) { return .copy }
         if flags.contains(.command) { return .move }
         let mask = info.draggingSourceOperationMask
-        if !mask.contains(.generic) {
-            let hasCopy = mask.contains(.copy)
-            let hasMove = mask.contains(.move)
-            if hasCopy && !hasMove { return .copy }
-            if hasMove && !hasCopy { return .move }
-        }
+        let hasCopy = mask.contains(.copy)
+        let hasMove = mask.contains(.move)
+        if hasCopy && !hasMove { return .copy }
+        if hasMove && !hasCopy { return .move }
         return .none
     }
 
-    private func hoveredFolder(atWindowPoint point: NSPoint) -> FileItem? {
+    private func paneDropTarget(for info: NSDraggingInfo) -> PaneDropTarget? {
+        guard !model.isVirtual, model.state == .loaded else { return nil }
+        let windowPoint = info.draggingLocation
+        let fallback = PaneDropTarget(
+            destination: model.currentURL,
+            hovered: nil,
+            highlightRect: nil,
+            insertionLineY: nil,
+            lineLeading: 0,
+            lineTrailing: 0
+        )
         switch model.viewMode {
         case .list:
-            let local = listTable.convert(point, from: nil)
+            let local = listTable.convert(windowPoint, from: nil)
             let row = listTable.row(at: local)
-            guard row >= 0, row < model.items.count else { return nil }
-            let item = model.items[row]
-            return item.isDirectory && !item.isSymbolicLink && item.url.pathExtension.lowercased() != "app" ? item : nil
+            let visible = listTable.visibleRect
+            let leading = dropOverlay.convert(NSPoint(x: visible.minX + 6, y: visible.minY), from: listTable).x
+            let trailing = dropOverlay.convert(NSPoint(x: visible.maxX - 6, y: visible.minY), from: listTable).x
+            if row >= 0, row < model.items.count {
+                let item = model.items[row]
+                let rowRect = listTable.rect(ofRow: row)
+                if isDropFolder(item) {
+                    let rect = listTable.convert(rowRect, to: dropOverlay).insetBy(dx: 3, dy: 1)
+                    return PaneDropTarget(
+                        destination: item.url,
+                        hovered: item,
+                        highlightRect: rect,
+                        insertionLineY: nil,
+                        lineLeading: leading,
+                        lineTrailing: trailing
+                    )
+                }
+                let localY = local.y < rowRect.midY ? rowRect.minY : rowRect.maxY
+                let overlayY = dropOverlay.convert(NSPoint(x: rowRect.minX, y: localY), from: listTable).y
+                let lineY = min(max(dropOverlay.bounds.minY + 2, overlayY), dropOverlay.bounds.maxY - 2)
+                return PaneDropTarget(
+                    destination: model.currentURL,
+                    hovered: nil,
+                    highlightRect: nil,
+                    insertionLineY: lineY,
+                    lineLeading: leading,
+                    lineTrailing: trailing
+                )
+            }
+            let overlayPoint = dropOverlay.convert(local, from: listTable)
+            let lineY = min(max(dropOverlay.bounds.minY + 2, overlayPoint.y), dropOverlay.bounds.maxY - 2)
+            return PaneDropTarget(
+                destination: model.currentURL,
+                hovered: nil,
+                highlightRect: nil,
+                insertionLineY: lineY,
+                lineLeading: leading,
+                lineTrailing: trailing
+            )
         case .icons:
-            let local = iconCollection.convert(point, from: nil)
-            guard let indexPath = iconCollection.indexPathForItem(at: local), indexPath.item < model.items.count else { return nil }
-            let item = model.items[indexPath.item]
-            return item.isDirectory && !item.isSymbolicLink && item.url.pathExtension.lowercased() != "app" ? item : nil
+            let local = iconCollection.convert(windowPoint, from: nil)
+            if let indexPath = iconCollection.indexPathForItem(at: local), indexPath.item < model.items.count {
+                let item = model.items[indexPath.item]
+                if isDropFolder(item), let attributes = iconCollection.layoutAttributesForItem(at: indexPath) {
+                    let rect = dropOverlay.convert(attributes.frame, from: iconCollection).insetBy(dx: 3, dy: 2)
+                    return PaneDropTarget(
+                        destination: item.url,
+                        hovered: item,
+                        highlightRect: rect,
+                        insertionLineY: nil,
+                        lineLeading: 0,
+                        lineTrailing: 0
+                    )
+                }
+            }
+            return fallback
         case .columns:
-            return columnBrowser.folderItem(atWindowPoint: point)
+            if let target = columnBrowser.dropTarget(atWindowPoint: windowPoint) {
+                let rect = columnBrowser.convert(target.rect, to: dropOverlay).insetBy(dx: 2, dy: 1)
+                return PaneDropTarget(
+                    destination: target.item.url,
+                    hovered: target.item,
+                    highlightRect: rect,
+                    insertionLineY: nil,
+                    lineLeading: 0,
+                    lineTrailing: 0
+                )
+            }
+            return fallback
         case .gallery:
-            return galleryView.folderItem(atWindowPoint: point)
+            if let target = galleryView.folderDropTarget(atWindowPoint: windowPoint) {
+                let rect = galleryView.convert(target.rect, to: dropOverlay).insetBy(dx: 2, dy: 2)
+                return PaneDropTarget(
+                    destination: target.item.url,
+                    hovered: target.item,
+                    highlightRect: rect,
+                    insertionLineY: nil,
+                    lineLeading: 0,
+                    lineTrailing: 0
+                )
+            }
+            return fallback
         }
     }
 
-    private func paneDropDestination(for info: NSDraggingInfo) -> (destination: URL, hovered: FileItem?)? {
-        guard !model.isVirtual else { return nil }
-        let hovered = hoveredFolder(atWindowPoint: info.draggingLocation)
-        return (hovered?.url ?? model.currentURL, hovered)
+    /// Validates a drop and returns the operation plus the user-facing message.
+    func dropDecision(urls: [URL], destination: URL, modifier: DropModifier, toTrash: Bool) -> DropDecision {
+        let validation = DropValidationRules.validate(
+            urls: urls,
+            destination: destination,
+            destinationName: DisplayFormat.folderName(for: destination),
+            modifier: modifier,
+            toTrash: toTrash,
+            trashDirectory: FavoritesStore.trashURL
+        )
+        return DropDecision(validation)
     }
 
     func validateDrop(urls: [URL], destination: URL, modifier: DropModifier, toTrash: Bool) -> NSDragOperation {
-        let validSources = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !validSources.isEmpty else { return [] }
-        if toTrash {
-            let trashPrefix = FavoritesStore.trashURL.standardizedFileURL.path + "/"
-            let candidates = validSources.filter { !$0.standardizedFileURL.path.hasPrefix(trashPrefix) }
-            return candidates.isEmpty ? [] : .move
-        }
-        // App bundles (including the AirDrop shortcut) are not folders to drop into.
-        guard destination.pathExtension.lowercased() != "app" else { return [] }
-        guard let plan = try? DropPlanner.plan(sources: validSources, destinationDirectory: destination, modifier: modifier) else {
-            return []
-        }
-        guard !plan.actions.isEmpty else { return [] }
-        var operation: NSDragOperation = []
-        if plan.hasCopy { operation.insert(.copy) }
-        if plan.hasMove { operation.insert(.move) }
-        return operation
+        dropDecision(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash).operation
     }
 
     @discardableResult
     func performDrop(urls: [URL], destination: URL, modifier: DropModifier, toTrash: Bool) -> Bool {
-        let validSources = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !validSources.isEmpty else { return false }
+        let decision = dropDecision(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash)
+        guard decision.isAllowed else { return false }
+        let existing = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !existing.isEmpty else { return false }
         if toTrash {
             let trashPrefix = FavoritesStore.trashURL.standardizedFileURL.path + "/"
-            let candidates = validSources.filter { !$0.standardizedFileURL.path.hasPrefix(trashPrefix) }
+            let candidates = existing.filter { !$0.standardizedFileURL.path.hasPrefix(trashPrefix) }
             guard !candidates.isEmpty else { return false }
             moveURLsToTrash(candidates)
             return true
         }
-        guard destination.pathExtension.lowercased() != "app" else { return false }
-        guard let plan = try? DropPlanner.plan(sources: validSources, destinationDirectory: destination, modifier: modifier),
-              !plan.actions.isEmpty else {
-            return false
-        }
+        guard let plan = try? DropPlanner.plan(
+            sources: existing,
+            destinationDirectory: destination,
+            modifier: modifier
+        ), !plan.actions.isEmpty else { return false }
         let copies = plan.actions.filter { $0.operation == .copy }.map(\.source)
         let moves = plan.actions.filter { $0.operation == .move }.map(\.source)
         let verify = context.settings.copyVerifiesContents
+        var enqueued = false
         if !copies.isEmpty {
-            _ = context.transfers.enqueue(sources: copies, destination: destination, operation: .copy, verifyContents: verify)
+            if context.transfers.enqueue(sources: copies, destination: destination, operation: .copy, verifyContents: verify) != nil {
+                enqueued = true
+            }
         }
         if !moves.isEmpty {
-            _ = context.transfers.enqueue(sources: moves, destination: destination, operation: .move, verifyContents: verify)
+            if context.transfers.enqueue(sources: moves, destination: destination, operation: .move, verifyContents: verify) != nil {
+                enqueued = true
+            }
         }
-        return true
+        if enqueued {
+            updateTransferProgress()
+            updateStatus()
+        }
+        return enqueued
     }
 
     private func validatePaneDrag(_ info: NSDraggingInfo) -> NSDragOperation {
-        guard model.state == .loaded, let target = paneDropDestination(for: info) else {
-            clearPaneDropFeedback()
-            return []
-        }
-        let urls = draggedURLs(from: info)
-        let modifier = dropModifier(for: info)
-        let operation = validateDrop(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
-        guard !operation.isEmpty else {
-            clearPaneDropFeedback()
-            return []
-        }
-        setPaneDropFeedback(destination: target.destination, hovered: target.hovered, operation: operation)
-        scheduleSpringLoad(hovered: target.hovered)
-        return operation
+        let urls = DraggedFileURLs.read(from: info.draggingPasteboard)
+        return paneHover(urls: urls, at: info.draggingLocation, modifier: dropModifier(for: info))
+    }
+
+    private func preparePaneDrag(_ info: NSDraggingInfo) -> Bool {
+        let urls = DraggedFileURLs.read(from: info.draggingPasteboard)
+        return panePrepare(urls: urls, at: info.draggingLocation, modifier: dropModifier(for: info))
     }
 
     private func performPaneDrag(_ info: NSDraggingInfo) -> Bool {
-        guard model.state == .loaded, let target = paneDropDestination(for: info) else {
+        let urls = DraggedFileURLs.read(from: info.draggingPasteboard)
+        return panePerform(urls: urls, at: info.draggingLocation, modifier: dropModifier(for: info))
+    }
+
+    private func paneDropTarget(at windowPoint: NSPoint) -> PaneDropTarget? {
+        guard !model.isVirtual, model.state == .loaded else { return nil }
+        let fallback = PaneDropTarget(
+            destination: model.currentURL,
+            hovered: nil,
+            highlightRect: nil,
+            insertionLineY: nil,
+            lineLeading: 0,
+            lineTrailing: 0
+        )
+        switch model.viewMode {
+        case .list:
+            let local = listTable.convert(windowPoint, from: nil)
+            let row = listTable.row(at: local)
+            let visible = listTable.visibleRect
+            let leading = dropOverlay.convert(NSPoint(x: visible.minX + 6, y: visible.minY), from: listTable).x
+            let trailing = dropOverlay.convert(NSPoint(x: visible.maxX - 6, y: visible.minY), from: listTable).x
+            if row >= 0, row < model.items.count {
+                let item = model.items[row]
+                let rowRect = listTable.rect(ofRow: row)
+                if isDropFolder(item) {
+                    let rect = listTable.convert(rowRect, to: dropOverlay).insetBy(dx: 3, dy: 1)
+                    return PaneDropTarget(
+                        destination: item.url,
+                        hovered: item,
+                        highlightRect: rect,
+                        insertionLineY: nil,
+                        lineLeading: leading,
+                        lineTrailing: trailing
+                    )
+                }
+                let localY = local.y < rowRect.midY ? rowRect.minY : rowRect.maxY
+                let overlayY = dropOverlay.convert(NSPoint(x: rowRect.minX, y: localY), from: listTable).y
+                let lineY = min(max(dropOverlay.bounds.minY + 2, overlayY), dropOverlay.bounds.maxY - 2)
+                return PaneDropTarget(
+                    destination: model.currentURL,
+                    hovered: nil,
+                    highlightRect: nil,
+                    insertionLineY: lineY,
+                    lineLeading: leading,
+                    lineTrailing: trailing
+                )
+            }
+            let overlayPoint = dropOverlay.convert(local, from: listTable)
+            let lineY = min(max(dropOverlay.bounds.minY + 2, overlayPoint.y), dropOverlay.bounds.maxY - 2)
+            return PaneDropTarget(
+                destination: model.currentURL,
+                hovered: nil,
+                highlightRect: nil,
+                insertionLineY: lineY,
+                lineLeading: leading,
+                lineTrailing: trailing
+            )
+        case .icons:
+            let local = iconCollection.convert(windowPoint, from: nil)
+            if let indexPath = iconCollection.indexPathForItem(at: local), indexPath.item < model.items.count {
+                let item = model.items[indexPath.item]
+                if isDropFolder(item), let attributes = iconCollection.layoutAttributesForItem(at: indexPath) {
+                    let rect = dropOverlay.convert(attributes.frame, from: iconCollection).insetBy(dx: 3, dy: 2)
+                    return PaneDropTarget(
+                        destination: item.url,
+                        hovered: item,
+                        highlightRect: rect,
+                        insertionLineY: nil,
+                        lineLeading: 0,
+                        lineTrailing: 0
+                    )
+                }
+            }
+            return fallback
+        case .columns:
+            if let target = columnBrowser.dropTarget(atWindowPoint: windowPoint) {
+                let rect = columnBrowser.convert(target.rect, to: dropOverlay).insetBy(dx: 2, dy: 1)
+                return PaneDropTarget(
+                    destination: target.item.url,
+                    hovered: target.item,
+                    highlightRect: rect,
+                    insertionLineY: nil,
+                    lineLeading: 0,
+                    lineTrailing: 0
+                )
+            }
+            return fallback
+        case .gallery:
+            if let target = galleryView.folderDropTarget(atWindowPoint: windowPoint) {
+                let rect = galleryView.convert(target.rect, to: dropOverlay).insetBy(dx: 2, dy: 2)
+                return PaneDropTarget(
+                    destination: target.item.url,
+                    hovered: target.item,
+                    highlightRect: rect,
+                    insertionLineY: nil,
+                    lineLeading: 0,
+                    lineTrailing: 0
+                )
+            }
+            return fallback
+        }
+    }
+
+    private func paneHover(urls: [URL], at windowPoint: NSPoint, modifier: DropModifier) -> NSDragOperation {
+        guard let window = view.window else { return [] }
+        if model.isVirtual {
+            cancelSpringLoad()
+            showRejectedFeedback(
+                message: "This is a saved view. Open a folder to drop items",
+                at: windowPoint,
+                window: window
+            )
+            return []
+        }
+        guard model.state == .loaded else {
+            cancelSpringLoad()
+            showRejectedFeedback(
+                message: "This folder is not ready for drops yet",
+                at: windowPoint,
+                window: window
+            )
+            return []
+        }
+        guard let target = paneDropTarget(at: windowPoint) else { return [] }
+        let decision = dropDecision(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
+        guard decision.isAllowed, !decision.operation.isEmpty else {
+            cancelSpringLoad()
+            showRejectedFeedback(message: decision.message, at: windowPoint, window: window)
+            return []
+        }
+        setPaneDropFeedback(target: target, decision: decision, at: windowPoint, window: window)
+        scheduleSpringLoad(hovered: target.hovered)
+        return decision.operation
+    }
+
+    private func panePrepare(urls: [URL], at windowPoint: NSPoint, modifier: DropModifier) -> Bool {
+        guard model.state == .loaded, !model.isVirtual, let target = paneDropTarget(at: windowPoint) else { return false }
+        let decision = dropDecision(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
+        return decision.isAllowed && !decision.operation.isEmpty
+    }
+
+    private func panePerform(urls: [URL], at windowPoint: NSPoint, modifier: DropModifier) -> Bool {
+        guard model.state == .loaded, !model.isVirtual, let target = paneDropTarget(at: windowPoint) else {
             clearPaneDropFeedback()
             return false
         }
+        let decision = dropDecision(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
         clearPaneDropFeedback()
-        let urls = draggedURLs(from: info)
-        let modifier = dropModifier(for: info)
+        guard decision.isAllowed else { return false }
         return performDrop(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
     }
 
-    private func setPaneDropFeedback(destination: URL, hovered: FileItem?, operation: NSDragOperation) {
+    private func setPaneDropFeedback(target: PaneDropTarget, decision: DropDecision, at windowPoint: NSPoint, window: NSWindow) {
         rootView.layer?.borderWidth = 2
-        rootView.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor
-        let name = DisplayFormat.folderName(for: destination)
-        let verb: String
-        if hovered != nil {
-            verb = "Open"
-        } else if operation == .copy {
-            verb = "Copy"
-        } else if operation == .move {
-            verb = "Move"
-        } else {
-            verb = "Drop"
+        rootView.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor
+        if let blended = NSColor.windowBackgroundColor.blended(withFraction: 0.10, of: .controlAccentColor) {
+            rootView.layer?.backgroundColor = blended.cgColor
         }
-        dropStatusText = "\(verb) to “\(name)”"
+        dropOverlay.feedback = PaneDropOverlayView.Feedback(
+            highlightRect: target.highlightRect,
+            insertionLineY: target.insertionLineY,
+            lineLeading: target.lineLeading,
+            lineTrailing: target.lineTrailing,
+            tint: .controlAccentColor
+        )
+        dropStatusText = decision.message
+        updateStatus()
+        context.dragFeedback.show(message: decision.message, allowed: true, at: windowPoint, in: window)
+    }
+
+    private func showRejectedFeedback(message: String, at windowPoint: NSPoint, window: NSWindow) {
+        highlightPaneOnly()
+        dropOverlay.feedback = nil
+        dropStatusText = message
+        updateStatus()
+        context.dragFeedback.show(message: message, allowed: false, at: windowPoint, in: window)
+    }
+
+    private func highlightPaneOnly() {
+        rootView.layer?.borderWidth = 0
+        rootView.layer?.borderColor = nil
+        rootView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    }
+
+    private func clearPaneDropHighlight() {
+        guard isViewLoaded else { return }
+        highlightPaneOnly()
+        dropOverlay.feedback = nil
+        dropStatusText = nil
+        cancelSpringLoad()
         updateStatus()
     }
 
     private func clearPaneDropFeedback() {
         guard isViewLoaded else { return }
-        rootView.layer?.borderWidth = 0
-        rootView.layer?.borderColor = nil
-        dropStatusText = nil
-        cancelSpringLoad()
-        updateStatus()
+        clearPaneDropHighlight()
+        if let window = view.window {
+            context.dragFeedback.hide(in: window)
+        } else {
+            context.dragFeedback.hide()
+        }
     }
 
     private func scheduleSpringLoad(hovered: FileItem?) {
@@ -2014,6 +2388,192 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 }
 
+// MARK: - Automation hooks
+
+extension FilePaneViewController {
+    func auditResolveModifier(sourceMask: NSDragOperation, override: DropModifier?) -> DropModifier {
+        if let override { return override }
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.option) { return .copy }
+        if flags.contains(.command) { return .move }
+        let hasCopy = sourceMask.contains(.copy)
+        let hasMove = sourceMask.contains(.move)
+        if hasCopy && !hasMove { return .copy }
+        if hasMove && !hasCopy { return .move }
+        return .none
+    }
+
+    func auditWindowPoint(forItemID id: FileItem.ID) -> NSPoint? {
+        guard let index = model.items.firstIndex(where: { $0.id == id }) else { return nil }
+        view.layoutSubtreeIfNeeded()
+        switch model.viewMode {
+        case .list:
+            listTable.scrollRowToVisible(index)
+            view.layoutSubtreeIfNeeded()
+            let rect = listTable.rect(ofRow: index)
+            guard rect.height > 0 else { return nil }
+            return listTable.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        case .icons:
+            let indexPath = IndexPath(item: index, section: 0)
+            iconCollection.scrollToItems(at: Set([indexPath]), scrollPosition: [])
+            iconCollection.layoutSubtreeIfNeeded()
+            guard let attributes = iconCollection.layoutAttributesForItem(at: indexPath) else { return nil }
+            return iconCollection.convert(NSPoint(x: attributes.frame.midX, y: attributes.frame.midY), to: nil)
+        case .columns:
+            return columnBrowser.windowPoint(forItemID: id)
+        case .gallery:
+            return galleryView.windowPoint(forItemID: id)
+        }
+    }
+
+    func auditHoverDrop(
+        urls: [URL],
+        at windowPoint: NSPoint,
+        sourceMask: NSDragOperation = [.copy, .move],
+        modifier: DropModifier? = nil
+    ) -> NSDragOperation {
+        paneHover(urls: urls, at: windowPoint, modifier: auditResolveModifier(sourceMask: sourceMask, override: modifier))
+    }
+
+    func auditPrepareDrop(
+        urls: [URL],
+        at windowPoint: NSPoint,
+        sourceMask: NSDragOperation = [.copy, .move],
+        modifier: DropModifier? = nil
+    ) -> Bool {
+        panePrepare(urls: urls, at: windowPoint, modifier: auditResolveModifier(sourceMask: sourceMask, override: modifier))
+    }
+
+    func auditPerformDrop(
+        urls: [URL],
+        at windowPoint: NSPoint,
+        sourceMask: NSDragOperation = [.copy, .move],
+        modifier: DropModifier? = nil
+    ) -> Bool {
+        panePerform(urls: urls, at: windowPoint, modifier: auditResolveModifier(sourceMask: sourceMask, override: modifier))
+    }
+
+    func auditExitDrop() {
+        clearPaneDropFeedback()
+    }
+
+    func auditDropDestinationView() -> NSView {
+        switch model.viewMode {
+        case .list: return listTable
+        case .icons: return iconCollection
+        case .columns: return columnBrowser
+        case .gallery: return galleryView
+        }
+    }
+
+    func auditDestinationAcceptsFileURLs() -> Bool {
+        rootView.registeredDraggedTypes.contains(.fileURL)
+            && auditDropDestinationView().registeredDraggedTypes.contains(.fileURL)
+    }
+
+    func auditSourceURLsForSelection() -> [URL] {
+        switch model.viewMode {
+        case .list:
+            return listTable.selectedRowIndexes.compactMap { row in
+                guard row >= 0, row < model.items.count else { return nil }
+                guard let writer = self.tableView(listTable, pasteboardWriterForRow: row) as? NSURL else { return nil }
+                return (writer as URL).standardizedFileURL
+            }
+        case .icons:
+            guard let pressedID = model.items.first(where: { model.selectedIDs.contains($0.id) })?.id else { return [] }
+            return iconDraggedItems(forPressedID: pressedID).map { $0.url.standardizedFileURL }
+        case .columns:
+            guard let firstID = model.items.first(where: { model.selectedIDs.contains($0.id) })?.id else { return [] }
+            return columnBrowser.finalColumnPasteboardURLs(forItemID: firstID)
+        case .gallery:
+            guard let firstID = model.items.first(where: { model.selectedIDs.contains($0.id) })?.id else { return [] }
+            return galleryView.dragURLs(forItemID: firstID)
+        }
+    }
+
+    func auditSetSelection(_ ids: Set<FileItem.ID>) {
+        model.selectedIDs = ids
+        syncSelectionToViews()
+    }
+
+    func auditDropOverlayHasFeedback() -> Bool {
+        !dropOverlay.isHidden && dropOverlay.feedback != nil
+    }
+
+    func auditDropOverlayHasCellHighlight() -> Bool {
+        dropOverlay.feedback?.highlightRect != nil
+    }
+
+    func auditDropOverlayHasInsertionLine() -> Bool {
+        dropOverlay.feedback?.insertionLineY != nil
+    }
+
+    func auditPaneBorderIsHighlighted() -> Bool {
+        (rootView.layer?.borderWidth ?? 0) >= 1.5
+    }
+
+    func auditClearIconDragState() {
+        iconDragStarted = false
+        iconDragActive = false
+        iconPressedItemID = nil
+        iconMouseDownPoint = nil
+        iconPendingCollapseID = nil
+    }
+
+    func auditTransferControlsVisible() -> Bool {
+        !transferIndicator.isHidden && !cancelTransferButton.isHidden
+    }
+
+    func auditCancelActiveTransfer() {
+        cancelActiveTransfer(nil)
+    }
+
+    func auditStatusText() -> String {
+        statusLabel.stringValue
+    }
+
+    func auditLayoutViolations() -> [String] {
+        var problems: [String] = []
+        if model.viewMode == .list {
+            fitListColumns()
+        }
+        let paneBounds = view.bounds
+        func check(_ v: NSView, _ name: String) {
+            guard !v.isHidden else { return }
+            let rect = v.convert(v.bounds, to: view)
+            if rect.minX < -1.5 || rect.minY < -1.5 || rect.maxX > paneBounds.maxX + 1.5 || rect.maxY > paneBounds.maxY + 1.5 {
+                problems.append("\(name) frame \(NSStringFromRect(rect)) exceeds pane \(NSStringFromRect(paneBounds))")
+            }
+        }
+        check(headerView, "header")
+        check(contentView, "content")
+        check(statusBar, "statusBar")
+        check(dropOverlay, "dropOverlay")
+        if model.viewMode == .list {
+            let columns = listTable.tableColumns
+            let total = columns.reduce(CGFloat(0)) { $0 + $1.width }
+            if total > listTable.bounds.width + 1.5 {
+                problems.append("list columns total \(Int(total)) exceeds table width \(Int(listTable.bounds.width))")
+            }
+            if listTable.frame.width > listScroll.contentSize.width + 1.5 {
+                problems.append("list table width \(Int(listTable.frame.width)) exceeds scroll content \(Int(listScroll.contentSize.width)) (pane \(Int(paneBounds.width)), scroll \(Int(listScroll.frame.width)), clip \(Int(listScroll.contentView.bounds.width)), columns \(columns.map { Int($0.width) }))")
+            }
+            if let header = listTable.headerView, !header.isHidden {
+                let headerRect = header.convert(header.bounds, to: view)
+                if headerRect.maxX > paneBounds.maxX + 1.5 {
+                    problems.append("list header exceeds pane width (header \(NSStringFromRect(headerRect)), pane \(NSStringFromRect(paneBounds)))")
+                }
+            }
+        }
+        if model.viewMode == .icons {
+            if iconCollection.frame.width > iconScroll.contentSize.width + 1.5 {
+                problems.append("icon collection width \(Int(iconCollection.frame.width)) exceeds scroll content \(Int(iconScroll.contentSize.width))")
+            }
+        }
+        return problems
+    }
+}
+
 // MARK: - Table view
 
 extension FilePaneViewController: NSTableViewDataSource, NSTableViewDelegate {
@@ -2086,8 +2646,126 @@ extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDe
         if let fileCell = cell as? FileCollectionViewItem {
             let image = iconThumbnails[item.id] ?? context.thumbnails.icon(for: item)
             fileCell.configure(item: item, icon: image, tags: item.tags)
+            fileCell.onClick = { [weak self] event in
+                self?.handleIconClick(indexPath: indexPath, event: event)
+            }
+            fileCell.onDoubleClick = { [weak self] _ in
+                guard let self, indexPath.item < self.model.items.count else { return }
+                self.activate()
+                self.open(self.model.items[indexPath.item])
+            }
+            fileCell.onDrag = { [weak self] event in
+                self?.handleIconDrag(indexPath: indexPath, event: event, sourceView: fileCell.dragSourceView)
+            }
+            fileCell.onMouseUp = { [weak self] _ in
+                self?.handleIconMouseUp()
+            }
+            fileCell.onMenu = { [weak self, weak fileCell] event in
+                guard let self, indexPath.item < self.model.items.count else { return nil }
+                self.activate()
+                let item = self.model.items[indexPath.item]
+                if !self.model.selectedIDs.contains(item.id) {
+                    self.model.selectedIDs = [item.id]
+                    self.iconAnchorID = item.id
+                }
+                return self.contextMenu(for: item, event: event)
+            }
+            fileCell.onDragEnded = { [weak self] in
+                self?.iconDragActive = false
+                self?.iconDragStarted = false
+                self?.iconPressedItemID = nil
+            }
         }
         return cell
+    }
+
+    private func handleIconClick(indexPath: IndexPath, event: NSEvent) {
+        guard indexPath.item < model.items.count else { return }
+        activate()
+        view.window?.makeFirstResponder(iconCollection)
+        let item = model.items[indexPath.item]
+        let id = item.id
+        iconPressedItemID = id
+        iconMouseDownPoint = event.locationInWindow
+        iconDragStarted = false
+        iconDragActive = false
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.command) {
+            var next = model.selectedIDs
+            if next.contains(id) {
+                next.remove(id)
+                if iconAnchorID == id { iconAnchorID = nil }
+            } else {
+                next.insert(id)
+                iconAnchorID = id
+            }
+            iconPendingCollapseID = nil
+            model.selectedIDs = next
+        } else if flags.contains(.shift), let anchorID = iconAnchorID,
+                  let anchorIndex = model.items.firstIndex(where: { $0.id == anchorID }) {
+            let low = min(anchorIndex, indexPath.item)
+            let high = max(anchorIndex, indexPath.item)
+            iconPendingCollapseID = nil
+            model.selectedIDs = Set(model.items[low...high].map(\.id))
+        } else {
+            if model.selectedIDs.contains(id) {
+                iconPendingCollapseID = id
+                iconAnchorID = id
+            } else {
+                iconPendingCollapseID = nil
+                iconAnchorID = id
+                model.selectedIDs = [id]
+            }
+        }
+    }
+
+    private func handleIconMouseUp() {
+        let shouldCollapse = !iconDragActive && !iconDragStarted
+        let pending = iconPendingCollapseID
+        iconMouseDownPoint = nil
+        iconPressedItemID = nil
+        iconPendingCollapseID = nil
+        iconDragStarted = false
+        iconDragActive = false
+        guard shouldCollapse, let pending, model.selectedIDs.count > 1 else { return }
+        model.selectedIDs = [pending]
+        iconAnchorID = pending
+    }
+
+    private func iconDraggedItems(forPressedID pressedID: FileItem.ID) -> [FileItem] {
+        if model.selectedIDs.contains(pressedID) {
+            return model.selectedItems
+        }
+        if let item = model.items.first(where: { $0.id == pressedID }) {
+            return [item]
+        }
+        return []
+    }
+
+    private func handleIconDrag(indexPath: IndexPath, event: NSEvent, sourceView: FileItemRootView) {
+        guard !iconDragStarted,
+              let start = iconMouseDownPoint,
+              let pressedID = iconPressedItemID else { return }
+        let dx = event.locationInWindow.x - start.x
+        let dy = event.locationInWindow.y - start.y
+        guard dx * dx + dy * dy > 16 else { return }
+        iconDragStarted = true
+        iconDragActive = true
+        iconPendingCollapseID = nil
+        let dragged = iconDraggedItems(forPressedID: pressedID)
+        guard !dragged.isEmpty else { return }
+        let local = sourceView.convert(event.locationInWindow, from: nil)
+        let draggingItems: [NSDraggingItem] = dragged.enumerated().map { index, draggedItem in
+            let draggingItem = NSDraggingItem(pasteboardWriter: draggedItem.url as NSURL)
+            let image = iconThumbnails[draggedItem.id] ?? context.thumbnails.icon(for: draggedItem)
+            let offset = CGFloat(index) * 6
+            draggingItem.setDraggingFrame(
+                NSRect(x: local.x - 28 + offset, y: local.y - 28 + offset, width: 56, height: 56),
+                contents: image
+            )
+            return draggingItem
+        }
+        sourceView.beginDraggingSession(with: draggingItems, event: event, source: sourceView)
     }
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
@@ -2130,6 +2808,129 @@ extension FilePaneViewController: QLPreviewPanelDataSource, QLPreviewPanelDelega
 
 // MARK: - Empty state view
 
+/// Grid layout for the icon view. It computes item frames directly instead of
+/// relying on NSCollectionViewFlowLayout, whose width validation warns during
+/// transient pane widths and under reserved scroll bar space.
+final class AdaptiveIconFlowLayout: NSCollectionViewLayout {
+    private(set) var itemSize = NSSize(width: 112, height: 114)
+    private(set) var sectionInset = NSEdgeInsets(top: 14, left: 12, bottom: 14, right: 12)
+    private(set) var interitemSpacing: CGFloat = 10
+    private(set) var lineSpacing: CGFloat = 10
+
+    private var itemAttributes: [IndexPath: NSCollectionViewLayoutAttributes] = [:]
+    private var contentSize = NSSize.zero
+    private var layoutWidth: CGFloat = -1
+    private var needsPrepare = true
+
+    func applyMetrics(forWidth width: CGFloat, height: CGFloat) {
+        if width > 1 {
+            let metrics = LayoutMath.iconItemLayout(
+                availableWidth: Double(width),
+                availableHeight: Double(height)
+            )
+            itemSize = NSSize(width: metrics.width, height: metrics.height)
+            sectionInset = NSEdgeInsets(
+                top: metrics.verticalInset,
+                left: metrics.horizontalInset,
+                bottom: metrics.verticalInset,
+                right: metrics.horizontalInset
+            )
+            interitemSpacing = metrics.spacing
+            lineSpacing = 10
+        } else {
+            itemSize = NSSize(width: 1, height: 1)
+            sectionInset = NSEdgeInsets()
+        }
+        needsPrepare = true
+    }
+
+    override func prepare() {
+        super.prepare()
+        recompute()
+    }
+
+    override var collectionViewContentSize: NSSize {
+        if needsPrepare { recompute() }
+        return contentSize
+    }
+
+    override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
+        if needsPrepare { recompute() }
+        return itemAttributes.values.filter { $0.frame.intersects(rect) }
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
+        if needsPrepare { recompute() }
+        return itemAttributes[indexPath]
+    }
+
+    override func layoutAttributesForSupplementaryView(
+        ofKind elementKind: NSCollectionView.SupplementaryElementKind,
+        at indexPath: IndexPath
+    ) -> NSCollectionViewLayoutAttributes? {
+        nil
+    }
+
+    override func layoutAttributesForDecorationView(
+        ofKind elementKind: NSCollectionView.DecorationElementKind,
+        at indexPath: IndexPath
+    ) -> NSCollectionViewLayoutAttributes? {
+        nil
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
+        abs(newBounds.width - layoutWidth) > 0.01
+    }
+
+    override func invalidateLayout() {
+        super.invalidateLayout()
+        needsPrepare = true
+    }
+
+    private func recompute() {
+        itemAttributes.removeAll(keepingCapacity: true)
+        needsPrepare = false
+        guard let collectionView else {
+            contentSize = .zero
+            layoutWidth = -1
+            return
+        }
+        let width = collectionView.bounds.width
+        layoutWidth = width
+        let count = collectionView.numberOfItems(inSection: 0)
+        let inset = sectionInset
+        let available = max(1, width - inset.left - inset.right)
+        let itemWidth = max(1, min(itemSize.width, available - 1))
+        let itemHeight = itemSize.height
+        let columns = max(1, Int(floor((available + interitemSpacing) / (itemWidth + interitemSpacing))))
+        let rows = count == 0 ? 0 : Int(ceil(Double(count) / Double(columns)))
+        let gridWidth = CGFloat(columns) * itemWidth + CGFloat(max(0, columns - 1)) * interitemSpacing
+        let originX = inset.left + max(0, (available - gridWidth) / 2)
+        for index in 0..<count {
+            let row = index / columns
+            let column = index % columns
+            let frame = NSRect(
+                x: originX + CGFloat(column) * (itemWidth + interitemSpacing),
+                y: inset.top + CGFloat(row) * (itemHeight + lineSpacing),
+                width: itemWidth,
+                height: itemHeight
+            )
+            let indexPath = IndexPath(item: index, section: 0)
+            let attributes = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
+            attributes.frame = frame
+            itemAttributes[indexPath] = attributes
+        }
+        let contentHeight: CGFloat
+        if count == 0 {
+            contentHeight = 0
+        } else {
+            contentHeight = inset.top + CGFloat(rows) * itemHeight
+                + CGFloat(max(0, rows - 1)) * lineSpacing + inset.bottom
+        }
+        contentSize = NSSize(width: width, height: contentHeight)
+    }
+}
+
 final class PaneEmptyStateView: NSView {
     var onAction: (() -> Void)?
 
@@ -2154,18 +2955,24 @@ final class PaneEmptyStateView: NSView {
         iconView.contentTintColor = .tertiaryLabelColor
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         titleLabel.alignment = .center
         titleLabel.textColor = .labelColor
+        titleLabel.maximumNumberOfLines = 2
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.cell?.wraps = true
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = .systemFont(ofSize: 12)
         subtitleLabel.alignment = .center
         subtitleLabel.textColor = .secondaryLabelColor
-        subtitleLabel.maximumNumberOfLines = 4
+        subtitleLabel.maximumNumberOfLines = 3
         subtitleLabel.lineBreakMode = .byWordWrapping
         subtitleLabel.cell?.wraps = true
-        subtitleLabel.preferredMaxLayoutWidth = 340
+        subtitleLabel.preferredMaxLayoutWidth = 300
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
         actionButton.translatesAutoresizingMaskIntoConstraints = false
         actionButton.bezelStyle = .rounded
@@ -2175,18 +2982,20 @@ final class PaneEmptyStateView: NSView {
         let stack = NSStackView(views: [spinner, iconView, titleLabel, subtitleLabel, actionButton])
         stack.orientation = .vertical
         stack.alignment = .centerX
-        stack.spacing = 10
+        stack.spacing = 8
+        stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -12),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -8),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
-            iconView.widthAnchor.constraint(equalToConstant: 46),
-            iconView.heightAnchor.constraint(equalToConstant: 46),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
+            iconView.widthAnchor.constraint(equalToConstant: 40),
+            iconView.heightAnchor.constraint(equalToConstant: 40),
             spinner.widthAnchor.constraint(equalToConstant: 24),
             spinner.heightAnchor.constraint(equalToConstant: 24)
         ])

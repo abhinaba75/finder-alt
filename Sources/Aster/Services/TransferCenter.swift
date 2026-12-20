@@ -117,6 +117,11 @@ final class TransferCenter: ObservableObject {
         return id
     }
 
+    /// True while at least one job can still be stopped.
+    var activeJobIDs: [UUID] {
+        jobs.filter { $0.state.isActive }.map(\.id)
+    }
+
     func cancelJob(_ id: UUID) {
         guard let task = tasks[id] else { return }
         updateJob(id) { job in

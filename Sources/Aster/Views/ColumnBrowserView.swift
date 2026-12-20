@@ -13,6 +13,12 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
     var onRenameKey: (() -> Void)?
     var onQuickLookKey: (() -> Void)?
     var onInteract: (() -> Void)?
+    var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropExit: (() -> Void)?
+    var onDropPrepare: ((NSDraggingInfo) -> Bool)?
+    var onDropPerform: ((NSDraggingInfo) -> Bool)?
+    var onDropConclude: (() -> Void)?
 
     private let scrollView = NSScrollView()
     private let stack = NSStackView()
@@ -25,6 +31,7 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        registerForDraggedTypes(DraggedFileURLs.registeredTypes)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasHorizontalScroller = true
         scrollView.hasVerticalScroller = false
@@ -58,6 +65,34 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) not used")
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropEnter?(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropUpdate?(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropExit?()
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDropExit?()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPrepare?(sender) ?? false
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPerform?(sender) ?? false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        onDropConclude?()
     }
 
     func configure(currentURL: URL, items: [FileItem], selectedIDs: Set<FileItem.ID>) {
@@ -127,22 +162,58 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
             column.onMouseDown = { [weak self] in self?.onInteract?() }
             columns.append(column)
             stack.addArrangedSubview(scroll)
+            scroll.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
         }
     }
 
     /// Returns the folder row under a window point, if any. Used for drop
     /// targeting and spring-loaded folders.
     func folderItem(atWindowPoint windowPoint: NSPoint) -> FileItem? {
+        dropTarget(atWindowPoint: windowPoint)?.item
+    }
+
+    /// Folder row and its rectangle in this view's coordinate system.
+    func dropTarget(atWindowPoint windowPoint: NSPoint) -> (item: FileItem, rect: NSRect)? {
         for column in columns {
             let point = column.convert(windowPoint, from: nil)
             let row = column.row(at: point)
             guard row >= 0, row < column.items.count else { continue }
             let item = column.items[row]
-            if item.isDirectory, !item.isSymbolicLink {
-                return item
+            if item.isDirectory, !item.isSymbolicLink, item.url.pathExtension.lowercased() != "app" {
+                let rect = column.convert(column.rect(ofRow: row), to: self)
+                return (item, rect)
             }
         }
         return nil
+    }
+
+    /// Window point at the center of the row for an item in the final column.
+    func windowPoint(forItemID id: FileItem.ID) -> NSPoint? {
+        guard let column = columns.last,
+              let row = column.items.firstIndex(where: { $0.id == id }) else { return nil }
+        column.scrollRowToVisible(row)
+        let rect = column.rect(ofRow: row)
+        let point = NSPoint(x: rect.midX, y: rect.midY)
+        return column.convert(point, to: nil)
+    }
+
+    func selectFinalColumnItem(_ id: FileItem.ID) {
+        guard let column = columns.last,
+              let row = column.items.firstIndex(where: { $0.id == id }) else { return }
+        column.select(rows: IndexSet(integer: row), notify: false)
+    }
+
+    func finalColumnPasteboardURLs(forItemID id: FileItem.ID) -> [URL] {
+        guard let column = columns.last,
+              let row = column.items.firstIndex(where: { $0.id == id }) else { return [] }
+        let indexes = column.selectedRowIndexes.contains(row) ? column.selectedRowIndexes : IndexSet(integer: row)
+        return indexes.compactMap { r in
+            guard r < column.items.count,
+                  let writer = tableView(column, pasteboardWriterForRow: r) else { return nil }
+            if let nsURL = writer as? NSURL { return (nsURL as URL).standardizedFileURL }
+            if let url = writer as? URL { return url.standardizedFileURL }
+            return nil
+        }
     }
 
     /// Frame of an item name in the root view's coordinates for inline rename.
@@ -176,8 +247,8 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         column.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name")))
         column.dataSource = self
         column.delegate = self
-        column.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
-        column.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        column.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        column.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
         column.onDeleteKey = { [weak self] in self?.onDeleteKey?() }
         column.onRenameKey = { [weak self] in self?.onRenameKey?() }
         column.onQuickLookKey = { [weak self] in self?.onQuickLookKey?() }
@@ -191,7 +262,6 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         scroll.drawsBackground = false
         scroll.documentView = column
         scroll.widthAnchor.constraint(equalToConstant: 210).isActive = true
-        scroll.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
         return (column, scroll)
     }
 
