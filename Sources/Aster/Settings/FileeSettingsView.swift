@@ -61,11 +61,11 @@ final class FileePreferences: ObservableObject {
     }
 
     func isOn(_ toggle: ConversionToggle) -> Bool {
-        values[toggle.key] ?? true
+        store.isOn(toggle)
     }
 
     func isKeyOn(_ key: String) -> Bool {
-        values[key] ?? true
+        store.isOn(key: key)
     }
 
     func clearShortcutConflict() {
