@@ -14,12 +14,82 @@ final class AppCoordinator {
         let favorites = FavoritesStore(defaults: defaults)
         let transfers = TransferCenter()
         let thumbnails = ThumbnailService(settings: settings)
-        self.context = AppContext(settings: settings, favorites: favorites, transfers: transfers, thumbnails: thumbnails)
+        let recents = RecentsStore(defaults: defaults)
+        let undo = UndoService()
+        let clipboard = ClipboardState()
+        self.context = AppContext(
+            settings: settings,
+            favorites: favorites,
+            transfers: transfers,
+            thumbnails: thumbnails,
+            recents: recents,
+            undo: undo,
+            clipboard: clipboard
+        )
         transfers.windowProvider = { [weak self] in self?.sheetWindow() }
+        transfers.onJobFinished = { [weak self] job in
+            self?.registerUndo(for: job)
+        }
+        undo.errorHandler = { [weak self] message in
+            self?.presentAlert(title: "Couldn’t Undo", message: message)
+        }
     }
 
     var defaultStartURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+    }
+
+    // MARK: Undo for completed transfers
+
+    private func registerUndo(for job: TransferJob) {
+        guard job.state == .completed || job.state == .completedWithWarnings else { return }
+        let pairs = job.completedPairs
+        guard !pairs.isEmpty else { return }
+        let undo = context.undo
+
+        if job.operation == .copy {
+            let title = pairs.count == 1 ? "Copy “\(pairs[0].destinationURL.lastPathComponent)”" : "Copy \(pairs.count) Items"
+            undo.register(title: title) {
+                var firstError: Error?
+                for pair in pairs {
+                    guard FileManager.default.fileExists(atPath: pair.destinationURL.path) else { continue }
+                    do {
+                        _ = try LocalFileSystem.moveToTrash(at: pair.destinationURL)
+                    } catch {
+                        if firstError == nil { firstError = error }
+                    }
+                }
+                if let firstError { throw firstError }
+            }
+        } else {
+            let title = pairs.count == 1 ? "Move “\(pairs[0].sourceURL.lastPathComponent)”" : "Move \(pairs.count) Items"
+            undo.register(title: title) {
+                var firstError: Error?
+                for pair in pairs {
+                    let destination = pair.destinationURL
+                    let source = pair.sourceURL
+                    guard FileManager.default.fileExists(atPath: destination.path) else { continue }
+                    guard !FileManager.default.fileExists(atPath: source.path) else {
+                        if firstError == nil { firstError = FileSystemError.alreadyExists(source.lastPathComponent) }
+                        continue
+                    }
+                    do {
+                        let summary = try await TransferService.transfer(
+                            sources: [destination],
+                            destinationDirectory: source.deletingLastPathComponent(),
+                            operation: .move,
+                            verifyContents: false
+                        )
+                        if let failure = summary.failures.first, firstError == nil {
+                            firstError = TransferError.sourceUnavailable(failure.message)
+                        }
+                    } catch {
+                        if firstError == nil { firstError = error }
+                    }
+                }
+                if let firstError { throw firstError }
+            }
+        }
     }
 
     // MARK: Windows and tabs
@@ -128,6 +198,19 @@ final class AppCoordinator {
     }
 
     // MARK: Helpers
+
+    private func presentAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        if let window = sheetWindow() {
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        } else {
+            alert.runModal()
+        }
+    }
 
     /// Returns the workspace window that should own a sheet. Utility panels
     /// are skipped so conflict sheets never attach to the Transfers window.

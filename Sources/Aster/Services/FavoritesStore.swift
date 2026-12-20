@@ -80,12 +80,6 @@ final class FavoritesStore: ObservableObject {
             items.append(FavoriteItem(url: applications, name: "Applications", symbolName: "square.grid.2x2", isBuiltIn: true))
         }
 
-        let iCloudPath = home
-            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
-        if FileManager.default.fileExists(atPath: iCloudPath.path, isDirectory: &isDirectory), isDirectory.boolValue {
-            items.append(FavoriteItem(url: iCloudPath.standardizedFileURL, name: "iCloud Drive", symbolName: "icloud", isBuiltIn: true))
-        }
-
         let customPaths = defaults.stringArray(forKey: storageKey) ?? []
         for path in customPaths {
             let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
@@ -100,6 +94,24 @@ final class FavoritesStore: ObservableObject {
 
     private func persistCustom() {
         defaults.set(customFavorites.map(\.url.path), forKey: storageKey)
+    }
+
+    static var iCloudDriveURL: URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let url = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+        return url.standardizedFileURL
+    }
+
+    static var airDropAppURL: URL? {
+        let url = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app", isDirectory: true)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    static var trashURL: URL {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash", isDirectory: true)
+        return url.standardizedFileURL
     }
 
     private static func normalized(_ url: URL) -> URL {

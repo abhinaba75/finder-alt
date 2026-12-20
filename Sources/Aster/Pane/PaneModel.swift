@@ -2,9 +2,17 @@ import Combine
 import Foundation
 import AsterCore
 
-enum PaneViewMode: String {
-    case list
+enum PaneViewMode: String, CaseIterable {
     case icons
+    case list
+    case columns
+    case gallery
+}
+
+enum PaneSearchScope: String, CaseIterable {
+    case folder
+    case subfolders
+    case thisMac
 }
 
 enum PaneLoadState: Equatable {
@@ -25,9 +33,14 @@ final class PaneModel: ObservableObject {
     @Published var viewMode: PaneViewMode = .list
     @Published var sortOrder: FileSortOrder {
         didSet {
-            if oldValue != sortOrder { scheduleDisplayRebuild() }
+            guard oldValue != sortOrder else { return }
+            if !isApplyingStoredSort, virtualTitle == nil {
+                sortDidChange(currentURL, sortOrder)
+            }
+            scheduleDisplayRebuild()
         }
     }
+    @Published var searchScope: PaneSearchScope = .folder
     @Published var filterText: String = "" {
         didSet {
             if oldValue != filterText, !suppressFilterChange { filterDidChange() }
@@ -44,28 +57,43 @@ final class PaneModel: ObservableObject {
     @Published private(set) var isSearching = false
     @Published private(set) var isRecursiveSearch = false
     @Published private(set) var searchSummary: String?
+    @Published private(set) var virtualTitle: String?
 
     private(set) var folderItems: [FileItem] = []
     private(set) var searchItems: [FileItem] = []
     private var history: PaneHistory
+    private let sortProvider: (URL) -> FileSortOrder
+    private let sortDidChange: (URL, FileSortOrder) -> Void
 
     private var loadTask: Task<Void, Never>?
     private var rebuildTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var searchDebounceTask: Task<Void, Never>?
+    private var watchDebounceTask: Task<Void, Never>?
+    private var watcher: DirectoryWatcher?
+    private var virtualReload: (() -> Void)?
 
     private var loadGeneration = 0
     private var rebuildGeneration = 0
     private var searchGeneration = 0
     private var suppressFilterChange = false
+    private var isApplyingStoredSort = false
     private var pendingSelectionID: String?
+    private var resumeSearchAfterLoad = false
 
-    init(initialURL: URL, showHiddenFiles: Bool = false, foldersFirst: Bool = true) {
+    init(
+        initialURL: URL,
+        showHiddenFiles: Bool = false,
+        sortProvider: @escaping (URL) -> FileSortOrder,
+        sortDidChange: @escaping (URL, FileSortOrder) -> Void
+    ) {
         let url = initialURL.standardizedFileURL
         self.currentURL = url
         self.history = PaneHistory(initialURL: url)
         self.showHiddenFiles = showHiddenFiles
-        self.sortOrder = FileSortOrder(field: .name, ascending: true, foldersFirst: foldersFirst)
+        self.sortProvider = sortProvider
+        self.sortDidChange = sortDidChange
+        self.sortOrder = sortProvider(url)
         startLoad(clearExisting: true)
     }
 
@@ -76,7 +104,7 @@ final class PaneModel: ObservableObject {
     }
 
     var canGoUp: Bool {
-        currentURL.path != "/" && currentURL.deletingLastPathComponent().path != currentURL.path
+        virtualTitle == nil && currentURL.path != "/" && currentURL.deletingLastPathComponent().path != currentURL.path
     }
 
     var searchQuery: String {
@@ -87,8 +115,13 @@ final class PaneModel: ObservableObject {
         isRecursiveSearch || !searchQuery.isEmpty
     }
 
+    var isVirtual: Bool {
+        virtualTitle != nil
+    }
+
     var displayName: String {
-        DisplayFormat.folderName(for: currentURL)
+        if let virtualTitle { return virtualTitle }
+        return DisplayFormat.folderName(for: currentURL)
     }
 
     // MARK: Navigation
@@ -97,13 +130,19 @@ final class PaneModel: ObservableObject {
         guard url.isFileURL else { return }
         let target = url.standardizedFileURL
         if target == currentURL {
-            refresh()
+            if virtualTitle != nil {
+                leaveVirtualLocation()
+                startLoad(clearExisting: true)
+            } else {
+                refresh()
+            }
             return
         }
         history.visit(target)
         currentURL = target
         updateHistoryFlags()
         prepareForDifferentFolder()
+        applyStoredSort(for: target)
         startLoad(clearExisting: true)
     }
 
@@ -112,6 +151,7 @@ final class PaneModel: ObservableObject {
         currentURL = target
         updateHistoryFlags()
         prepareForDifferentFolder()
+        applyStoredSort(for: target)
         startLoad(clearExisting: true)
     }
 
@@ -120,6 +160,7 @@ final class PaneModel: ObservableObject {
         currentURL = target
         updateHistoryFlags()
         prepareForDifferentFolder()
+        applyStoredSort(for: target)
         startLoad(clearExisting: true)
     }
 
@@ -129,15 +170,21 @@ final class PaneModel: ObservableObject {
     }
 
     func refresh(selecting id: String? = nil) {
+        if let reload = virtualReload, virtualTitle != nil {
+            if let id { pendingSelectionID = id }
+            reload()
+            return
+        }
         if let id { pendingSelectionID = id }
-        cancelRecursiveSearch(clearResults: true)
+        resumeSearchAfterLoad = isRecursiveSearch && !searchQuery.isEmpty && searchScope != .folder
+        cancelSearch(clearResults: true)
         startLoad(clearExisting: false)
     }
 
     /// Goes to a known folder and selects an item after loading.
     func revealInFolder(_ url: URL, selecting itemID: String? = nil) {
         let folder = url.standardizedFileURL
-        if folder == currentURL {
+        if folder == currentURL, virtualTitle == nil {
             refresh(selecting: itemID)
         } else {
             navigate(to: folder)
@@ -145,14 +192,31 @@ final class PaneModel: ObservableObject {
         }
     }
 
+    func applyStoredSort(for folder: URL) {
+        let order = sortProvider(folder)
+        guard order != sortOrder else { return }
+        isApplyingStoredSort = true
+        sortOrder = order
+        isApplyingStoredSort = false
+    }
+
     private func updateHistoryFlags() {
         canGoBack = history.canGoBack
         canGoForward = history.canGoForward
     }
 
+    private func leaveVirtualLocation() {
+        virtualTitle = nil
+        virtualReload = nil
+        watcher?.cancel()
+        watcher = nil
+    }
+
     private func prepareForDifferentFolder() {
         pendingSelectionID = nil
-        cancelRecursiveSearch(clearResults: true)
+        resumeSearchAfterLoad = false
+        cancelSearch(clearResults: true)
+        leaveVirtualLocation()
         suppressFilterChange = true
         filterText = ""
         suppressFilterChange = false
@@ -162,12 +226,44 @@ final class PaneModel: ObservableObject {
         selectedIDs = []
     }
 
+    // MARK: Virtual folders (Recents, Tags)
+
+    func showVirtual(title: String, items newItems: [FileItem], reload: @escaping () -> Void) {
+        pendingSelectionID = nil
+        cancelSearch(clearResults: true)
+        watcher?.cancel()
+        watcher = nil
+        suppressFilterChange = true
+        filterText = ""
+        suppressFilterChange = false
+        isRecursiveSearch = false
+        searchItems = []
+        searchSummary = nil
+        virtualTitle = title
+        virtualReload = reload
+        folderItems = newItems
+        selectedIDs = []
+        state = .loaded
+        scheduleDisplayRebuild()
+    }
+
+    func updateVirtualItems(_ newItems: [FileItem]) {
+        guard virtualTitle != nil else { return }
+        folderItems = newItems
+        state = .loaded
+        let validIDs = Set(newItems.map(\.id))
+        selectedIDs = selectedIDs.intersection(validIDs)
+        scheduleDisplayRebuild()
+    }
+
     // MARK: Folder loading
 
     private func startLoad(clearExisting: Bool) {
         loadGeneration += 1
         let generation = loadGeneration
         loadTask?.cancel()
+        watcher?.cancel()
+        watcher = nil
 
         if clearExisting {
             folderItems = []
@@ -195,6 +291,7 @@ final class PaneModel: ObservableObject {
     }
 
     private func finishLoad(_ loaded: [FileItem]) {
+        guard virtualTitle == nil else { return }
         folderItems = loaded
         state = .loaded
 
@@ -206,15 +303,45 @@ final class PaneModel: ObservableObject {
             selectedIDs = selectedIDs.intersection(validIDs)
         }
         scheduleDisplayRebuild()
+        startWatching()
+        if resumeSearchAfterLoad {
+            resumeSearchAfterLoad = false
+            beginSearch()
+        }
     }
 
     private func failLoad(_ error: Error) {
-        cancelRecursiveSearch(clearResults: true)
+        cancelSearch(clearResults: true)
+        watcher?.cancel()
+        watcher = nil
         folderItems = []
         searchItems = []
         items = []
         selectedIDs = []
         state = .failed(error.localizedDescription)
+    }
+
+    // MARK: Live folder updates
+
+    private func startWatching() {
+        watcher?.cancel()
+        watcher = nil
+        let url = currentURL
+        watcher = DirectoryWatcher(url: url) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.watcherDidFire(for: url)
+            }
+        }
+    }
+
+    private func watcherDidFire(for url: URL) {
+        guard virtualTitle == nil, currentURL.standardizedFileURL == url.standardizedFileURL else { return }
+        watchDebounceTask?.cancel()
+        watchDebounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard let self, !Task.isCancelled, self.virtualTitle == nil else { return }
+            self.refresh()
+        }
     }
 
     // MARK: Visible items, sorting and name filtering
@@ -248,32 +375,78 @@ final class PaneModel: ObservableObject {
         let query = searchQuery
         if query.isEmpty {
             searchDebounceTask?.cancel()
-            if isRecursiveSearch { cancelRecursiveSearch(clearResults: true) }
+            if isRecursiveSearch { cancelSearch(clearResults: true) }
             scheduleDisplayRebuild()
             return
         }
 
         scheduleDisplayRebuild()
-        if isRecursiveSearch {
-            scheduleRecursiveSearchAfterDelay()
+        guard virtualTitle == nil else { return }
+        switch searchScope {
+        case .folder:
+            break
+        case .subfolders, .thisMac:
+            scheduleSearchAfterDelay()
         }
     }
 
-    // MARK: Recursive search
+    // MARK: Search
 
     func beginRecursiveSearch() {
-        guard !searchQuery.isEmpty else { return }
-        isRecursiveSearch = true
-        startRecursiveSearch(query: searchQuery)
+        beginSearch()
     }
 
-    private func scheduleRecursiveSearchAfterDelay() {
+    func beginSearch() {
+        guard !searchQuery.isEmpty else { return }
+        guard virtualTitle == nil else {
+            scheduleDisplayRebuild()
+            return
+        }
+        switch searchScope {
+        case .folder:
+            scheduleDisplayRebuild()
+        case .subfolders:
+            startRecursiveSearch(query: searchQuery)
+        case .thisMac:
+            startSpotlightSearch(query: searchQuery)
+        }
+    }
+
+    func setSearchScope(_ scope: PaneSearchScope) {
+        searchScope = scope
+        guard virtualTitle == nil else { return }
+        let query = searchQuery
+        guard !query.isEmpty else {
+            cancelSearch(clearResults: true)
+            scheduleDisplayRebuild()
+            return
+        }
+        switch scope {
+        case .folder:
+            cancelSearch(clearResults: true)
+            scheduleDisplayRebuild()
+        case .subfolders:
+            startRecursiveSearch(query: query)
+        case .thisMac:
+            startSpotlightSearch(query: query)
+        }
+    }
+
+    private func scheduleSearchAfterDelay() {
         searchDebounceTask?.cancel()
         let query = searchQuery
         searchDebounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 280_000_000)
-            guard let self, !Task.isCancelled, self.isRecursiveSearch, !query.isEmpty else { return }
-            self.startRecursiveSearch(query: query)
+            try? await Task.sleep(nanoseconds: 320_000_000)
+            guard let self, !Task.isCancelled, !query.isEmpty, self.virtualTitle == nil,
+                  self.searchScope != .folder, self.searchQuery == query else { return }
+            switch self.searchScope {
+            case .subfolders:
+                self.startRecursiveSearch(query: query)
+            case .thisMac:
+                self.startSpotlightSearch(query: query)
+            case .folder:
+                break
+            }
         }
     }
 
@@ -317,6 +490,30 @@ final class PaneModel: ObservableObject {
         }
     }
 
+    private func startSpotlightSearch(query: String) {
+        searchGeneration += 1
+        let generation = searchGeneration
+        searchTask?.cancel()
+        searchDebounceTask?.cancel()
+
+        isRecursiveSearch = true
+        isSearching = true
+        searchItems = []
+        searchSummary = "Searching with Spotlight…"
+        scheduleDisplayRebuild()
+
+        searchTask = Task { [weak self] in
+            let found = await SpotlightService.items(named: query)
+            guard let self, self.searchGeneration == generation, !Task.isCancelled else { return }
+            self.isSearching = false
+            self.searchItems = found
+            self.searchSummary = found.isEmpty
+                ? "No matches"
+                : "\(found.count) \(found.count == 1 ? "match" : "matches") · Spotlight"
+            self.scheduleDisplayRebuild()
+        }
+    }
+
     private func receiveSearchBatch(_ batch: [FileItem], generation: Int) {
         guard generation == searchGeneration, isRecursiveSearch else { return }
         searchItems.append(contentsOf: batch)
@@ -326,7 +523,7 @@ final class PaneModel: ObservableObject {
         scheduleDisplayRebuild()
     }
 
-    private func cancelRecursiveSearch(clearResults: Bool) {
+    private func cancelSearch(clearResults: Bool) {
         searchGeneration += 1
         searchTask?.cancel()
         searchTask = nil

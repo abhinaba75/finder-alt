@@ -3,27 +3,113 @@ import Combine
 import Foundation
 import AsterCore
 
-@MainActor
-final class SidebarViewController: NSViewController {
-    var onOpen: ((URL) -> Void)?
-
-    private let favorites: FavoritesStore
-    private let scrollView = NSScrollView()
-    private let tableView = NSTableView()
-    private let contextMenu = NSMenu()
-
-    private var rows: [SidebarRow] = []
-    private var volumes: [VolumeItem] = []
-    private var cancellables = Set<AnyCancellable>()
-
-    private enum SidebarRow {
-        case section(String)
-        case favorite(FavoriteItem)
-        case volume(VolumeItem)
+final class SidebarNode: NSObject {
+    enum Kind {
+        case section
+        case favorite(favoriteID: String, isBuiltIn: Bool)
+        case recents
+        case iCloud(URL)
+        case trash
+        case volume
+        case tag(String)
     }
 
+    let title: String
+    let symbolName: String?
+    let url: URL?
+    let tagColor: NSColor?
+    let kind: Kind
+    var children: [SidebarNode]
+
+    init(
+        title: String,
+        symbolName: String? = nil,
+        url: URL? = nil,
+        tagColor: NSColor? = nil,
+        kind: Kind,
+        children: [SidebarNode] = []
+    ) {
+        self.title = title
+        self.symbolName = symbolName
+        self.url = url
+        self.tagColor = tagColor
+        self.kind = kind
+        self.children = children
+    }
+}
+
+/// Destination-aware outline view. Drops are forwarded to the controller so
+/// folders and the Trash can decide whether a drop is valid and highlight the
+/// target row through AppKit's drop-row feedback.
+final class SidebarOutlineView: NSOutlineView {
+    var onDragEntered: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDragUpdated: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDragExited: (() -> Void)?
+    var onPerformDrag: ((NSDraggingInfo) -> Bool)?
+    /// Called when the user clicks a row that was already highlighted, where
+    /// no selection-change notification fires.
+    var onSelectedRowClicked: ((Int) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let clickedRow = row(at: point)
+        let wasSelected = clickedRow >= 0 && selectedRowIndexes.contains(clickedRow)
+        super.mouseDown(with: event)
+        if wasSelected, row(at: point) == clickedRow {
+            onSelectedRowClicked?(clickedRow)
+        }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDragEntered?(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDragUpdated?(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDragExited?()
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDragExited?()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        true
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onPerformDrag?(sender) ?? false
+    }
+}
+
+@MainActor
+final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+    var onOpen: ((URL) -> Void)?
+    var onShowRecents: (() -> Void)?
+    var onShowTag: ((String) -> Void)?
+
+    /// Validates a drop without side effects. Parameters: source URLs,
+    /// destination folder URL, modifier, and whether the target is the Trash.
+    var onValidateDrop: (([URL], URL, DropModifier, Bool) -> NSDragOperation)?
+    /// Performs a validated drop. Same parameters as `onValidateDrop`.
+    var onPerformDrop: (([URL], URL, DropModifier, Bool) -> Bool)?
+
+    private let favoritesStore: FavoritesStore
+    private let effectView = NSVisualEffectView()
+    private let scrollView = NSScrollView()
+    private let outlineView = SidebarOutlineView()
+    private let contextMenu = NSMenu()
+
+    private var sections: [SidebarNode] = []
+    private var volumes: [VolumeItem] = []
+    private var cancellables = Set<AnyCancellable>()
+    private var isProgrammaticSelection = false
+
     init(favorites: FavoritesStore) {
-        self.favorites = favorites
+        self.favoritesStore = favorites
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -32,11 +118,10 @@ final class SidebarViewController: NSViewController {
     }
 
     override func loadView() {
-        let effect = NSVisualEffectView()
-        effect.material = .sidebar
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        view = effect
+        effectView.material = .sidebar
+        effectView.blendingMode = .behindWindow
+        effectView.state = .active
+        view = effectView
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
@@ -45,47 +130,61 @@ final class SidebarViewController: NSViewController {
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.scrollerStyle = .overlay
-        effect.addSubview(scrollView)
+        effectView.addSubview(scrollView)
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("sidebar"))
         column.width = 200
-        column.minWidth = 120
+        column.minWidth = 140
         column.resizingMask = .autoresizingMask
-        tableView.addTableColumn(column)
-        tableView.headerView = nil
-        tableView.style = .sourceList
-        tableView.selectionHighlightStyle = .sourceList
-        tableView.backgroundColor = .clear
-        tableView.rowHeight = 28
-        tableView.intercellSpacing = NSSize(width: 0, height: 0)
-        tableView.allowsEmptySelection = true
-        tableView.allowsMultipleSelection = false
-        tableView.floatsGroupRows = false
-        tableView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.setAccessibilityLabel("Sidebar")
-        tableView.autoresizingMask = [.width]
+        outlineView.addTableColumn(column)
+        outlineView.outlineTableColumn = column
+        outlineView.headerView = nil
+        outlineView.style = .sourceList
+        outlineView.selectionHighlightStyle = .regular
+        outlineView.backgroundColor = .clear
+        outlineView.rowHeight = 28
+        outlineView.intercellSpacing = NSSize(width: 0, height: 1)
+        outlineView.allowsEmptySelection = true
+        outlineView.allowsMultipleSelection = false
+        outlineView.floatsGroupRows = false
+        outlineView.indentationPerLevel = 10
+        outlineView.indentationMarkerFollowsCell = true
+        outlineView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        outlineView.dataSource = self
+        outlineView.delegate = self
+        outlineView.setAccessibilityLabel("Sidebar")
+        outlineView.autoresizingMask = [.width]
+        outlineView.registerForDraggedTypes([.fileURL])
+        outlineView.draggingDestinationFeedbackStyle = .sourceList
 
-        scrollView.documentView = tableView
+        outlineView.onDragEntered = { [weak self] info in self?.handleDrag(info, entered: true) ?? [] }
+        outlineView.onDragUpdated = { [weak self] info in self?.handleDrag(info, entered: false) ?? [] }
+        outlineView.onDragExited = { [weak self] in self?.clearDropFeedback() }
+        outlineView.onPerformDrag = { [weak self] info in self?.performDrop(info) ?? false }
+        outlineView.onSelectedRowClicked = { [weak self] row in
+            guard let self, let node = self.outlineView.item(atRow: row) as? SidebarNode else { return }
+            self.open(node)
+        }
+
+        scrollView.documentView = outlineView
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: effect.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: effect.bottomAnchor)
+            scrollView.topAnchor.constraint(equalTo: effectView.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: effectView.bottomAnchor)
         ])
 
         contextMenu.delegate = self
         contextMenu.autoenablesItems = false
-        tableView.menu = contextMenu
+        outlineView.menu = contextMenu
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        favorites.$favorites
+        favoritesStore.$favorites
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.rebuildRows() }
+            .sink { [weak self] _ in self?.rebuildSections() }
             .store(in: &cancellables)
 
         let workspaceCenter = NSWorkspace.shared.notificationCenter
@@ -98,158 +197,360 @@ final class SidebarViewController: NSViewController {
             .sink { [weak self] _ in self?.reloadVolumes() }
             .store(in: &cancellables)
 
+        rebuildSections()
         reloadVolumes()
     }
 
     private func reloadVolumes() {
-        // Probing mounted and network volumes can be slow. Never block the UI.
         Task { [weak self] in
             let mounted = await Task.detached(priority: .utility) {
                 VolumeService.mountedVolumes()
             }.value
             guard let self else { return }
             self.volumes = mounted
-            self.rebuildRows()
+            self.rebuildSections()
         }
     }
 
-    private func rebuildRows() {
-        var built: [SidebarRow] = []
-        built.append(.section("Favorites"))
-        built.append(contentsOf: favorites.favorites.map(SidebarRow.favorite))
-        if !volumes.isEmpty {
-            built.append(.section("Locations"))
-            built.append(contentsOf: volumes.map(SidebarRow.volume))
+    private func rebuildSections() {
+        var built: [SidebarNode] = []
+
+        // Favorites
+        var favoriteNodes: [SidebarNode] = favoritesStore.favorites.map { favorite in
+            SidebarNode(
+                title: favorite.name,
+                symbolName: favorite.symbolName,
+                url: favorite.url,
+                kind: .favorite(favoriteID: favorite.id, isBuiltIn: favorite.isBuiltIn)
+            )
         }
-        rows = built
-        tableView.reloadData()
-    }
-
-    private func volumeSymbol(for volume: VolumeItem) -> String {
-        if !volume.isLocal { return "network" }
-        if volume.isRemovable || volume.isEjectable { return "externaldrive" }
-        if volume.url.path == "/" { return "internaldrive" }
-        return "opticaldiscdrive"
-    }
-
-    private func volumeToolTip(_ volume: VolumeItem) -> String {
-        var parts = [volume.name, volume.url.path]
-        if volume.isReadOnly { parts.append("Read-only") }
-        if let available = volume.availableCapacity {
-            parts.append("\(DisplayFormat.bytes(available)) available")
+        if let airDrop = FavoritesStore.airDropAppURL {
+            favoriteNodes.append(SidebarNode(
+                title: "AirDrop",
+                symbolName: "dot.radiowaves.left.and.right",
+                url: airDrop,
+                kind: .favorite(favoriteID: "airdrop", isBuiltIn: true)
+            ))
         }
-        if !volume.isLocal { parts.append("Network location") }
-        return parts.joined(separator: " · ")
-    }
-}
+        favoriteNodes.append(SidebarNode(title: "Recents", symbolName: "clock", kind: .recents))
+        built.append(SidebarNode(title: "Favorites", kind: .section, children: favoriteNodes))
 
-extension SidebarViewController: NSTableViewDataSource, NSTableViewDelegate {
-    func numberOfRows(in tableView: NSTableView) -> Int {
-        rows.count
+        // iCloud
+        if let iCloud = FavoritesStore.iCloudDriveURL {
+            built.append(SidebarNode(
+                title: "iCloud",
+                kind: .section,
+                children: [SidebarNode(title: "iCloud Drive", symbolName: "icloud", url: iCloud, kind: .iCloud(iCloud))]
+            ))
+        }
+
+        // Locations
+        var locations: [SidebarNode] = [
+            SidebarNode(title: "Trash", symbolName: "trash", url: FavoritesStore.trashURL, kind: .trash)
+        ]
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        if home.path != "/" {
+            locations.insert(SidebarNode(title: "Computer", symbolName: "desktopcomputer", url: URL(fileURLWithPath: "/"), kind: .volume), at: 0)
+        }
+        built.append(SidebarNode(title: "Locations", kind: .section, children: locations))
+
+        // Volumes
+        let volumeNodes = volumes.map { volume in
+            SidebarNode(title: volume.name, symbolName: "internaldrive", url: volume.url, kind: .volume)
+        }
+        if !volumeNodes.isEmpty {
+            built.append(SidebarNode(title: "Volumes", kind: .section, children: volumeNodes))
+        }
+
+        // Tags
+        let tagNodes = TagPalette.standardTags.map { tag in
+            SidebarNode(title: tag.name, tagColor: tag.color, kind: .tag(tag.name))
+        }
+        built.append(SidebarNode(title: "Tags", kind: .section, children: tagNodes))
+
+        sections = built
+        outlineView.reloadData()
+        for section in sections {
+            outlineView.expandItem(section)
+        }
     }
 
-    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
-        guard rows.indices.contains(row) else { return false }
-        if case .section = rows[row] { return true }
+    /// Highlights the sidebar entry for a real folder, choosing the deepest
+    /// matching ancestor when the exact folder is not in the sidebar.
+    func select(url: URL) {
+        let path = url.standardizedFileURL.path
+        var bestRow = -1
+        var bestLength = -1
+        for row in 0..<outlineView.numberOfRows {
+            guard let node = outlineView.item(atRow: row) as? SidebarNode, let nodeURL = node.url else { continue }
+            let nodePath = nodeURL.standardizedFileURL.path
+            let matches = path == nodePath || (nodePath == "/" ? path.hasPrefix("/") : path.hasPrefix(nodePath.hasSuffix("/") ? nodePath : nodePath + "/"))
+            if matches, nodePath.count > bestLength {
+                bestLength = nodePath.count
+                bestRow = row
+            }
+        }
+        selectRowProgrammatically(bestRow >= 0 ? bestRow : nil)
+    }
+
+    func selectVirtual(nodeID: String) {
+        for row in 0..<outlineView.numberOfRows {
+            guard let node = outlineView.item(atRow: row) as? SidebarNode else { continue }
+            let matches: Bool
+            switch (node.kind, nodeID) {
+            case (.recents, "recents"):
+                matches = true
+            case (.tag(let name), let requested):
+                matches = requested == "tag:" + name
+            default:
+                matches = false
+            }
+            if matches {
+                selectRowProgrammatically(row)
+                return
+            }
+        }
+    }
+
+    func clearSelection() {
+        selectRowProgrammatically(nil)
+    }
+
+    private func selectRowProgrammatically(_ row: Int?) {
+        isProgrammaticSelection = true
+        if let row {
+            outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            outlineView.scrollRowToVisible(row)
+        } else {
+            outlineView.deselectAll(nil)
+        }
+        isProgrammaticSelection = false
+    }
+
+    // MARK: Outline data source and delegate
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        if let node = item as? SidebarNode { return node.children.count }
+        return sections.count
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if let node = item as? SidebarNode { return node.children[index] }
+        return sections[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        guard let node = item as? SidebarNode else { return false }
+        return !node.children.isEmpty
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
+        guard let node = item as? SidebarNode else { return false }
+        if case .section = node.kind { return true }
         return false
     }
 
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        guard rows.indices.contains(row) else { return false }
-        if case .section = rows[row] { return false }
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        guard let node = item as? SidebarNode else { return false }
+        if case .section = node.kind { return false }
         return true
     }
 
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        guard rows.indices.contains(row) else { return 28 }
-        if case .section = rows[row] { return 30 }
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        guard let node = item as? SidebarNode else { return 28 }
+        if case .section = node.kind { return 26 }
         return 28
     }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard rows.indices.contains(row) else { return nil }
-        switch rows[row] {
-        case .section(let title):
-            let cell = (tableView.makeView(withIdentifier: SidebarSectionCellView.identifier, owner: self) as? SidebarSectionCellView)
-                ?? SidebarSectionCellView(frame: .zero)
-            cell.title.stringValue = title.uppercased()
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let node = item as? SidebarNode else { return nil }
+        if case .section = node.kind {
+            let identifier = NSUserInterfaceItemIdentifier("SidebarSectionCell")
+            let cell = (outlineView.makeView(withIdentifier: identifier, owner: nil) as? NSTableCellView) ?? makeSectionCell(identifier: identifier)
+            cell.textField?.stringValue = node.title
             return cell
+        }
+        let cell = (outlineView.makeView(withIdentifier: SidebarCellView.identifier, owner: nil) as? SidebarCellView) ?? SidebarCellView(frame: .zero)
+        if let tagColor = node.tagColor {
+            cell.configure(title: node.title, symbolName: nil, image: nil, tagColor: tagColor)
+        } else if case .volume = node.kind, let url = node.url {
+            let image = NSWorkspace.shared.icon(forFile: url.path)
+            let resized = (image.copy() as? NSImage) ?? image
+            resized.size = NSSize(width: 16, height: 16)
+            cell.configure(title: node.title, symbolName: nil, image: resized)
+        } else {
+            cell.configure(title: node.title, symbolName: node.symbolName)
+        }
+        return cell
+    }
 
-        case .favorite(let favorite):
-            let cell = (tableView.makeView(withIdentifier: SidebarCellView.identifier, owner: self) as? SidebarCellView)
-                ?? SidebarCellView(frame: .zero)
-            cell.configure(title: favorite.name, symbolName: favorite.symbolName, toolTip: favorite.url.path)
-            return cell
+    private func makeSectionCell(identifier: NSUserInterfaceItemIdentifier) -> NSTableCellView {
+        let cell = NSTableCellView()
+        cell.identifier = identifier
+        let label = NSTextField(labelWithString: "")
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(label)
+        cell.textField = label
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+        ])
+        return cell
+    }
 
-        case .volume(let volume):
-            let cell = (tableView.makeView(withIdentifier: SidebarCellView.identifier, owner: self) as? SidebarCellView)
-                ?? SidebarCellView(frame: .zero)
-            cell.configure(title: volume.name, symbolName: volumeSymbol(for: volume), toolTip: volumeToolTip(volume))
-            return cell
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !isProgrammaticSelection else { return }
+        let row = outlineView.selectedRow
+        guard row >= 0, let node = outlineView.item(atRow: row) as? SidebarNode else { return }
+        open(node)
+    }
+
+    private func open(_ node: SidebarNode) {
+        switch node.kind {
+        case .section:
+            break
+        case .favorite, .volume, .iCloud, .trash:
+            if let url = node.url { onOpen?(url) }
+        case .recents:
+            onShowRecents?()
+        case .tag(let name):
+            onShowTag?(name)
         }
     }
 
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        let selected = tableView.selectedRow
-        guard rows.indices.contains(selected), let tableView = notification.object as? NSTableView else { return }
-        let url: URL?
-        switch rows[selected] {
-        case .favorite(let favorite): url = favorite.url
-        case .volume(let volume): url = volume.url
-        case .section: url = nil
-        }
-        tableView.deselectAll(nil)
-        if let url {
-            onOpen?(url)
+    // MARK: Drag and drop
+
+    private func dropdownTarget(for info: NSDraggingInfo) -> (node: SidebarNode, row: Int)? {
+        let point = outlineView.convert(info.draggingLocation, from: nil)
+        let row = outlineView.row(at: point)
+        guard row >= 0, let node = outlineView.item(atRow: row) as? SidebarNode else { return nil }
+        return (node, row)
+    }
+
+    private func dropDestination(for node: SidebarNode) -> (url: URL, isTrash: Bool)? {
+        switch node.kind {
+        case .favorite, .volume, .iCloud:
+            // App bundles such as AirDrop are clickable shortcuts, not drop targets.
+            if let url = node.url, url.pathExtension.lowercased() != "app" { return (url, false) }
+            return nil
+        case .trash:
+            return (FavoritesStore.trashURL, true)
+        case .section, .recents, .tag:
+            return nil
         }
     }
-}
 
-extension SidebarViewController: NSMenuDelegate {
+    private func draggedURLs(from info: NSDraggingInfo) -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        let objects = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
+        return (objects ?? []).map(\.standardizedFileURL)
+    }
+
+    private func currentDropModifier() -> DropModifier {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.option) { return .copy }
+        if flags.contains(.command) { return .move }
+        return .none
+    }
+
+    private func handleDrag(_ info: NSDraggingInfo, entered: Bool) -> NSDragOperation {
+        let urls = draggedURLs(from: info)
+        guard !urls.isEmpty, let target = dropdownTarget(for: info), let destination = dropDestination(for: target.node) else {
+            clearDropFeedback()
+            return []
+        }
+        let modifier = currentDropModifier()
+        let operation = onValidateDrop?(urls, destination.url, modifier, destination.isTrash) ?? []
+        if operation.isEmpty {
+            clearDropFeedback()
+        } else {
+            outlineView.setDropRow(target.row, dropOperation: .on)
+        }
+        return operation
+    }
+
+    private func performDrop(_ info: NSDraggingInfo) -> Bool {
+        clearDropFeedback()
+        let urls = draggedURLs(from: info)
+        guard !urls.isEmpty, let target = dropdownTarget(for: info), let destination = dropDestination(for: target.node) else {
+            return false
+        }
+        let modifier = currentDropModifier()
+        return onPerformDrop?(urls, destination.url, modifier, destination.isTrash) ?? false
+    }
+
+    private func clearDropFeedback() {
+        outlineView.setDropRow(-1, dropOperation: .on)
+    }
+
+    // MARK: Context menu
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let clicked = tableView.clickedRow
-        guard rows.indices.contains(clicked) else { return }
-
-        switch rows[clicked] {
-        case .favorite(let favorite) where !favorite.isBuiltIn:
-            let item = NSMenuItem(title: "Remove “\(favorite.name)” from Sidebar", action: #selector(removeFavoriteFromMenu(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = favorite.id
-            menu.addItem(item)
-
-        case .volume(let volume) where volume.isEjectable || !volume.isLocal:
-            let title = volume.isLocal ? "Eject “\(volume.name)”" : "Disconnect “\(volume.name)”"
-            let item = NSMenuItem(title: title, action: #selector(ejectVolumeFromMenu(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = volume.url
-            menu.addItem(item)
-
-        default:
+        let row = outlineView.clickedRow
+        guard row >= 0, let node = outlineView.item(atRow: row) as? SidebarNode else { return }
+        switch node.kind {
+        case .favorite(let favoriteID, let isBuiltIn):
+            if let url = node.url {
+                let open = NSMenuItem(title: "Open \(node.title)", action: #selector(openClickedNode(_:)), keyEquivalent: "")
+                open.target = self
+                open.representedObject = url
+                menu.addItem(open)
+            }
+            if !isBuiltIn {
+                menu.addItem(.separator())
+                let remove = NSMenuItem(title: "Remove from Sidebar", action: #selector(removeFavorite(_:)), keyEquivalent: "")
+                remove.target = self
+                remove.representedObject = favoriteID
+                menu.addItem(remove)
+            }
+        case .iCloud:
+            if let url = node.url {
+                let open = NSMenuItem(title: "Open \(node.title)", action: #selector(openClickedNode(_:)), keyEquivalent: "")
+                open.target = self
+                open.representedObject = url
+                menu.addItem(open)
+            }
+        case .volume:
+            if let url = node.url {
+                let open = NSMenuItem(title: "Open \(node.title)", action: #selector(openClickedNode(_:)), keyEquivalent: "")
+                open.target = self
+                open.representedObject = url
+                menu.addItem(open)
+            }
+        case .recents:
+            let open = NSMenuItem(title: "Show Recents", action: #selector(showRecentsClicked), keyEquivalent: "")
+            open.target = self
+            menu.addItem(open)
+        case .tag(let name):
+            let open = NSMenuItem(title: "Show “\(name)” Tag", action: #selector(showTagClicked(_:)), keyEquivalent: "")
+            open.target = self
+            open.representedObject = name
+            menu.addItem(open)
+        case .trash, .section:
             break
         }
     }
 
-    @objc private func removeFavoriteFromMenu(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        favorites.remove(id: id)
+    @objc private func openClickedNode(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        onOpen?(url)
     }
 
-    @objc private func ejectVolumeFromMenu(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        do {
-            try NSWorkspace.shared.unmountAndEjectDevice(at: url)
-        } catch {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Couldn’t Eject “\(DisplayFormat.folderName(for: url))”"
-            alert.informativeText = "Close files or stop transfers using this volume, then try again.\n\n\(error.localizedDescription)"
-            alert.addButton(withTitle: "OK")
-            if let window = view.window, window.attachedSheet == nil {
-                alert.beginSheetModal(for: window, completionHandler: nil)
-            } else {
-                alert.runModal()
-            }
-        }
+    @objc private func removeFavorite(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        favoritesStore.remove(id: id)
+    }
+
+    @objc private func showRecentsClicked() {
+        onShowRecents?()
+    }
+
+    @objc private func showTagClicked(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        onShowTag?(name)
     }
 }

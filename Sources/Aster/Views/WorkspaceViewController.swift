@@ -3,44 +3,169 @@ import Combine
 import Foundation
 import AsterCore
 
+/// Holds the two browser panes and the Quick Look preview pane, keeping the
+/// panes balanced unless the user drags a divider.
 @MainActor
-final class FilePaneSplitViewController: NSSplitViewController {
+final class BrowserSplitViewController: NSSplitViewController {
     let leftPane: FilePaneViewController
     let rightPane: FilePaneViewController
-    private let rightItem: NSSplitViewItem
+    let previewPane: PreviewPaneViewController
 
-    var isSplitVisible: Bool { !rightItem.isCollapsed }
+    private var leftItem: NSSplitViewItem!
+    private var rightItem: NSSplitViewItem!
+    private var previewItem: NSSplitViewItem!
+    private var cancellables = Set<AnyCancellable>()
+    private var isBalancing = false
+    private var userAdjustedPanes = false
+    private var balanceGeneration = 0
+    private var preferredPreviewWidth: CGFloat = 300
+    private var pendingPreviewVisibility: Bool?
 
-    init(leftPane: FilePaneViewController, rightPane: FilePaneViewController) {
-        self.leftPane = leftPane
-        self.rightPane = rightPane
-        let leftItem = NSSplitViewItem(viewController: leftPane)
-        leftItem.minimumThickness = 280
-        let rightItem = NSSplitViewItem(viewController: rightPane)
-        rightItem.minimumThickness = 280
-        rightItem.canCollapse = true
-        self.rightItem = rightItem
+    init(left: FilePaneViewController, right: FilePaneViewController, preview: PreviewPaneViewController) {
+        self.leftPane = left
+        self.rightPane = right
+        self.previewPane = preview
         super.init(nibName: nil, bundle: nil)
-        addSplitViewItem(leftItem)
-        addSplitViewItem(rightItem)
-        splitView.isVertical = true
-        splitView.dividerStyle = .thin
-        // Collapse only after the item belongs to the loaded split view.
-        rightItem.isCollapsed = true
     }
 
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        fatalError("init(coder:) not implemented")
     }
 
-    func setSplitVisible(_ visible: Bool, mirroring url: URL?) {
-        if visible {
-            if rightItem.isCollapsed, let url {
-                rightPane.model.navigate(to: url)
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        splitView.isVertical = true
+        splitView.dividerStyle = .thin
+        splitView.autosaveName = nil
+
+        leftItem = NSSplitViewItem(viewController: leftPane)
+        leftItem.minimumThickness = 250
+        leftItem.holdingPriority = NSLayoutConstraint.Priority(250)
+        leftItem.canCollapse = false
+
+        rightItem = NSSplitViewItem(viewController: rightPane)
+        rightItem.minimumThickness = 250
+        rightItem.holdingPriority = NSLayoutConstraint.Priority(250)
+        rightItem.canCollapse = false
+
+        previewItem = NSSplitViewItem(viewController: previewPane)
+        previewItem.minimumThickness = 240
+        previewItem.maximumThickness = 400
+        previewItem.holdingPriority = NSLayoutConstraint.Priority(260)
+        previewItem.canCollapse = true
+
+        addSplitViewItem(leftItem)
+        addSplitViewItem(rightItem)
+        addSplitViewItem(previewItem)
+        previewItem.isCollapsed = true
+
+        leftPane.view.frame = NSRect(x: 0, y: 0, width: 420, height: 500)
+        rightPane.view.frame = NSRect(x: 0, y: 0, width: 420, height: 500)
+        previewPane.view.frame = NSRect(x: 0, y: 0, width: preferredPreviewWidth, height: 500)
+
+        if let pending = pendingPreviewVisibility {
+            pendingPreviewVisibility = nil
+            previewItem.isCollapsed = !pending
+            if pending {
+                DispatchQueue.main.async { [weak self] in
+                    self?.userAdjustedPanes = false
+                    self?.balancePanes()
+                }
             }
-            rightItem.isCollapsed = false
+        }
+
+        NotificationCenter.default.publisher(for: NSSplitView.didResizeSubviewsNotification, object: splitView)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.splitDidResize() }
+            }
+            .store(in: &cancellables)
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        if !userAdjustedPanes && !isBalancing {
+            balancePanes()
+        }
+    }
+
+    func setPreviewVisible(_ visible: Bool) {
+        guard isViewLoaded else {
+            pendingPreviewVisibility = visible
+            return
+        }
+        let collapsed = previewItem.isCollapsed
+        if visible == !collapsed { return }
+        if visible {
+            previewItem.isCollapsed = false
+            userAdjustedPanes = false
+            DispatchQueue.main.async { [weak self] in
+                self?.balancePanes()
+            }
         } else {
-            rightItem.isCollapsed = true
+            previewItem.isCollapsed = true
+            userAdjustedPanes = false
+            balancePanes()
+        }
+    }
+
+    /// Called after the sidebar or window changes size so the panes can share
+    /// the remaining space equally again.
+    func rebalancePanes() {
+        userAdjustedPanes = false
+        guard isViewLoaded else { return }
+        balancePanes()
+    }
+
+    private func balancePanes() {
+        let arranged = splitView.arrangedSubviews
+        guard arranged.count >= 2, splitView.bounds.width > 0 else { return }
+        let previewVisible = !previewItem.isCollapsed && arranged.count >= 3
+        let dividerCount = CGFloat(arranged.count - 1)
+        let dividers = dividerCount * splitView.dividerThickness
+
+        let total = splitView.bounds.width
+        let previewWidth: CGFloat
+        if previewVisible {
+            let current = arranged.last?.frame.width ?? 0
+            if current >= 220 && abs(current - preferredPreviewWidth) > 1 {
+                preferredPreviewWidth = min(400, max(240, current))
+            }
+            previewWidth = current > 1 ? min(400, max(240, current)) : preferredPreviewWidth
+        } else {
+            previewWidth = 0
+        }
+
+        let usable = max(0, total - previewWidth - dividers)
+        let half = floor(usable / 2)
+
+        isBalancing = true
+        balanceGeneration += 1
+        let generation = balanceGeneration
+        splitView.setPosition(half, ofDividerAt: 0)
+        if previewVisible {
+            splitView.setPosition(total - previewWidth - splitView.dividerThickness, ofDividerAt: 1)
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.balanceGeneration == generation else { return }
+            self.isBalancing = false
+        }
+    }
+
+    private func splitDidResize() {
+        guard !isBalancing else { return }
+        let arranged = splitView.arrangedSubviews
+        guard !previewItem.isCollapsed, arranged.count >= 3 else { return }
+        let previewWidth = arranged[arranged.count - 1].frame.width
+        if previewWidth >= 230 && previewWidth <= 410 {
+            preferredPreviewWidth = previewWidth
+            // If the user dragged the preview divider, the panes may no longer
+            // be equal; keep their new balance instead of snapping back.
+            let leftWidth = leftPane.view.frame.width
+            let rightWidth = rightPane.view.frame.width
+            if abs(leftWidth - rightWidth) > 36 {
+                userAdjustedPanes = true
+            }
         }
     }
 }
@@ -48,214 +173,389 @@ final class FilePaneSplitViewController: NSSplitViewController {
 @MainActor
 final class WorkspaceViewController: NSSplitViewController {
     let context: AppContext
-    let sidebarViewController: SidebarViewController
-    let paneSplitViewController: FilePaneSplitViewController
+    let sidebarController: SidebarViewController
     let leftPane: FilePaneViewController
     let rightPane: FilePaneViewController
+    let previewController: PreviewPaneViewController
+    let browserController: BrowserSplitViewController
 
-    var onStateChange: (() -> Void)?
-    var onActivePaneChange: (() -> Void)?
+    private(set) var activePane: FilePaneViewController
 
-    private(set) var activePaneIndex = 0
-    private let sidebarItem: NSSplitViewItem
+    var onActivePaneChanged: (() -> Void)?
+    var onActiveLocationChanged: (() -> Void)?
+    var onSidebarVisibilityChanged: (() -> Void)?
+
+    private var sidebarItem: NSSplitViewItem!
+    private var browserItem: NSSplitViewItem!
     private var cancellables = Set<AnyCancellable>()
-
-    var activePane: FilePaneViewController {
-        activePaneIndex == 1 ? rightPane : leftPane
-    }
-
-    var otherPane: FilePaneViewController {
-        activePaneIndex == 1 ? leftPane : rightPane
-    }
-
-    var isSplitVisible: Bool {
-        paneSplitViewController.isSplitVisible
-    }
-
-    var isSidebarCollapsed: Bool {
-        sidebarItem.isCollapsed
-    }
+    private var didApplyInitialLayout = false
+    private var isApplyingSidebarWidth = false
+    private var sidebarObserverGeneration = 0
 
     init(initialURL: URL, context: AppContext) {
         self.context = context
-        let leftModel = PaneModel(
-            initialURL: initialURL,
-            showHiddenFiles: context.settings.showHiddenFiles,
-            foldersFirst: context.settings.foldersFirst
-        )
-        let rightModel = PaneModel(
-            initialURL: initialURL,
-            showHiddenFiles: context.settings.showHiddenFiles,
-            foldersFirst: context.settings.foldersFirst
-        )
-        self.leftPane = FilePaneViewController(model: leftModel, context: context, paneName: "A")
-        self.rightPane = FilePaneViewController(model: rightModel, context: context, paneName: "B")
-        self.paneSplitViewController = FilePaneSplitViewController(leftPane: leftPane, rightPane: rightPane)
-        self.sidebarViewController = SidebarViewController(favorites: context.favorites)
-
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarViewController)
-        sidebarItem.minimumThickness = 170
-        sidebarItem.maximumThickness = 300
-        sidebarItem.canCollapse = true
-        sidebarItem.holdingPriority = .defaultHigh
-        self.sidebarItem = sidebarItem
-
+        let makeModel: (URL) -> PaneModel = { url in
+            PaneModel(
+                initialURL: url,
+                showHiddenFiles: context.settings.showHiddenFiles,
+                sortProvider: { folder in context.settings.sortOrder(for: folder) },
+                sortDidChange: { folder, order in context.settings.setSortOrder(order, for: folder) }
+            )
+        }
+        let leftModel = makeModel(initialURL)
+        let rightModel = makeModel(initialURL)
+        self.leftPane = FilePaneViewController(model: leftModel, context: context, title: "Left Pane")
+        self.rightPane = FilePaneViewController(model: rightModel, context: context, title: "Right Pane")
+        self.sidebarController = SidebarViewController(favorites: context.favorites)
+        self.previewController = PreviewPaneViewController()
+        self.browserController = BrowserSplitViewController(left: leftPane, right: rightPane, preview: previewController)
+        self.activePane = leftPane
         super.init(nibName: nil, bundle: nil)
-
-        addSplitViewItem(sidebarItem)
-        let contentItem = NSSplitViewItem(viewController: paneSplitViewController)
-        contentItem.minimumThickness = 480
-        addSplitViewItem(contentItem)
-        // A vertical NSSplitView stacks its panes side by side (vertical divider).
-        splitView.isVertical = true
-        splitView.dividerStyle = .thin
     }
 
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        fatalError("init(coder:) not implemented")
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        splitView.isVertical = true
+        splitView.dividerStyle = .thin
+        splitView.autosaveName = nil
+
+        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarController)
+        sidebarItem.minimumThickness = 190
+        sidebarItem.maximumThickness = 320
+        sidebarItem.canCollapse = true
+        sidebarItem.holdingPriority = NSLayoutConstraint.Priority(270)
+
+        browserItem = NSSplitViewItem(viewController: browserController)
+        browserItem.minimumThickness = 520
+        browserItem.holdingPriority = NSLayoutConstraint.Priority(200)
+        browserItem.canCollapse = false
+
+        addSplitViewItem(sidebarItem)
+        addSplitViewItem(browserItem)
+
+        sidebarController.view.frame = NSRect(x: 0, y: 0, width: CGFloat(context.settings.sidebarWidth), height: 600)
+        browserController.view.frame = NSRect(x: 0, y: 0, width: 1000, height: 600)
+
+        wirePanes()
+        wireSidebar()
+        bindSettings()
+        observeFileSystemChanges()
+        observeSplitResize()
+
         leftPane.isActivePane = true
         rightPane.isActivePane = false
+        previewController.update(selection: [], currentFolder: nil)
+        browserController.setPreviewVisible(context.settings.showPreviewPane)
+    }
 
-        leftPane.onActivate = { [weak self] in self?.setActivePane(0) }
-        rightPane.onActivate = { [weak self] in self?.setActivePane(1) }
-        sidebarViewController.onOpen = { [weak self] url in
-            guard let self else { return }
-            self.activePane.model.navigate(to: url)
-            self.activePane.focusFileViewAfterNavigation()
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard !didApplyInitialLayout else { return }
+        didApplyInitialLayout = true
+        applySidebarWidth(animated: false)
+        DispatchQueue.main.async { [weak self] in
+            self?.browserController.rebalancePanes()
+            self?.updateChromeForActivePane()
         }
+    }
 
-        // Changing a global view preference updates every open pane.
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        if !didApplyInitialLayout { return }
+        let width = sidebarController.view.frame.width
+        if !sidebarItem.isCollapsed, !isApplyingSidebarWidth, width >= 190, width <= 320 {
+            let rounded = Double(width.rounded())
+            if abs(context.settings.sidebarWidth - rounded) >= 1 {
+                context.settings.sidebarWidth = rounded
+            }
+        }
+    }
+
+    // MARK: Wiring
+
+    private func wirePanes() {
+        for pane in [leftPane, rightPane] {
+            pane.onActivate = { [weak self, weak pane] in
+                guard let self, let pane else { return }
+                self.setActivePane(pane)
+            }
+            pane.onPathChanged = { [weak self, weak pane] url in
+                guard let self, let pane else { return }
+                self.context.recents.note(url)
+                if pane === self.activePane {
+                    self.updateChromeForActivePane()
+                }
+            }
+            pane.onVirtualTitleChanged = { [weak self, weak pane] _ in
+                guard let self, let pane, pane === self.activePane else { return }
+                self.updateChromeForActivePane()
+            }
+            pane.onSelectionChanged = { [weak self, weak pane] selection in
+                guard let self, let pane, pane === self.activePane else { return }
+                self.previewController.update(selection: selection, currentFolder: pane.model.currentURL)
+            }
+            pane.onRequestClearSearch = { [weak self, weak pane] in
+                guard let self, let pane else { return }
+                pane.model.filterText = ""
+                self.onActiveLocationChanged?()
+                pane.focusFileViewAfterNavigation()
+            }
+        }
+    }
+
+    private func wireSidebar() {
+        sidebarController.onOpen = { [weak self] url in
+            self?.openFromSidebar(url)
+        }
+        sidebarController.onShowRecents = { [weak self] in
+            self?.showRecents()
+        }
+        sidebarController.onShowTag = { [weak self] tag in
+            self?.showTag(tag)
+        }
+        sidebarController.onValidateDrop = { [weak self] urls, destination, modifier, toTrash in
+            self?.activePane.validateDrop(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash) ?? []
+        }
+        sidebarController.onPerformDrop = { [weak self] urls, destination, modifier, toTrash in
+            self?.activePane.performDrop(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash) ?? false
+        }
+    }
+
+    private func bindSettings() {
         context.settings.$showHiddenFiles
             .dropFirst()
-            .receive(on: RunLoop.main)
             .sink { [weak self] value in
-                guard let self else { return }
-                self.leftPane.model.showHiddenFiles = value
-                self.rightPane.model.showHiddenFiles = value
+                DispatchQueue.main.async { [weak self] in
+                    self?.leftPane.model.showHiddenFiles = value
+                    self?.rightPane.model.showHiddenFiles = value
+                }
             }
             .store(in: &cancellables)
 
         context.settings.$foldersFirst
             .dropFirst()
-            .receive(on: RunLoop.main)
             .sink { [weak self] value in
-                guard let self else { return }
-                for pane in [self.leftPane, self.rightPane] {
-                    var order = pane.model.sortOrder
-                    order.foldersFirst = value
-                    if order != pane.model.sortOrder {
-                        pane.model.sortOrder = order
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    for pane in [self.leftPane, self.rightPane] {
+                        var order = pane.model.sortOrder
+                        if order.foldersFirst != value {
+                            order.foldersFirst = value
+                            pane.model.sortOrder = order
+                        }
                     }
                 }
             }
             .store(in: &cancellables)
 
-        for model in [leftPane.model, rightPane.model] {
-            model.objectWillChange
-                .sink { [weak self] _ in
-                    DispatchQueue.main.async { self?.onStateChange?() }
+        context.settings.$showPreviewPane
+            .dropFirst()
+            .sink { [weak self] value in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.browserController.setPreviewVisible(value)
+                    if value {
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self else { return }
+                            self.previewController.update(
+                                selection: self.activePane.model.selectedItems,
+                                currentFolder: self.activePane.model.currentURL
+                            )
+                        }
+                    }
                 }
-                .store(in: &cancellables)
-        }
-
-        NotificationCenter.default.publisher(for: .asterTransferDidFinish)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] notification in
-                guard let job = notification.userInfo?["job"] as? TransferJob else { return }
-                self?.refreshFoldersAffected(by: job)
             }
-            .store(in: &cancellables)
-
-        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.refreshUnavailableFolders() }
             .store(in: &cancellables)
     }
 
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        collapseSidebarIfNarrow()
-        activePane.focusFileView()
+    private func observeFileSystemChanges() {
+        let center = NotificationCenter.default
+        center.publisher(for: .asterTransferDidFinish)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.refreshAllPanes() }
+            }
+            .store(in: &cancellables)
+        center.publisher(for: .asterFileSystemDidChange)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.refreshAllPanes() }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func observeSplitResize() {
+        NotificationCenter.default.publisher(for: NSSplitView.didResizeSubviewsNotification, object: splitView)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if self.sidebarItem.isCollapsed {
+                        self.sidebarObserverGeneration += 1
+                        let generation = self.sidebarObserverGeneration
+                        self.isApplyingSidebarWidth = true
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.sidebarObserverGeneration == generation else { return }
+                            self.isApplyingSidebarWidth = false
+                        }
+                    }
+                    self.browserController.rebalancePanesIfNeeded()
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    func refreshAllPanes() {
+        leftPane.model.refresh()
+        rightPane.model.refresh()
+        if activePane.model.isVirtual {
+            activePane.model.refresh()
+        }
     }
 
     // MARK: Active pane
 
-    func setActivePane(_ index: Int) {
-        guard index == 0 || index == 1 else { return }
-        if index == 1, !isSplitVisible { return }
-        guard index != activePaneIndex else { return }
-        activePaneIndex = index
-        leftPane.isActivePane = index == 0
-        rightPane.isActivePane = index == 1
-        onActivePaneChange?()
-        onStateChange?()
-        activePane.focusFileViewAfterNavigation()
-    }
-
-    func switchActivePane() {
-        guard isSplitVisible else {
-            NSSound.beep()
+    func setActivePane(_ pane: FilePaneViewController) {
+        guard pane !== activePane else {
+            updateChromeForActivePane()
             return
         }
-        setActivePane(activePaneIndex == 0 ? 1 : 0)
+        activePane = pane
+        leftPane.isActivePane = pane === leftPane
+        rightPane.isActivePane = pane === rightPane
+        previewController.update(selection: pane.model.selectedItems, currentFolder: pane.model.currentURL)
+        updateChromeForActivePane()
+        onActivePaneChanged?()
     }
 
-    // MARK: Window layout
-
-    func toggleSplit() {
-        if isSplitVisible {
-            paneSplitViewController.setSplitVisible(false, mirroring: nil)
-            activePaneIndex = 0
-            leftPane.isActivePane = true
-            rightPane.isActivePane = false
-            onActivePaneChange?()
+    private func updateChromeForActivePane() {
+        let model = activePane.model
+        if let virtualTitle = model.virtualTitle {
+            if virtualTitle == "Recents" {
+                sidebarController.selectVirtual(nodeID: "recents")
+            } else {
+                sidebarController.selectVirtual(nodeID: "tag:" + virtualTitle)
+            }
         } else {
-            paneSplitViewController.setSplitVisible(true, mirroring: leftPane.model.currentURL)
-            activePaneIndex = 0
-            leftPane.isActivePane = true
-            rightPane.isActivePane = false
-            onActivePaneChange?()
+            sidebarController.select(url: model.currentURL)
         }
-        onStateChange?()
+        onActiveLocationChanged?()
+    }
+
+    // MARK: Sidebar actions
+
+    private func openFromSidebar(_ url: URL) {
+        if url.pathExtension.lowercased() == "app" {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        activePane.activate()
+        activePane.model.navigate(to: url)
         activePane.focusFileViewAfterNavigation()
+    }
+
+    private func showRecents() {
+        let pane = activePane
+        pane.activate()
+        let install: () -> Void = { [weak self, weak pane] in
+            guard let self, let pane else { return }
+            pane.model.showVirtual(title: "Recents", items: self.context.recents.fileItems()) { [weak self, weak pane] in
+                guard let self, let pane else { return }
+                pane.model.updateVirtualItems(self.context.recents.fileItems())
+            }
+        }
+        install()
+        pane.focusFileViewAfterNavigation()
+        updateChromeForActivePane()
+    }
+
+    private func showTag(_ tag: String) {
+        let pane = activePane
+        pane.activate()
+        pane.model.showVirtual(title: tag, items: []) { [weak self, weak pane] in
+            guard let self, let pane else { return }
+            self.fetchTagItems(tag, into: pane)
+        }
+        fetchTagItems(tag, into: pane)
+        pane.focusFileViewAfterNavigation()
+        updateChromeForActivePane()
+    }
+
+    private func fetchTagItems(_ tag: String, into pane: FilePaneViewController) {
+        Task { [weak self, weak pane] in
+            let items = await SpotlightService.items(tagged: tag)
+            guard let self, let pane, pane.model.virtualTitle == tag else { return }
+            _ = self
+            pane.model.updateVirtualItems(items)
+            if pane === self.activePane {
+                self.previewController.update(selection: pane.model.selectedItems, currentFolder: pane.model.currentURL)
+            }
+        }
+    }
+
+    // MARK: Sidebar and preview visibility
+
+    var isSidebarCollapsed: Bool {
+        sidebarItem?.isCollapsed ?? false
     }
 
     func toggleSidebar() {
-        sidebarItem.isCollapsed.toggle()
-        onStateChange?()
-    }
-
-    func collapseSidebarIfNarrow() {
-        if view.bounds.width < 900 {
+        guard let sidebarItem else { return }
+        if sidebarItem.isCollapsed {
+            sidebarItem.isCollapsed = false
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.applySidebarWidth(animated: false)
+                self.browserController.rebalancePanes()
+                self.onSidebarVisibilityChanged?()
+            }
+        } else {
             sidebarItem.isCollapsed = true
-        }
-    }
-
-    // MARK: Refreshing after changes outside the pane
-
-    private func refreshFoldersAffected(by job: TransferJob) {
-        var affected = Set<URL>()
-        affected.insert(job.destination.standardizedFileURL)
-        for source in job.sources {
-            affected.insert(source.deletingLastPathComponent().standardizedFileURL)
-        }
-        for pane in [leftPane, rightPane] {
-            if affected.contains(pane.model.currentURL.standardizedFileURL) {
-                pane.model.refresh()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.browserController.rebalancePanes()
+                self.onSidebarVisibilityChanged?()
             }
         }
     }
 
-    private func refreshUnavailableFolders() {
-        for pane in [leftPane, rightPane] {
-            let url = pane.model.currentURL
-            if url.path != "/", !FileManager.default.fileExists(atPath: url.path) {
-                pane.model.refresh()
-            }
+    func togglePreviewPane() {
+        context.settings.showPreviewPane.toggle()
+    }
+
+    private func applySidebarWidth(animated: Bool) {
+        guard isViewLoaded, !sidebarItem.isCollapsed else { return }
+        let target = min(320, max(190, CGFloat(context.settings.sidebarWidth)))
+        isApplyingSidebarWidth = true
+        splitView.setPosition(target, ofDividerAt: 0)
+        sidebarObserverGeneration += 1
+        let generation = sidebarObserverGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.sidebarObserverGeneration == generation else { return }
+            self.isApplyingSidebarWidth = false
         }
+        _ = animated
+    }
+
+    func focusActivePane() {
+        activePane.focusFileView()
+    }
+
+    func showViewOptions() {
+        // Handled by the owning window controller, which also knows the active sort.
+        (view.window?.windowController as? WorkspaceWindowController)?.showViewOptions(nil)
+    }
+}
+
+extension BrowserSplitViewController {
+    /// Rebalances the panes when the enclosing workspace changed width and the
+    /// user has not chosen a custom split.
+    func rebalancePanesIfNeeded() {
+        guard isViewLoaded, !userAdjustedPanes, !isBalancing else { return }
+        balancePanes()
     }
 }

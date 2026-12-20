@@ -13,7 +13,7 @@ struct SettingsView: View {
             StorageSettingsView(settings: settings, thumbnails: thumbnails)
                 .tabItem { Label("Storage", systemImage: "internaldrive") }
         }
-        .frame(width: 540, height: 360)
+        .frame(width: 540, height: 340)
     }
 }
 
@@ -31,18 +31,8 @@ struct GeneralSettingsView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack {
-                Text("Path style")
-                Spacer()
-                Picker("Path style", selection: $settings.pathStyle) {
-                    Text("Windows (C:\\…)").tag(PathStyle.windows)
-                    Text("Mac (/)").tag(PathStyle.macOS)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 230)
-            }
-            Text("Windows style uses C: for this Mac and D:, E:… for mounted volumes. Switch with the “C:\\” button in the path bar or ⌥⌘P.")
+            Toggle("Show preview pane", isOn: $settings.showPreviewPane)
+            Text("Aster always shows real Mac paths such as /Users/you/Documents. Each folder remembers its sort order; use View ▸ Show View Options to change the default and folders-on-top setting.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

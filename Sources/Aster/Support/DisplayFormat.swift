@@ -9,9 +9,16 @@ enum DisplayFormat {
         return formatter
     }()
 
-    private static let dateFormatter: DateFormatter = {
+    private static let datePartFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
+    private static let timePartFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
         formatter.timeStyle = .short
         return formatter
     }()
@@ -30,7 +37,9 @@ enum DisplayFormat {
 
     static func date(_ date: Date?) -> String {
         guard let date else { return "—" }
-        return dateFormatter.string(from: date)
+        // Compact enough for a narrow two-pane list while staying localized
+        // and readable ("Dec 15, 2026 5:02 AM").
+        return "\(datePartFormatter.string(from: date)) \(timePartFormatter.string(from: date))"
     }
 
     static func preciseDate(_ date: Date?) -> String {

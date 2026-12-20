@@ -1,60 +1,80 @@
 import AppKit
 import Combine
 import Foundation
-import QuartzCore
-import QuickLookUI
+import Quartz
+import UniformTypeIdentifiers
 import AsterCore
 
+/// One browser pane: header, list/icon/column/gallery content, drag and drop,
+/// inline rename, context menus, quick look, status bar and a calm empty state.
 @MainActor
-final class FilePaneViewController: NSViewController {
+final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTextFieldDelegate {
     let model: PaneModel
     let context: AppContext
-    let paneName: String
+    let paneTitle: String
 
     var onActivate: (() -> Void)?
+    var onSelectionChanged: (([FileItem]) -> Void)?
+    var onPathChanged: ((URL) -> Void)?
+    var onVirtualTitleChanged: ((String?) -> Void)?
+    var onRequestClearSearch: (() -> Void)?
+
     var isActivePane = false {
         didSet { updateActiveAppearance() }
     }
 
-    private let rootView = PaneRootView()
-    private let pathBar = ActivatingVisualEffectView()
-    private let backButton = NSButton()
-    private let forwardButton = NSButton()
-    private let upButton = NSButton()
-    private let refreshButton = NSButton()
-    private let pathControl = NSPathControl()
-    private let windowsPathField = NSTextField()
-    private let pathStyleButton = NSButton()
+    private let rootView = PaneRootView(frame: .zero)
+    private let activeBar = NSView()
+    private let headerView = NSView()
+    private let paneTitleLabel = NSTextField(labelWithString: "")
+    private let searchSummaryLabel = NSTextField(labelWithString: "")
+    private let scopeControl = NSSegmentedControl(labels: ["Folder", "Subfolders", "This Mac"], trackingMode: .selectOne, target: nil, action: nil)
+    private let loadingIndicator = NSProgressIndicator()
+    private let transferIndicator = NSProgressIndicator()
+    private let contentView = NSView()
     private let listScroll = NSScrollView()
-    private let table = PaneTableView()
+    private let listTable = PaneTableView()
+    private let kindColumn: NSTableColumn = {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("kind"))
+        column.title = "Kind"
+        column.width = 84
+        column.minWidth = 72
+        column.resizingMask = .userResizingMask
+        return column
+    }()
     private let iconScroll = NSScrollView()
-    private let collectionView = FileCollectionView()
-    private let statusBar = NSVisualEffectView()
+    private let iconCollection = FileCollectionView()
+    private let columnBrowser = ColumnBrowserView()
+    private let galleryView: GalleryView
+    private let overlayView = PaneEmptyStateView()
+    private let renameField = NSTextField()
+    private let statusBar = NSView()
+    private let statusSeparator = NSBox()
     private let statusLabel = NSTextField(labelWithString: "")
-    private let stateStack = NSStackView()
-    private let spinner = NSProgressIndicator()
-    private let stateIcon = NSImageView()
-    private let stateLabel = NSTextField(wrappingLabelWithString: "")
-    private let retryButton = NSButton(title: "Try Again", target: nil, action: nil)
-    private let contextMenu = NSMenu()
+    private let sortButton = NSButton()
 
     private var cancellables = Set<AnyCancellable>()
     private var isSyncingSelection = false
-    private var editingItemID: String?
-    private weak var editingCell: NameCellView?
-    private var driveCache: (drives: [WindowsDrive], date: TimeInterval)?
+    private var iconThumbnails: [String: NSImage] = [:]
+    private var thumbnailRequests = Set<String>()
+    private var pendingRenameID: String?
+    private var renamingItem: FileItem?
+    private var isFinishingRename = false
+    private var freeSpacePath = ""
+    private var freeSpaceText = ""
+    private var lastLoadState: PaneLoadState = .idle
+    private var infoControllers: [InfoPanelController] = []
 
-    private enum ColumnID {
-        static let name = NSUserInterfaceItemIdentifier("name")
-        static let date = NSUserInterfaceItemIdentifier("dateModified")
-        static let size = NSUserInterfaceItemIdentifier("size")
-        static let kind = NSUserInterfaceItemIdentifier("kind")
-    }
+    // Drag and drop state
+    private var dropStatusText: String?
+    private var springTask: Task<Void, Never>?
+    private var springTargetPath: String?
 
-    init(model: PaneModel, context: AppContext, paneName: String) {
+    init(model: PaneModel, context: AppContext, title: String) {
         self.model = model
         self.context = context
-        self.paneName = paneName
+        self.paneTitle = title
+        self.galleryView = GalleryView(thumbnails: context.thumbnails)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -62,35 +82,56 @@ final class FilePaneViewController: NSViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // MARK: Lifecycle
-
     override func loadView() {
         rootView.wantsLayer = true
-        rootView.onActivate = { [weak self] in self?.onActivate?() }
-        rootView.setAccessibilityElement(true)
-        rootView.setAccessibilityRole(.group)
-        rootView.setAccessibilityLabel("\(paneName) pane")
+        rootView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         view = rootView
-
-        buildPathBar()
-        buildFileViews()
-        buildStatusBar()
-        buildStateView()
-        installConstraints()
-        updateActiveAppearance()
-        contextMenu.delegate = self
-        table.menu = contextMenu
-        collectionView.menu = contextMenu
+        buildInterface()
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         bindModel()
+        updateVisibleView(reload: true)
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        updateCollectionFrame()
+        fitListColumns()
+        if model.viewMode == .icons {
+            updateCollectionFrame()
+        }
+    }
+
+    /// Let the Name column absorb whatever width the pane has left after the
+    /// fixed columns. On narrow panes (for example a 1024-wide display or when
+    /// the preview pane is open) the Kind column yields so names stay readable
+    /// and no horizontal scrollbar appears.
+    private func fitListColumns() {
+        let available = listScroll.contentSize.width
+        guard available > 0 else { return }
+        let shouldShowKind = available >= 470
+        let hasKind = listTable.tableColumns.contains(kindColumn)
+        if shouldShowKind && !hasKind {
+            listTable.addTableColumn(kindColumn)
+        } else if !shouldShowKind && hasKind {
+            // Removing the column (rather than hiding it) lets AppKit shrink
+            // the table width, so no horizontal scrollbar is left behind.
+            listTable.removeTableColumn(kindColumn)
+        }
+        let visibleColumns = listTable.tableColumns
+        guard let nameColumn = visibleColumns.first else { return }
+        let fixedWidth = visibleColumns.dropFirst().reduce(CGFloat(0)) { $0 + $1.width }
+        let target = max(nameColumn.minWidth, available - fixedWidth)
+        if abs(nameColumn.width - target) > 0.5 {
+            nameColumn.width = target
+        }
+        let totalWidth = target + fixedWidth
+        if abs(listTable.frame.width - totalWidth) > 0.5 {
+            var frame = listTable.frame
+            frame.size.width = totalWidth
+            listTable.frame = frame
+        }
     }
 
     override func viewWillDisappear() {
@@ -98,777 +139,864 @@ final class FilePaneViewController: NSViewController {
         stopQuickLookIfOwned()
     }
 
-    // MARK: Build UI
+    // MARK: Interface
 
-    private func buildPathBar() {
-        pathBar.translatesAutoresizingMaskIntoConstraints = false
-        pathBar.material = .headerView
-        pathBar.blendingMode = .withinWindow
-        pathBar.state = .active
-        pathBar.onActivate = { [weak self] in self?.onActivate?() }
-        rootView.addSubview(pathBar)
+    private func buildInterface() {
+        activeBar.translatesAutoresizingMaskIntoConstraints = false
+        activeBar.wantsLayer = true
+        activeBar.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        activeBar.isHidden = !isActivePane
+        rootView.addSubview(activeBar)
 
-        let badge = NSTextField(labelWithString: paneName)
-        badge.translatesAutoresizingMaskIntoConstraints = false
-        badge.font = .monospacedSystemFont(ofSize: 10, weight: .bold)
-        badge.alignment = .center
-        badge.textColor = .secondaryLabelColor
-        badge.toolTip = "Click a file in this pane to make pane \(paneName) active."
-        badge.setAccessibilityLabel("Pane \(paneName)")
-        pathBar.addSubview(badge)
+        headerView.translatesAutoresizingMaskIntoConstraints = false
 
-        backButton.translatesAutoresizingMaskIntoConstraints = false
-        configureBarButton(backButton, symbol: "chevron.left", toolTip: "Back (⌘[)", action: #selector(backClicked(_:)))
-        forwardButton.translatesAutoresizingMaskIntoConstraints = false
-        configureBarButton(forwardButton, symbol: "chevron.right", toolTip: "Forward (⌘])", action: #selector(forwardClicked(_:)))
-        upButton.translatesAutoresizingMaskIntoConstraints = false
-        configureBarButton(upButton, symbol: "arrow.up", toolTip: "Enclosing Folder (⌘↑)", action: #selector(upClicked(_:)))
-        refreshButton.translatesAutoresizingMaskIntoConstraints = false
-        configureBarButton(refreshButton, symbol: "arrow.clockwise", toolTip: "Refresh (⌘R)", action: #selector(refreshClicked(_:)))
-        pathBar.addSubview(backButton)
-        pathBar.addSubview(forwardButton)
-        pathBar.addSubview(upButton)
-        pathBar.addSubview(refreshButton)
+        paneTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        paneTitleLabel.stringValue = paneTitle
+        paneTitleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        paneTitleLabel.textColor = .secondaryLabelColor
+        paneTitleLabel.setContentHuggingPriority(.required, for: .horizontal)
+        paneTitleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        headerView.addSubview(paneTitleLabel)
 
-        pathControl.translatesAutoresizingMaskIntoConstraints = false
-        pathControl.pathStyle = .standard
-        pathControl.isEditable = false
-        pathControl.backgroundColor = .clear
-        pathControl.target = self
-        pathControl.action = #selector(pathControlClicked(_:))
-        pathControl.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        pathControl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        pathBar.addSubview(pathControl)
+        searchSummaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        searchSummaryLabel.font = .systemFont(ofSize: 11)
+        searchSummaryLabel.textColor = .secondaryLabelColor
+        searchSummaryLabel.lineBreakMode = .byTruncatingTail
+        searchSummaryLabel.isHidden = true
+        searchSummaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        searchSummaryLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        windowsPathField.translatesAutoresizingMaskIntoConstraints = false
-        windowsPathField.isBordered = true
-        windowsPathField.isBezeled = true
-        windowsPathField.bezelStyle = .roundedBezel
-        windowsPathField.drawsBackground = true
-        windowsPathField.backgroundColor = .textBackgroundColor
-        windowsPathField.font = .systemFont(ofSize: 12)
-        windowsPathField.usesSingleLineMode = true
-        windowsPathField.lineBreakMode = .byTruncatingHead
-        windowsPathField.cell?.isScrollable = true
-        windowsPathField.placeholderString = "C:\\Users\\…"
-        windowsPathField.delegate = self
-        windowsPathField.toolTip = "Type a Windows-style path and press Return to go."
-        windowsPathField.setAccessibilityLabel("Windows-style path")
-        pathBar.addSubview(windowsPathField)
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        loadingIndicator.style = .spinning
+        loadingIndicator.controlSize = .small
+        loadingIndicator.isDisplayedWhenStopped = false
+        loadingIndicator.isHidden = true
 
-        pathStyleButton.translatesAutoresizingMaskIntoConstraints = false
-        pathStyleButton.bezelStyle = .rounded
-        pathStyleButton.controlSize = .small
-        pathStyleButton.font = .monospacedSystemFont(ofSize: 10, weight: .semibold)
-        pathStyleButton.target = self
-        pathStyleButton.action = #selector(togglePathStyleClicked(_:))
-        pathStyleButton.setContentHuggingPriority(.required, for: .horizontal)
-        pathStyleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        pathBar.addSubview(pathStyleButton)
+        transferIndicator.translatesAutoresizingMaskIntoConstraints = false
+        transferIndicator.style = .bar
+        transferIndicator.controlSize = .small
+        transferIndicator.isIndeterminate = false
+        transferIndicator.minValue = 0
+        transferIndicator.maxValue = 100
+        transferIndicator.isHidden = true
+        transferIndicator.setContentHuggingPriority(.required, for: .horizontal)
+
+        scopeControl.translatesAutoresizingMaskIntoConstraints = false
+        scopeControl.controlSize = .small
+        scopeControl.font = .systemFont(ofSize: 11)
+        scopeControl.selectedSegment = 0
+        scopeControl.target = self
+        scopeControl.action = #selector(scopeControlChanged(_:))
+        scopeControl.setToolTip("Filter items in this folder", forSegment: 0)
+        scopeControl.setToolTip("Search this folder and all subfolders", forSegment: 1)
+        scopeControl.setToolTip("Spotlight search across this Mac", forSegment: 2)
+        scopeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
+        scopeControl.widthAnchor.constraint(equalToConstant: 186).isActive = true
+
+        let rightStack = NSStackView(views: [transferIndicator, loadingIndicator, searchSummaryLabel, scopeControl])
+        rightStack.orientation = .horizontal
+        rightStack.alignment = .centerY
+        rightStack.spacing = 8
+        rightStack.translatesAutoresizingMaskIntoConstraints = false
+        rightStack.setHuggingPriority(.required, for: .horizontal)
+        headerView.addSubview(rightStack)
 
         NSLayoutConstraint.activate([
-            pathBar.topAnchor.constraint(equalTo: rootView.topAnchor),
-            pathBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            pathBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            pathBar.heightAnchor.constraint(equalToConstant: 34),
-
-            badge.leadingAnchor.constraint(equalTo: pathBar.leadingAnchor, constant: 7),
-            badge.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
-            badge.widthAnchor.constraint(equalToConstant: 13),
-
-            backButton.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 3),
-            backButton.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 24),
-            backButton.heightAnchor.constraint(equalToConstant: 24),
-
-            forwardButton.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 1),
-            forwardButton.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
-            forwardButton.widthAnchor.constraint(equalToConstant: 24),
-            forwardButton.heightAnchor.constraint(equalToConstant: 24),
-
-            upButton.leadingAnchor.constraint(equalTo: forwardButton.trailingAnchor, constant: 1),
-            upButton.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
-            upButton.widthAnchor.constraint(equalToConstant: 24),
-            upButton.heightAnchor.constraint(equalToConstant: 24),
-
-            pathControl.leadingAnchor.constraint(equalTo: upButton.trailingAnchor, constant: 5),
-            pathControl.trailingAnchor.constraint(equalTo: pathStyleButton.leadingAnchor, constant: -3),
-            pathControl.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
-            pathControl.heightAnchor.constraint(equalToConstant: 24),
-
-            windowsPathField.leadingAnchor.constraint(equalTo: upButton.trailingAnchor, constant: 5),
-            windowsPathField.trailingAnchor.constraint(equalTo: pathStyleButton.leadingAnchor, constant: -3),
-            windowsPathField.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
-            windowsPathField.heightAnchor.constraint(equalToConstant: 24),
-
-            pathStyleButton.trailingAnchor.constraint(equalTo: refreshButton.leadingAnchor, constant: -2),
-            pathStyleButton.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
-            pathStyleButton.widthAnchor.constraint(equalToConstant: 36),
-            pathStyleButton.heightAnchor.constraint(equalToConstant: 22),
-
-            refreshButton.trailingAnchor.constraint(equalTo: pathBar.trailingAnchor, constant: -5),
-            refreshButton.centerYAnchor.constraint(equalTo: pathBar.centerYAnchor),
-            refreshButton.widthAnchor.constraint(equalToConstant: 24),
-            refreshButton.heightAnchor.constraint(equalToConstant: 24)
+            paneTitleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 14),
+            paneTitleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            rightStack.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -10),
+            rightStack.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            rightStack.leadingAnchor.constraint(greaterThanOrEqualTo: paneTitleLabel.trailingAnchor, constant: 8),
+            loadingIndicator.widthAnchor.constraint(equalToConstant: 14),
+            loadingIndicator.heightAnchor.constraint(equalToConstant: 14),
+            transferIndicator.widthAnchor.constraint(equalToConstant: 68),
+            transferIndicator.heightAnchor.constraint(equalToConstant: 8)
         ])
-    }
+        rootView.addSubview(headerView)
 
-    private func configureBarButton(_ button: NSButton, symbol: String, toolTip: String, action: Selector) {
-        button.isBordered = false
-        button.imagePosition = .imageOnly
-        button.image = SystemSymbol.image(symbol, accessibilityDescription: toolTip, pointSize: 12, weight: .medium)
-        button.target = self
-        button.action = action
-        button.toolTip = toolTip
-        button.setAccessibilityLabel(toolTip)
-    }
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        rootView.addSubview(contentView)
 
-    private func buildFileViews() {
         buildListScroll()
         buildIconScroll()
+        buildColumnBrowser()
+        buildGalleryView()
+
+        overlayView.translatesAutoresizingMaskIntoConstraints = false
+        overlayView.onAction = { [weak self] in self?.overlayActionTriggered() }
+        contentView.addSubview(overlayView)
+        NSLayoutConstraint.activate([
+            overlayView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            overlayView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            overlayView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            overlayView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+        ])
+
+        buildStatusBar()
+
+        renameField.translatesAutoresizingMaskIntoConstraints = true
+        renameField.isBordered = true
+        renameField.bezelStyle = .roundedBezel
+        renameField.font = .systemFont(ofSize: 13)
+        renameField.drawsBackground = true
+        renameField.backgroundColor = .textBackgroundColor
+        renameField.delegate = self
+        renameField.isHidden = true
+        rootView.addSubview(renameField)
+
+        NSLayoutConstraint.activate([
+            activeBar.topAnchor.constraint(equalTo: rootView.topAnchor),
+            activeBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            activeBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            activeBar.heightAnchor.constraint(equalToConstant: 3),
+
+            headerView.topAnchor.constraint(equalTo: activeBar.bottomAnchor),
+            headerView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            headerView.heightAnchor.constraint(equalToConstant: 36),
+
+            contentView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
+            contentView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            contentView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+
+            statusBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            statusBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            statusBar.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+            statusBar.heightAnchor.constraint(equalToConstant: 30),
+
+            statusSeparator.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor),
+            statusSeparator.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor),
+            statusSeparator.topAnchor.constraint(equalTo: statusBar.topAnchor),
+
+            statusLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 14),
+            statusLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: sortButton.leadingAnchor, constant: -8),
+
+            sortButton.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
+            sortButton.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+        ])
+
+        rootView.onMouseDown = { [weak self] in self?.activate() }
+        rootView.onDropEnter = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        rootView.onDropUpdate = { [weak self] info in self?.validatePaneDrag(info) ?? [] }
+        rootView.onDropExit = { [weak self] in self?.clearPaneDropFeedback() }
+        rootView.onDropPerform = { [weak self] info in self?.performPaneDrag(info) ?? false }
     }
 
     private func buildListScroll() {
+        listTable.translatesAutoresizingMaskIntoConstraints = false
+        listTable.dataSource = self
+        listTable.delegate = self
+        listTable.allowsMultipleSelection = true
+        listTable.allowsColumnReordering = false
+        listTable.allowsColumnResizing = true
+        listTable.style = .fullWidth
+        listTable.rowHeight = 28
+        listTable.intercellSpacing = NSSize(width: 0, height: 2)
+        listTable.gridStyleMask = []
+        listTable.usesAlternatingRowBackgroundColors = false
+        listTable.backgroundColor = .clear
+        listTable.selectionHighlightStyle = .regular
+        listTable.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        listTable.headerView = NSTableHeaderView()
+        listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
+        listTable.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        listTable.setAccessibilityLabel("\(paneTitle) list")
+        listTable.target = self
+        listTable.doubleAction = #selector(tableDoubleClicked(_:))
+
+        let nameColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+        nameColumn.title = "Name"
+        nameColumn.width = 200
+        nameColumn.minWidth = 96
+        nameColumn.maxWidth = 900
+        nameColumn.resizingMask = .autoresizingMask
+
+        let dateColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("date"))
+        dateColumn.title = "Date Modified"
+        dateColumn.width = 150
+        dateColumn.minWidth = 140
+        dateColumn.resizingMask = .userResizingMask
+
+        let sizeColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("size"))
+        sizeColumn.title = "Size"
+        sizeColumn.width = 60
+        sizeColumn.minWidth = 56
+        sizeColumn.resizingMask = .userResizingMask
+
+        // Tags appear as coloured dots inside the name cell; a separate Tags
+        // column would push Size and Kind out of the pane in a two-pane layout.
+        [nameColumn, dateColumn, sizeColumn, kindColumn].forEach { listTable.addTableColumn($0) }
+
+        listTable.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
+        listTable.onRenameKey = { [weak self] in self?.beginRenameSelection() }
+        listTable.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        listTable.onEscapeKey = { [weak self] in self?.deselectAll() }
+        listTable.onMouseDown = { [weak self] in self?.activate() }
+        listTable.onMenu = { [weak self] event in
+            guard let self else { return nil }
+            let point = self.listTable.convert(event.locationInWindow, from: nil)
+            let row = self.listTable.row(at: point)
+            if row >= 0, row < self.model.items.count {
+                let item = self.model.items[row]
+                if !self.model.selectedIDs.contains(item.id) {
+                    self.model.selectedIDs = [item.id]
+                }
+                return self.contextMenu(for: item, event: event)
+            }
+            return self.contextMenu(for: nil, event: event)
+        }
+
         listScroll.translatesAutoresizingMaskIntoConstraints = false
         listScroll.hasVerticalScroller = true
         listScroll.hasHorizontalScroller = true
         listScroll.autohidesScrollers = true
+        listScroll.drawsBackground = false
         listScroll.borderType = .noBorder
-        listScroll.drawsBackground = true
-        listScroll.backgroundColor = .controlBackgroundColor
-        listScroll.scrollerStyle = .overlay
-
-        table.frame = NSRect(x: 0, y: 0, width: 620, height: 400)
-        table.autoresizingMask = [.width]
-        table.style = .fullWidth
-        table.rowHeight = 24
-        table.intercellSpacing = NSSize(width: 0, height: 0)
-        table.usesAlternatingRowBackgroundColors = false
-        table.backgroundColor = .controlBackgroundColor
-        table.gridStyleMask = []
-        table.allowsMultipleSelection = true
-        table.allowsEmptySelection = true
-        table.allowsColumnSelection = false
-        table.allowsColumnReordering = true
-        table.allowsColumnResizing = true
-        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        table.headerView = NSTableHeaderView()
-        table.target = self
-        table.doubleAction = #selector(tableDoubleClicked(_:))
-        table.dataSource = self
-        table.delegate = self
-
-        let nameColumn = NSTableColumn(identifier: ColumnID.name)
-        nameColumn.title = "Name"
-        nameColumn.width = 300
-        nameColumn.minWidth = 160
-        nameColumn.resizingMask = [.userResizingMask, .autoresizingMask]
-        nameColumn.sortDescriptorPrototype = NSSortDescriptor(key: SortField.name.rawValue, ascending: true)
-
-        let dateColumn = NSTableColumn(identifier: ColumnID.date)
-        dateColumn.title = "Date Modified"
-        dateColumn.width = 150
-        dateColumn.minWidth = 110
-        dateColumn.sortDescriptorPrototype = NSSortDescriptor(key: SortField.dateModified.rawValue, ascending: true)
-
-        let sizeColumn = NSTableColumn(identifier: ColumnID.size)
-        sizeColumn.title = "Size"
-        sizeColumn.width = 84
-        sizeColumn.minWidth = 64
-        sizeColumn.headerCell.alignment = .right
-        sizeColumn.sortDescriptorPrototype = NSSortDescriptor(key: SortField.size.rawValue, ascending: true)
-
-        let kindColumn = NSTableColumn(identifier: ColumnID.kind)
-        kindColumn.title = "Kind"
-        kindColumn.width = 130
-        kindColumn.minWidth = 90
-        kindColumn.sortDescriptorPrototype = NSSortDescriptor(key: SortField.kind.rawValue, ascending: true)
-
-        table.addTableColumn(nameColumn)
-        table.addTableColumn(dateColumn)
-        table.addTableColumn(sizeColumn)
-        table.addTableColumn(kindColumn)
-
-        listScroll.documentView = table
-        rootView.addSubview(listScroll)
-
-        table.onActivate = { [weak self] in self?.onActivate?() }
-        table.onSpace = { [weak self] in self?.toggleQuickLook() }
-        table.onReturn = { [weak self] in self?.beginRenameSelection() }
-        table.onContextClick = { [weak self] in
-            guard let self else { return }
-            self.onActivate?()
-            self.syncSelectionFromTable()
-        }
+        listScroll.documentView = listTable
+        contentView.addSubview(listScroll)
+        pin(listScroll)
     }
 
     private func buildIconScroll() {
+        let layout = NSCollectionViewFlowLayout()
+        layout.itemSize = NSSize(width: 112, height: 112)
+        layout.minimumInteritemSpacing = 10
+        layout.minimumLineSpacing = 12
+        layout.sectionInset = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+
+        iconCollection.collectionViewLayout = layout
+        iconCollection.dataSource = self
+        iconCollection.delegate = self
+        iconCollection.isSelectable = true
+        iconCollection.allowsMultipleSelection = true
+        iconCollection.backgroundColors = [.clear]
+        iconCollection.register(FileCollectionViewItem.self, forItemWithIdentifier: FileCollectionViewItem.identifier)
+        iconCollection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
+        iconCollection.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        iconCollection.setAccessibilityLabel("\(paneTitle) icons")
+        iconCollection.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+
+        iconCollection.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
+        iconCollection.onRenameKey = { [weak self] in self?.beginRenameSelection() }
+        iconCollection.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        iconCollection.onMouseDown = { [weak self] in self?.activate() }
+        iconCollection.onDoubleClickAtIndexPath = { [weak self] indexPath in
+            guard let self, indexPath.item < self.model.items.count else { return }
+            self.open(self.model.items[indexPath.item])
+        }
+        iconCollection.onMenu = { [weak self] event in
+            guard let self else { return nil }
+            let point = self.iconCollection.convert(event.locationInWindow, from: nil)
+            if let indexPath = self.iconCollection.indexPathForItem(at: point), indexPath.item < self.model.items.count {
+                let item = self.model.items[indexPath.item]
+                if !self.model.selectedIDs.contains(item.id) {
+                    self.model.selectedIDs = [item.id]
+                }
+                return self.contextMenu(for: item, event: event)
+            }
+            return self.contextMenu(for: nil, event: event)
+        }
+
         iconScroll.translatesAutoresizingMaskIntoConstraints = false
         iconScroll.hasVerticalScroller = true
         iconScroll.hasHorizontalScroller = false
         iconScroll.autohidesScrollers = true
+        iconScroll.drawsBackground = false
         iconScroll.borderType = .noBorder
-        iconScroll.drawsBackground = true
-        iconScroll.backgroundColor = .controlBackgroundColor
-        iconScroll.scrollerStyle = .overlay
+        iconScroll.documentView = iconCollection
+        contentView.addSubview(iconScroll)
+        pin(iconScroll)
+    }
 
-        let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = NSSize(width: 112, height: 132)
-        layout.minimumInteritemSpacing = 8
-        layout.minimumLineSpacing = 8
-        layout.sectionInset = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-        layout.scrollDirection = .vertical
-
-        collectionView.frame = NSRect(x: 0, y: 0, width: 620, height: 400)
-        collectionView.autoresizingMask = [.width]
-        collectionView.collectionViewLayout = layout
-        collectionView.isSelectable = true
-        collectionView.allowsMultipleSelection = true
-        collectionView.allowsEmptySelection = true
-        collectionView.backgroundColors = [.clear]
-        collectionView.register(FileCollectionViewItem.self, forItemWithIdentifier: FileCollectionViewItem.identifier)
-        collectionView.dataSource = self
-        collectionView.delegate = self
-
-        iconScroll.documentView = collectionView
-        rootView.addSubview(iconScroll)
-
-        collectionView.onActivate = { [weak self] in self?.onActivate?() }
-        collectionView.onSpace = { [weak self] in self?.toggleQuickLook() }
-        collectionView.onReturn = { [weak self] in self?.beginRenameSelection() }
-        collectionView.onDoubleClickIndex = { [weak self] index in
-            guard let self, self.model.items.indices.contains(index) else { return }
-            self.open(self.model.items[index])
-        }
-        collectionView.onContextClick = { [weak self] in
+    private func buildColumnBrowser() {
+        columnBrowser.translatesAutoresizingMaskIntoConstraints = false
+        columnBrowser.setAccessibilityLabel("\(paneTitle) columns")
+        columnBrowser.onInteract = { [weak self] in self?.activate() }
+        columnBrowser.onSelectItems = { [weak self] items in
             guard let self else { return }
-            self.onActivate?()
-            self.syncSelectionFromCollection()
+            self.activate()
+            self.model.selectedIDs = Set(items.map(\.id))
         }
+        columnBrowser.onOpenItem = { [weak self] item in
+            self?.activate()
+            self?.open(item)
+        }
+        columnBrowser.onNavigateToFolder = { [weak self] url in
+            self?.activate()
+            self?.model.navigate(to: url)
+            self?.focusFileViewAfterNavigation()
+        }
+        columnBrowser.onContextMenu = { [weak self] item, event in
+            self?.activate()
+            return self?.contextMenu(for: item, event: event)
+        }
+        columnBrowser.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
+        columnBrowser.onRenameKey = { [weak self] in self?.beginRenameSelection() }
+        columnBrowser.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        contentView.addSubview(columnBrowser)
+        pin(columnBrowser)
+    }
+
+    private func buildGalleryView() {
+        galleryView.translatesAutoresizingMaskIntoConstraints = false
+        galleryView.setAccessibilityLabel("\(paneTitle) gallery")
+        galleryView.onInteract = { [weak self] in self?.activate() }
+        galleryView.onSelectItems = { [weak self] items in
+            guard let self else { return }
+            self.activate()
+            self.model.selectedIDs = Set(items.map(\.id))
+        }
+        galleryView.onOpenItem = { [weak self] item in
+            self?.activate()
+            self?.open(item)
+        }
+        galleryView.onContextMenu = { [weak self] item, event in
+            self?.activate()
+            return self?.contextMenu(for: item, event: event)
+        }
+        galleryView.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
+        galleryView.onRenameKey = { [weak self] in self?.beginRenameSelection() }
+        galleryView.onQuickLookKey = { [weak self] in self?.toggleQuickLook() }
+        contentView.addSubview(galleryView)
+        pin(galleryView)
     }
 
     private func buildStatusBar() {
         statusBar.translatesAutoresizingMaskIntoConstraints = false
-        statusBar.material = .headerView
-        statusBar.blendingMode = .withinWindow
-        statusBar.state = .active
-        rootView.addSubview(statusBar)
+
+        statusSeparator.translatesAutoresizingMaskIntoConstraints = false
+        statusSeparator.boxType = .separator
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
-        statusLabel.lineBreakMode = .byTruncatingMiddle
-        statusLabel.usesSingleLineMode = true
-        statusLabel.maximumNumberOfLines = 1
+        statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        sortButton.translatesAutoresizingMaskIntoConstraints = false
+        sortButton.isBordered = false
+        sortButton.bezelStyle = .inline
+        sortButton.font = .systemFont(ofSize: 11)
+        sortButton.imagePosition = .imageLeading
+        sortButton.contentTintColor = .secondaryLabelColor
+        sortButton.target = self
+        sortButton.action = #selector(showSortMenu(_:))
+        sortButton.setButtonType(.momentaryChange)
+        sortButton.toolTip = "Sort items"
+        sortButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        sortButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        statusBar.addSubview(statusSeparator)
         statusBar.addSubview(statusLabel)
+        statusBar.addSubview(sortButton)
+        rootView.addSubview(statusBar)
+    }
 
+    private func pin(_ child: NSView) {
         NSLayoutConstraint.activate([
-            statusBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            statusBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            statusBar.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
-            statusBar.heightAnchor.constraint(equalToConstant: 24),
-
-            statusLabel.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 8),
-            statusLabel.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -8),
-            statusLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+            child.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            child.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            child.topAnchor.constraint(equalTo: contentView.topAnchor),
+            child.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
         ])
     }
 
-    private func buildStateView() {
-        stateStack.translatesAutoresizingMaskIntoConstraints = false
-        stateStack.orientation = .vertical
-        stateStack.alignment = .centerX
-        stateStack.spacing = 8
-        stateStack.setHuggingPriority(.required, for: .horizontal)
-        stateStack.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.style = .spinning
-        spinner.controlSize = .regular
-        spinner.isDisplayedWhenStopped = false
-        spinner.setAccessibilityLabel("Loading")
-
-        stateIcon.translatesAutoresizingMaskIntoConstraints = false
-        stateIcon.imageScaling = .scaleProportionallyUpOrDown
-        stateIcon.contentTintColor = .tertiaryLabelColor
-
-        stateLabel.alignment = .center
-        stateLabel.font = .systemFont(ofSize: 13)
-        stateLabel.textColor = .secondaryLabelColor
-        stateLabel.maximumNumberOfLines = 4
-        stateLabel.lineBreakMode = .byWordWrapping
-
-        retryButton.target = self
-        retryButton.action = #selector(refreshClicked(_:))
-        retryButton.bezelStyle = .rounded
-
-        stateStack.addArrangedSubview(spinner)
-        stateStack.addArrangedSubview(stateIcon)
-        stateStack.addArrangedSubview(stateLabel)
-        stateStack.addArrangedSubview(retryButton)
-        rootView.addSubview(stateStack)
-
-        NSLayoutConstraint.activate([
-            spinner.widthAnchor.constraint(equalToConstant: 22),
-            spinner.heightAnchor.constraint(equalToConstant: 22),
-            stateIcon.widthAnchor.constraint(equalToConstant: 40),
-            stateIcon.heightAnchor.constraint(equalToConstant: 40),
-            stateLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 330),
-            stateStack.centerXAnchor.constraint(equalTo: rootView.centerXAnchor),
-            stateStack.centerYAnchor.constraint(equalTo: listScroll.centerYAnchor, constant: 8),
-            stateStack.leadingAnchor.constraint(greaterThanOrEqualTo: rootView.leadingAnchor, constant: 20),
-            stateStack.trailingAnchor.constraint(lessThanOrEqualTo: rootView.trailingAnchor, constant: -20)
-        ])
-    }
-
-    private func installConstraints() {
-        NSLayoutConstraint.activate([
-            listScroll.topAnchor.constraint(equalTo: pathBar.bottomAnchor),
-            listScroll.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            listScroll.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            listScroll.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-
-            iconScroll.topAnchor.constraint(equalTo: pathBar.bottomAnchor),
-            iconScroll.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-            iconScroll.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-            iconScroll.bottomAnchor.constraint(equalTo: statusBar.topAnchor)
-        ])
-    }
-
-    // MARK: Bindings
+    // MARK: Model bindings
 
     private func bindModel() {
         model.$items
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.reloadItemsUI() }
-            .store(in: &cancellables)
-
-        model.$selectedIDs
-            .receive(on: RunLoop.main)
+            .dropFirst()
             .sink { [weak self] _ in
-                guard let self else { return }
-                self.syncSelectionToViews()
-                self.updateStatus()
-                self.refreshQuickLookIfOwned()
+                DispatchQueue.main.async { [weak self] in self?.reloadItemsUI() }
             }
             .store(in: &cancellables)
 
         model.$state
-            .receive(on: RunLoop.main)
+            .dropFirst()
             .sink { [weak self] _ in
-                self?.updateOverlay()
-                self?.updateStatus()
+                DispatchQueue.main.async { [weak self] in self?.stateDidChange() }
+            }
+            .store(in: &cancellables)
+
+        model.$selectedIDs
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.selectionDidChange() }
+            }
+            .store(in: &cancellables)
+
+        model.$viewMode
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.updateVisibleView(reload: true) }
+            }
+            .store(in: &cancellables)
+
+        model.$sortOrder
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.updateSortUI(); self?.updateStatus() }
             }
             .store(in: &cancellables)
 
         model.$currentURL
             .dropFirst()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] url in
-                guard let self else { return }
-                // The volume list can change while it is on screen.
-                if url.path == "/Volumes" { self.invalidateDriveCache() }
-                self.updatePathBar()
-                self.focusFileViewAfterNavigation()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.locationDidChange() }
             }
             .store(in: &cancellables)
 
-        model.$canGoBack
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateNavigationButtons() }
-            .store(in: &cancellables)
-        model.$canGoForward
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateNavigationButtons() }
-            .store(in: &cancellables)
-
-        model.$viewMode
-            .receive(on: RunLoop.main)
+        model.$filterText
+            .dropFirst()
             .sink { [weak self] _ in
-                self?.updateVisibleView()
-                self?.focusFileViewAfterNavigation()
+                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
             }
             .store(in: &cancellables)
 
-        model.$isSearching
-            .receive(on: RunLoop.main)
+        model.$searchScope
+            .dropFirst()
             .sink { [weak self] _ in
-                self?.updateOverlay()
-                self?.updateStatus()
+                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
             }
             .store(in: &cancellables)
 
         model.$searchSummary
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateStatus() }
-            .store(in: &cancellables)
-
-        model.$filterText
-            .receive(on: RunLoop.main)
+            .dropFirst()
             .sink { [weak self] _ in
-                self?.updateOverlay()
-                self?.updateStatus()
+                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
             }
             .store(in: &cancellables)
 
-        model.$sortOrder
-            .receive(on: RunLoop.main)
-            .sink { [weak self] order in self?.syncSortDescriptor(order) }
+        model.$isRecursiveSearch
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
+            }
             .store(in: &cancellables)
 
-        context.settings.$pathStyle
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updatePathBar() }
+        model.$isSearching
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.searchStateDidChange() }
+            }
             .store(in: &cancellables)
 
-        reloadItemsUI()
-        updatePathBar()
+        model.$virtualTitle
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.locationDidChange() }
+            }
+            .store(in: &cancellables)
+
+        context.transfers.$jobs
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.updateTransferProgress(); self?.updateStatus() }
+            }
+            .store(in: &cancellables)
     }
+
+    // MARK: State updates
 
     private func reloadItemsUI() {
         guard isViewLoaded else { return }
-        updateNavigationButtons()
-        syncSortDescriptor(model.sortOrder)
-
-        isSyncingSelection = true
-        table.reloadData()
-        collectionView.reloadData()
-        isSyncingSelection = false
+        switch model.viewMode {
+        case .list:
+            listTable.reloadData()
+        case .icons:
+            iconCollection.reloadData()
+            updateCollectionFrameSoon()
+            requestIconThumbnails()
+        case .columns:
+            columnBrowser.configure(currentURL: model.currentURL, items: model.items, selectedIDs: model.selectedIDs)
+        case .gallery:
+            galleryView.configure(currentURL: model.currentURL, items: model.items, selectedIDs: model.selectedIDs)
+        }
         syncSelectionToViews()
-        updateVisibleView(reload: false)
-        updateStatus()
         updateOverlay()
-        updateCollectionFrameSoon()
-    }
+        updateStatus()
+        updateSortUI()
+        updateHeader()
 
-    private func syncSortDescriptor(_ order: FileSortOrder) {
-        let key = order.field.rawValue
-        if let first = table.sortDescriptors.first, first.key == key, first.ascending == order.ascending {
-            return
-        }
-        table.sortDescriptors = [NSSortDescriptor(key: key, ascending: order.ascending)]
-        updateHeaderSortIndicator()
-    }
-
-    private func updateHeaderSortIndicator() {
-        for column in table.tableColumns {
-            let matches = column.identifier.rawValue == model.sortOrder.field.rawValue
-            table.setIndicatorImage(matches ? NSImage(named: model.sortOrder.ascending ? "NSAscendingSortIndicator" : "NSDescendingSortIndicator") : nil, in: column)
-        }
-    }
-
-    private func syncSelectionToViews() {
-        guard isViewLoaded else { return }
-        isSyncingSelection = true
-        let ids = model.selectedIDs
-        let tableRows = IndexSet(model.items.enumerated().compactMap { ids.contains($0.element.id) ? $0.offset : nil })
-        table.selectRowIndexes(tableRows, byExtendingSelection: false)
-        let paths = Set(model.items.enumerated().compactMap { ids.contains($0.element.id) ? IndexPath(item: $0.offset, section: 0) : nil })
-        collectionView.selectionIndexPaths = paths
-        isSyncingSelection = false
-    }
-
-    private func syncSelectionFromTable() {
-        guard !isSyncingSelection else { return }
-        let selected = table.selectedRowIndexes.compactMap { index -> String? in
-            model.items.indices.contains(index) ? model.items[index].id : nil
-        }
-        let newIDs = Set(selected)
-        if model.selectedIDs != newIDs {
-            model.selectedIDs = newIDs
-        }
-    }
-
-    private func syncSelectionFromCollection() {
-        guard !isSyncingSelection else { return }
-        let selected = collectionView.selectionIndexPaths.compactMap { indexPath -> String? in
-            model.items.indices.contains(indexPath.item) ? model.items[indexPath.item].id : nil
-        }
-        let newIDs = Set(selected)
-        if model.selectedIDs != newIDs {
-            model.selectedIDs = newIDs
-        }
-    }
-
-    private func updateVisibleView(reload: Bool = true) {
-        guard isViewLoaded else { return }
-        let showIcons = model.viewMode == .icons
-        listScroll.isHidden = showIcons
-        iconScroll.isHidden = !showIcons
-        if reload {
-            if showIcons {
-                collectionView.reloadData()
-                syncSelectionToViews()
-                updateCollectionFrameSoon()
-            } else {
-                isSyncingSelection = true
-                table.reloadData()
-                isSyncingSelection = false
-                syncSelectionToViews()
+        if let pending = pendingRenameID, model.items.contains(where: { $0.id == pending }) {
+            pendingRenameID = nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.model.items.contains(where: { $0.id == pending }) else { return }
+                self.model.selectedIDs = [pending]
+                self.syncSelectionToViews()
+                self.beginRenameSelection()
             }
         }
+    }
+
+    private func updateVisibleView(reload: Bool) {
+        guard isViewLoaded else { return }
+        listScroll.isHidden = model.viewMode != .list
+        iconScroll.isHidden = model.viewMode != .icons
+        columnBrowser.isHidden = model.viewMode != .columns
+        galleryView.isHidden = model.viewMode != .gallery
+        if reload {
+            reloadItemsUI()
+        } else {
+            syncSelectionToViews()
+        }
+    }
+
+    private func stateDidChange() {
+        if lastLoadState != model.state, model.state == .loaded {
+            freeSpacePath = ""
+        }
+        lastLoadState = model.state
+        updateHeader()
+        updateOverlay()
+        updateStatus()
+    }
+
+    private func selectionDidChange() {
+        syncSelectionToViews()
+        updateStatus()
+        let selected = model.selectedItems
+        onSelectionChanged?(selected)
+        refreshQuickLookIfOwned()
+        if renamingItem != nil, !selected.contains(where: { $0.id == renamingItem?.id }) {
+            cancelRename()
+        }
+    }
+
+    private func locationDidChange() {
+        iconThumbnails.removeAll()
+        thumbnailRequests.removeAll()
+        freeSpacePath = ""
+        cancelRename()
+        updateHeader()
+        updateSortUI()
+        updateStatus()
+        onPathChanged?(model.currentURL)
+        onVirtualTitleChanged?(model.virtualTitle)
+    }
+
+    private func searchStateDidChange() {
+        updateHeader()
+        updateOverlay()
+        updateStatus()
+    }
+
+    private func updateActiveAppearance() {
+        activeBar.isHidden = !isActivePane
+        paneTitleLabel.textColor = isActivePane ? .controlAccentColor : .secondaryLabelColor
+        paneTitleLabel.font = .systemFont(ofSize: 12, weight: isActivePane ? .bold : .medium)
+    }
+
+    private func updateHeader() {
+        let scopeIndex = PaneSearchScope.allCases.firstIndex(of: model.searchScope) ?? 0
+        if scopeControl.selectedSegment != scopeIndex {
+            scopeControl.selectedSegment = scopeIndex
+        }
+        scopeControl.isEnabled = !model.isVirtual
+        scopeControl.alphaValue = model.isVirtual ? 0.45 : 1
+        // Search scope pills only make sense while a query is active.
+        scopeControl.isHidden = model.searchQuery.isEmpty && !model.isSearching && !model.isRecursiveSearch
+
+        if model.isSearching {
+            searchSummaryLabel.stringValue = model.searchSummary ?? "Searching…"
+            searchSummaryLabel.isHidden = false
+            loadingIndicator.isHidden = false
+            loadingIndicator.startAnimation(nil)
+        } else {
+            loadingIndicator.stopAnimation(nil)
+            loadingIndicator.isHidden = true
+            if model.isRecursiveSearch, let summary = model.searchSummary {
+                searchSummaryLabel.stringValue = summary
+                searchSummaryLabel.isHidden = false
+            } else if !model.searchQuery.isEmpty {
+                let count = model.items.count
+                searchSummaryLabel.stringValue = "\(count) \(count == 1 ? "match" : "matches") for “\(model.searchQuery)”"
+                searchSummaryLabel.isHidden = false
+            } else {
+                searchSummaryLabel.stringValue = ""
+                searchSummaryLabel.isHidden = true
+            }
+        }
+    }
+
+    private func updateSortUI() {
+        let order = model.sortOrder
+        let arrow = order.ascending ? "↑" : "↓"
+        sortButton.title = "Sort: \(order.field.title) \(arrow)"
+        sortButton.image = SystemSymbol.image("arrow.up.arrow.down", pointSize: 10, weight: .medium)
+        sortButton.toolTip = "Sort by \(order.field.title), \(order.ascending ? "ascending" : "descending"). Folders on top: \(order.foldersFirst ? "on" : "off")."
+    }
+
+    private func updateTransferProgress() {
+        guard let job = context.transfers.jobs.first(where: { $0.state.isActive }) else {
+            transferIndicator.isHidden = true
+            transferIndicator.doubleValue = 0
+            return
+        }
+        transferIndicator.isHidden = false
+        if job.state == .preparing || job.progress.totalBytes <= 0 {
+            transferIndicator.isIndeterminate = true
+            transferIndicator.startAnimation(nil)
+        } else {
+            transferIndicator.stopAnimation(nil)
+            transferIndicator.isIndeterminate = false
+            transferIndicator.doubleValue = (job.progress.fractionCompleted ?? 0) * 100
+        }
+        transferIndicator.toolTip = job.title
+    }
+
+    private func updateOverlay() {
+        if case .failed(let message) = model.state {
+            overlayView.show(
+                symbol: "exclamationmark.triangle",
+                title: "Can’t Open This Folder",
+                subtitle: message,
+                actionTitle: "Try Again",
+                showsSpinner: false
+            )
+            overlayView.isHidden = false
+            return
+        }
+
+        if model.state == .loading && model.items.isEmpty {
+            overlayView.show(
+                symbol: nil,
+                title: "Loading…",
+                subtitle: "",
+                actionTitle: nil,
+                showsSpinner: true
+            )
+            overlayView.isHidden = false
+            return
+        }
+
+        if model.items.isEmpty {
+            if model.isSearching {
+                overlayView.show(
+                    symbol: nil,
+                    title: "Searching…",
+                    subtitle: model.searchSummary ?? "Looking for matching items.",
+                    actionTitle: nil,
+                    showsSpinner: true
+                )
+                overlayView.isHidden = false
+                return
+            }
+            if !model.searchQuery.isEmpty || model.isRecursiveSearch {
+                let scopeText: String
+                switch model.searchScope {
+                case .folder: scopeText = "this folder"
+                case .subfolders: scopeText = "this folder and its subfolders"
+                case .thisMac: scopeText = "this Mac"
+                }
+                let title = model.isRecursiveSearch && model.searchSummary == "No matches" ? "No Matches" : "No Matches"
+                overlayView.show(
+                    symbol: "magnifyingglass",
+                    title: title,
+                    subtitle: "Nothing matches “\(model.searchQuery)” in \(scopeText).",
+                    actionTitle: "Clear Search",
+                    showsSpinner: false
+                )
+                overlayView.isHidden = false
+                return
+            }
+            if let virtual = model.virtualTitle {
+                if virtual == "Recents" {
+                    overlayView.show(
+                        symbol: "clock",
+                        title: "No Recent Items",
+                        subtitle: "Files and folders you open will appear here.",
+                        actionTitle: nil,
+                        showsSpinner: false
+                    )
+                } else {
+                    overlayView.show(
+                        symbol: "tag",
+                        title: "No Tagged Items",
+                        subtitle: "Assign the “\(virtual)” tag to files in Finder, and they will appear here.",
+                        actionTitle: nil,
+                        showsSpinner: false
+                    )
+                }
+                overlayView.isHidden = false
+                return
+            }
+            overlayView.show(
+                symbol: "folder",
+                title: "This Folder Is Empty",
+                subtitle: "Drag files here, or create a new folder with ⇧⌘N.",
+                actionTitle: "New Folder",
+                showsSpinner: false
+            )
+            overlayView.isHidden = false
+            return
+        }
+
+        overlayView.isHidden = true
+    }
+
+    private func overlayActionTriggered() {
+        if case .failed = model.state {
+            model.refresh()
+            return
+        }
+        if !model.searchQuery.isEmpty || model.isRecursiveSearch {
+            onRequestClearSearch?()
+            return
+        }
+        if !model.isVirtual {
+            newFolder()
+        }
+    }
+
+    private func updateStatus() {
+        if let dropText = dropStatusText {
+            statusLabel.stringValue = dropText
+            statusLabel.textColor = .controlAccentColor
+            return
+        }
+        statusLabel.textColor = .secondaryLabelColor
+
+        if let job = context.transfers.jobs.first(where: { $0.state.isActive }) {
+            let stateText: String
+            switch job.state {
+            case .preparing: stateText = job.title
+            case .waiting: stateText = "\(job.title) · waiting for your decision"
+            default:
+                if let fraction = job.progress.fractionCompleted {
+                    stateText = "\(job.title) · \(Int((fraction * 100).rounded()))%"
+                } else {
+                    stateText = job.title
+                }
+            }
+            statusLabel.stringValue = stateText
+            return
+        }
+
+        if model.state == .loading && model.items.isEmpty {
+            statusLabel.stringValue = "Loading…"
+            return
+        }
+        if case .failed = model.state {
+            statusLabel.stringValue = "Folder unavailable"
+            return
+        }
+
+        let path = model.currentURL.standardizedFileURL.path
+        if freeSpacePath != path {
+            freeSpacePath = path
+            if let free = LocalFileSystem.freeSpace(at: model.currentURL) {
+                freeSpaceText = "\(DisplayFormat.bytes(free)) available"
+            } else {
+                freeSpaceText = ""
+            }
+        }
+
+        var parts: [String] = []
+        let total = model.items.count
+        if model.isRecursiveSearch, let summary = model.searchSummary {
+            parts.append(summary)
+        } else {
+            parts.append("\(total) \(total == 1 ? "item" : "items")")
+        }
+        let selectedCount = model.selectedIDs.count
+        if selectedCount > 0 {
+            parts.append("\(selectedCount) selected")
+        }
+        if !freeSpaceText.isEmpty {
+            parts.append(freeSpaceText)
+        }
+        statusLabel.stringValue = parts.joined(separator: " · ")
+        statusLabel.toolTip = statusLabel.stringValue
     }
 
     private func updateCollectionFrameSoon() {
         DispatchQueue.main.async { [weak self] in
             self?.updateCollectionFrame()
+            DispatchQueue.main.async { [weak self] in self?.updateCollectionFrame() }
         }
     }
 
     private func updateCollectionFrame() {
-        guard isViewLoaded, model.viewMode == .icons else { return }
-        let available = iconScroll.contentSize
-        guard available.width > 1 else { return }
-        // Match the scroll view width first, then ask the flow layout how tall
-        // the grid is at that width. This keeps the last row reachable.
-        if abs(collectionView.frame.width - available.width) > 0.5 {
-            collectionView.frame.size.width = available.width
-        }
-        collectionView.layoutSubtreeIfNeeded()
-        let contentHeight = collectionView.collectionViewLayout?.collectionViewContentSize.height ?? 0
-        let height = max(available.height, contentHeight)
-        let target = NSRect(x: 0, y: 0, width: available.width, height: height)
-        if collectionView.frame != target {
-            collectionView.frame = target
-            collectionView.layoutSubtreeIfNeeded()
-        }
-    }
-
-    private func updatePathBar() {
-        guard isViewLoaded else { return }
-        let url = model.currentURL
-        let usesWindowsStyle = context.settings.pathStyle == .windows
-
-        pathControl.url = url
-        pathControl.toolTip = url.path
-        pathControl.setAccessibilityLabel("Path: \(url.path)")
-        pathControl.isHidden = usesWindowsStyle
-        windowsPathField.isHidden = !usesWindowsStyle
-
-        pathStyleButton.title = usesWindowsStyle ? "C:\\" : "/"
-        let styleTip = usesWindowsStyle
-            ? "Path style: Windows-style. Click to use the Mac breadcrumb bar."
-            : "Path style: Mac path. Click to use a Windows-style path."
-        pathStyleButton.toolTip = styleTip
-        pathStyleButton.setAccessibilityLabel(styleTip)
-
-        if usesWindowsStyle {
-            let windowsText = WindowsPath.windowsPath(for: url, drives: driveTable())
-            if windowsPathField.currentEditor() == nil {
-                windowsPathField.stringValue = windowsText
-            }
-            windowsPathField.toolTip = "Windows-style path: \(windowsText)\nEdit it and press Return to go to another folder. Mac path: \(url.path)"
-            windowsPathField.setAccessibilityLabel("Windows-style path, \(windowsText)")
-        } else {
-            windowsPathField.stringValue = url.path
-        }
-    }
-
-    /// The current folder as path text in the chosen style.
-    var currentPathText: String {
-        switch context.settings.pathStyle {
-        case .windows:
-            return WindowsPath.windowsPath(for: model.currentURL, drives: driveTable())
-        case .macOS:
-            return model.currentURL.path
-        }
-    }
-
-    /// Reuses the mounted-volume table briefly so path updates do not scan
-    /// /Volumes on every keystroke or selection change.
-    private func driveTable() -> [WindowsDrive] {
-        let now = ProcessInfo.processInfo.systemUptime
-        if let cache = driveCache, now - cache.date < 5 {
-            return cache.drives
-        }
-        let table = WindowsPath.drives()
-        driveCache = (table, now)
-        return table
-    }
-
-    func invalidateDriveCache() {
-        driveCache = nil
-    }
-
-    private func updateNavigationButtons() {
-        guard isViewLoaded else { return }
-        backButton.isEnabled = model.canGoBack
-        forwardButton.isEnabled = model.canGoForward
-        upButton.isEnabled = model.canGoUp
-    }
-
-    private func updateActiveAppearance() {
-        guard isViewLoaded else { return }
-        rootView.layer?.borderWidth = 2
-        rootView.layer?.borderColor = isActivePane
-            ? NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor
-            : NSColor.clear.cgColor
-    }
-
-    private func updateOverlay() {
-        guard isViewLoaded else { return }
-        if !model.items.isEmpty {
-            stateStack.isHidden = true
-            spinner.stopAnimation(nil)
-            return
-        }
-
-        stateStack.isHidden = false
-        retryButton.isHidden = true
-        stateIcon.isHidden = true
-        spinner.isHidden = true
-        spinner.stopAnimation(nil)
-
-        switch model.state {
-        case .idle, .loading:
-            spinner.isHidden = false
-            spinner.startAnimation(nil)
-            stateLabel.stringValue = "Loading…"
-        case .failed(let message):
-            stateIcon.isHidden = false
-            stateIcon.image = SystemSymbol.image("exclamationmark.triangle", accessibilityDescription: nil, pointSize: 30)
-            stateLabel.stringValue = message
-            retryButton.isHidden = false
-        case .loaded:
-            if model.isSearching {
-                spinner.isHidden = false
-                spinner.startAnimation(nil)
-                stateLabel.stringValue = "Searching…"
-            } else if model.isFiltering {
-                stateIcon.isHidden = false
-                stateIcon.image = SystemSymbol.image("magnifyingglass", accessibilityDescription: nil, pointSize: 28)
-                if model.isRecursiveSearch {
-                    stateLabel.stringValue = model.searchSummary ?? "No matches"
-                } else {
-                    stateLabel.stringValue = "No matches in this folder.\nPress Return to search subfolders."
-                }
-            } else {
-                stateIcon.isHidden = false
-                stateIcon.image = SystemSymbol.image("folder", accessibilityDescription: nil, pointSize: 30)
-                stateLabel.stringValue = "Folder is Empty"
+        guard isViewLoaded, iconScroll.contentSize.width > 0 else { return }
+        let width = max(iconScroll.contentSize.width, 100)
+        if let layout = iconCollection.collectionViewLayout {
+            layout.invalidateLayout()
+            let content = layout.collectionViewContentSize
+            let height = max(iconScroll.contentSize.height, content.height)
+            let target = NSRect(x: 0, y: 0, width: width, height: height)
+            if iconCollection.frame != target {
+                iconCollection.frame = target
             }
         }
     }
 
-    private func updateStatus() {
+    // MARK: Selection
+
+    private func syncSelectionToViews() {
         guard isViewLoaded else { return }
-        if case .loading = model.state, model.items.isEmpty {
-            statusLabel.stringValue = "Loading…"
-            return
-        }
-        if case .failed = model.state, model.items.isEmpty {
-            statusLabel.stringValue = "Could not load this folder"
-            return
-        }
-
-        var parts: [String] = []
-        if let summary = model.searchSummary, model.isRecursiveSearch {
-            parts.append(summary)
-        }
-        let count = model.items.count
-        parts.append("\(count) \(count == 1 ? "item" : "items")")
-
-        let selected = model.selectedItems
-        if !selected.isEmpty {
-            var selection = "\(selected.count) selected"
-            if selected.allSatisfy({ $0.size != nil }) {
-                let total = selected.reduce(Int64(0)) { $0 + ($1.size ?? 0) }
-                selection += " · \(DisplayFormat.bytes(total))"
+        isSyncingSelection = true
+        defer { isSyncingSelection = false }
+        let visible = model.items
+        let indexes = IndexSet(visible.indices.filter { model.selectedIDs.contains(visible[$0].id) })
+        if listTable.selectedRowIndexes != indexes {
+            listTable.selectRowIndexes(indexes, byExtendingSelection: false)
+            if let first = indexes.first {
+                listTable.scrollRowToVisible(first)
             }
-            parts.append(selection)
         }
-        statusLabel.stringValue = parts.joined(separator: " · ")
-    }
-
-    // MARK: Actions from the pane bar
-
-    @objc private func backClicked(_ sender: Any?) {
-        onActivate?()
-        model.goBack()
-        focusFileViewAfterNavigation()
-    }
-
-    @objc private func forwardClicked(_ sender: Any?) {
-        onActivate?()
-        model.goForward()
-        focusFileViewAfterNavigation()
-    }
-
-    @objc private func upClicked(_ sender: Any?) {
-        onActivate?()
-        model.goUp()
-        focusFileViewAfterNavigation()
-    }
-
-    @objc private func refreshClicked(_ sender: Any?) {
-        onActivate?()
-        invalidateDriveCache()
-        updatePathBar()
-        model.refresh()
-        focusFileViewAfterNavigation()
-    }
-
-    @objc private func pathControlClicked(_ sender: NSPathControl) {
-        onActivate?()
-        guard let url = sender.clickedPathItem?.url else { return }
-        model.navigate(to: url)
-        focusFileViewAfterNavigation()
-    }
-
-    @objc private func tableDoubleClicked(_ sender: Any?) {
-        let row = table.clickedRow
-        guard row >= 0, model.items.indices.contains(row) else { return }
-        open(model.items[row])
-    }
-
-    @objc private func togglePathStyleClicked(_ sender: Any?) {
-        togglePathStyle()
-    }
-
-    /// Switches between Windows-style paths and the Mac breadcrumb bar.
-    func togglePathStyle() {
-        onActivate?()
-        view.window?.makeFirstResponder(model.viewMode == .icons ? collectionView : table)
-        context.settings.pathStyle = context.settings.pathStyle == .windows ? .macOS : .windows
-        updatePathBar()
-        focusFileViewAfterNavigation()
-    }
-
-    private func commitWindowsPathInput(_ raw: String) {
-        onActivate?()
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            updatePathBar()
-            return
+        let indexPaths = Set(visible.indices.filter { model.selectedIDs.contains(visible[$0].id) }.map { IndexPath(item: $0, section: 0) })
+        if iconCollection.selectionIndexPaths != indexPaths {
+            iconCollection.selectionIndexPaths = indexPaths
         }
-        guard let target = PathInputResolver.resolve(trimmed, relativeTo: model.currentURL) else {
-            NSSound.beep()
-            presentError(title: "Path Not Found", message: "“\(trimmed)” is not a valid path.")
-            return
-        }
-        // The typed drive letter was read from a fresh volume list.
-        invalidateDriveCache()
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory) else {
-            presentError(title: "Path Not Found", message: "“\(target.path)” does not exist.")
-            return
-        }
-        if isDirectory.boolValue {
-            model.navigate(to: target)
-        } else {
-            model.revealInFolder(target.deletingLastPathComponent(), selecting: target.path)
-        }
-        focusFileViewAfterNavigation()
+        columnBrowser.updateSelection(model.selectedIDs)
+        galleryView.updateSelection(model.selectedIDs)
     }
 
-    // MARK: Keyboard focus
+    private func selectionFromList() -> Set<FileItem.ID> {
+        Set(listTable.selectedRowIndexes.compactMap { row in
+            row < model.items.count ? model.items[row].id : nil
+        })
+    }
 
-    /// Moves keyboard focus to the visible file view so arrow keys, Space and
-    /// Return act on files after navigation, pane switching or closing a prompt.
+    private func selectionFromCollection() -> Set<FileItem.ID> {
+        Set(iconCollection.selectionIndexPaths.compactMap { indexPath in
+            indexPath.item < model.items.count ? model.items[indexPath.item].id : nil
+        })
+    }
+
+    func selectAllItems() {
+        guard !model.items.isEmpty else { return }
+        activate()
+        model.selectAllVisible()
+    }
+
+    func deselectAll() {
+        if !model.selectedIDs.isEmpty {
+            model.selectedIDs = []
+        }
+    }
+
+    // MARK: Focus and activation
+
+    func activate() {
+        onActivate?()
+    }
+
     func focusFileView() {
-        guard isViewLoaded, editingItemID == nil, let window = view.window, window.attachedSheet == nil else { return }
-        window.makeFirstResponder(model.viewMode == .icons ? collectionView : table)
+        guard isViewLoaded, let window = view.window else { return }
+        switch model.viewMode {
+        case .list:
+            window.makeFirstResponder(listTable)
+        case .icons:
+            window.makeFirstResponder(iconCollection)
+        case .columns:
+            columnBrowser.focusFinalColumn()
+        case .gallery:
+            window.makeFirstResponder(galleryView)
+        }
     }
 
     func focusFileViewAfterNavigation() {
@@ -877,327 +1005,966 @@ final class FilePaneViewController: NSViewController {
         }
     }
 
-    // MARK: Actions used by menus and toolbar
+    // MARK: Icon thumbnails
+
+    private func requestIconThumbnails() {
+        guard model.viewMode == .icons else { return }
+        let limit = 300
+        for item in model.items.prefix(limit) where !item.isDirectory && !item.isSymbolicLink {
+            guard iconThumbnails[item.id] == nil, !thumbnailRequests.contains(item.id) else { continue }
+            thumbnailRequests.insert(item.id)
+            let itemID = item.id
+            Task { [weak self] in
+                guard let self else { return }
+                let image = await self.context.thumbnails.thumbnail(for: item, size: CGSize(width: 128, height: 128))
+                self.thumbnailRequests.remove(itemID)
+                if let image {
+                    self.iconThumbnails[itemID] = image
+                    if let index = self.model.items.firstIndex(where: { $0.id == itemID }), self.model.viewMode == .icons {
+                        self.isSyncingSelection = true
+                        self.iconCollection.reloadItems(at: Set([IndexPath(item: index, section: 0)]))
+                        self.isSyncingSelection = false
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Navigation and opening
 
     func open(_ item: FileItem) {
         if item.isBrowsableDirectory {
             model.navigate(to: item.url)
-            return
-        }
-        if !NSWorkspace.shared.open(item.url) {
-            presentError(title: "Couldn’t Open “\(item.name)”", message: "No application can open this item, or it is no longer available.")
+        } else {
+            context.recents.note(item.url)
+            NSWorkspace.shared.open(item.url)
         }
     }
 
     func openSelection() {
-        let items = model.selectedItems
-        guard !items.isEmpty else {
+        let selected = model.selectedItems
+        guard !selected.isEmpty else {
             NSSound.beep()
             return
         }
-        if items.count == 1 {
-            open(items[0])
+        if selected.count == 1 {
+            open(selected[0])
             return
         }
-        var firstFolder: FileItem?
-        for item in items {
-            if item.isBrowsableDirectory {
-                if firstFolder == nil { firstFolder = item }
-            } else {
-                _ = NSWorkspace.shared.open(item.url)
-            }
-        }
-        if let firstFolder {
-            model.navigate(to: firstFolder.url)
+        for item in selected where !item.isDirectory {
+            context.recents.note(item.url)
+            NSWorkspace.shared.open(item.url)
         }
     }
 
+    @objc private func tableDoubleClicked(_ sender: Any?) {
+        let row = listTable.clickedRow >= 0 ? listTable.clickedRow : listTable.selectedRow
+        guard row >= 0, row < model.items.count else { return }
+        activate()
+        open(model.items[row])
+    }
+
+    // MARK: Clipboard and file actions
+
     func copySelection() {
-        let urls = model.selectedItems.map(\.url)
-        guard !urls.isEmpty else {
+        let selected = model.selectedItems
+        guard !selected.isEmpty else {
             NSSound.beep()
             return
         }
+        writeURLsToPasteboard(selected.map(\.url))
+        context.clipboard.clearCut()
+    }
+
+    func cutSelection() {
+        let selected = model.selectedItems
+        guard !selected.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let urls = selected.map(\.url)
+        writeURLsToPasteboard(urls)
+        context.clipboard.markCut(urls)
+    }
+
+    private func writeURLsToPasteboard(_ urls: [URL]) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        let writers = urls.map { $0 as NSURL as NSPasteboardWriting }
-        if !pasteboard.writeObjects(writers) {
+        pasteboard.writeObjects(urls.map { $0 as NSURL })
+    }
+
+    func copySelectedPaths() {
+        let selected = model.selectedItems
+        guard !selected.isEmpty else {
             NSSound.beep()
+            return
         }
+        let text = selected.map { $0.url.path }.joined(separator: "\n")
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    func readFileURLsFromPasteboard() -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
+        return (urls ?? []).map(\.standardizedFileURL)
+    }
+
+    func canPasteFromPasteboard() -> Bool {
+        if !readFileURLsFromPasteboard().isEmpty { return true }
+        if let text = NSPasteboard.general.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return false
     }
 
     @discardableResult
     func pasteFromPasteboard(move: Bool) -> Bool {
-        guard let objects = NSPasteboard.general.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        ) as? [NSURL] else {
+        let urls = readFileURLsFromPasteboard()
+        if urls.isEmpty {
+            if let text = NSPasteboard.general.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let result = PathInputResolver.resolve(
+                    text,
+                    relativeTo: model.currentURL,
+                    homeDirectory: FileManager.default.homeDirectoryForCurrentUser
+                )
+                switch result {
+                case .success(let url):
+                    var isDirectory: ObjCBool = false
+                    if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) {
+                        if isDirectory.boolValue {
+                            model.navigate(to: url)
+                            focusFileViewAfterNavigation()
+                        } else {
+                            model.revealInFolder(url.deletingLastPathComponent(), selecting: url.standardizedFileURL.path)
+                            focusFileViewAfterNavigation()
+                        }
+                    } else {
+                        presentError(title: "Can’t Paste Path", message: "No item exists at \(url.path).")
+                    }
+                    return true
+                case .failure(let error):
+                    presentError(title: "Can’t Paste Path", message: error.errorDescription ?? "That path is not valid.")
+                    return false
+                }
+            }
             NSSound.beep()
             return false
         }
-        let urls = objects.map { $0 as URL }.filter { $0.isFileURL }
-        guard !urls.isEmpty else {
+        guard !model.isVirtual else {
             NSSound.beep()
             return false
         }
-        let id = context.transfers.enqueue(
+        let shouldMove = move || context.clipboard.consumeCutIfMatching(urls)
+        let operation: TransferOperation = shouldMove ? .move : .copy
+        guard let id = context.transfers.enqueue(
             sources: urls,
             destination: model.currentURL,
-            operation: move ? .move : .copy,
+            operation: operation,
             verifyContents: context.settings.copyVerifiesContents
-        )
-        return id != nil
-    }
-
-    func selectAllItems() {
-        model.selectAllVisible()
+        ) else {
+            NSSound.beep()
+            return false
+        }
+        _ = id
+        return true
     }
 
     func newFolder() {
-        let parent = model.currentURL
-        let base = parent.appendingPathComponent("untitled folder", isDirectory: true)
-        let candidateName = LocalFileSystem.uniqueDestination(for: base, isDirectory: true).lastPathComponent
-        Task { [weak self] in
-            guard let self else { return }
-            guard let name = await self.promptForText(
-                title: "New Folder",
-                message: "Create a folder in “\(self.model.displayName)”.",
-                defaultValue: candidateName,
-                confirmTitle: "Create"
-            ) else {
-                self.focusFileViewAfterNavigation()
-                return
-            }
-
-            do {
-                let created = try await Task.detached(priority: .userInitiated) {
-                    try LocalFileSystem.createFolder(named: name, in: parent)
-                }.value
-                self.model.refresh(selecting: created.standardizedFileURL.path)
-            } catch {
-                self.presentError(title: "Couldn’t Create Folder", message: error.localizedDescription)
-            }
-            self.focusFileViewAfterNavigation()
-        }
-    }
-
-    func beginRenameSelection() {
-        guard model.selectedItems.count == 1, let item = model.selectedItems.first else {
+        guard !model.isVirtual else {
             NSSound.beep()
             return
         }
-        if model.viewMode == .icons {
-            Task { [weak self] in
-                guard let self else { return }
-                guard let newName = await self.promptForText(
-                    title: "Rename “\(item.name)”",
-                    message: "Enter a new name for this item.",
-                    defaultValue: item.name,
-                    confirmTitle: "Rename"
-                ) else {
-                    self.focusFileViewAfterNavigation()
-                    return
+        do {
+            var name = "untitled folder"
+            var counter = 2
+            while FileManager.default.fileExists(atPath: model.currentURL.appendingPathComponent(name).path) {
+                name = "untitled folder \(counter)"
+                counter += 1
+            }
+            let created = try LocalFileSystem.createFolder(named: name, in: model.currentURL)
+            context.undo.register(title: "New Folder") {
+                let contents = (try? FileManager.default.contentsOfDirectory(atPath: created.path)) ?? []
+                guard contents.isEmpty else {
+                    throw FileSystemError.cannotModify("The folder is no longer empty.")
                 }
-                self.commitRename(item: item, newName: newName)
-                self.focusFileViewAfterNavigation()
+                _ = try LocalFileSystem.moveToTrash(at: created)
             }
-            return
-        }
-
-        guard editingCell == nil else {
-            NSSound.beep()
-            return
-        }
-        guard let row = model.items.firstIndex(where: { $0.id == item.id }) else { return }
-        table.scrollRowToVisible(row)
-        guard let cell = table.view(atColumn: table.column(withIdentifier: ColumnID.name), row: row, makeIfNecessary: true) as? NameCellView else { return }
-
-        editingItemID = item.id
-        editingCell = cell
-        cell.beginEditing()
-        cell.title.delegate = self
-        view.window?.makeFirstResponder(cell.title)
-
-        let nsName = item.name as NSString
-        var selectionLength = nsName.length
-        let ext = nsName.pathExtension
-        if !item.isDirectory, !ext.isEmpty {
-            selectionLength = max(0, nsName.length - ext.count - 1)
-        }
-        if let editor = cell.title.currentEditor() as? NSTextView {
-            editor.selectedRange = NSRange(location: 0, length: selectionLength)
-        }
-    }
-
-    private func finishInlineEditing() {
-        editingCell?.endEditing()
-        editingCell = nil
-        editingItemID = nil
-    }
-
-    private func commitRename(item: FileItem, newName: String) {
-        guard newName != item.name else { return }
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let newURL = try await Task.detached(priority: .userInitiated) {
-                    try LocalFileSystem.rename(at: item.url, to: newName)
-                }.value
-                self.model.refresh(selecting: newURL.standardizedFileURL.path)
-            } catch {
-                self.model.refresh()
-                self.presentError(title: "Couldn’t Rename “\(item.name)”", message: error.localizedDescription)
-            }
-            self.focusFileViewAfterNavigation()
+            pendingRenameID = created.standardizedFileURL.path
+            model.refresh(selecting: created.standardizedFileURL.path)
+            focusFileViewAfterNavigation()
+        } catch {
+            presentError(title: "Couldn’t Create Folder", message: error.localizedDescription)
         }
     }
 
     func duplicateSelection() {
-        let items = model.selectedItems
-        guard !items.isEmpty else {
+        let selected = model.selectedItems
+        guard !selected.isEmpty else {
             NSSound.beep()
             return
         }
-        Task { [weak self] in
-            guard let self else { return }
+        var created: [URL] = []
+        var firstError: Error?
+        for item in selected {
             do {
-                let created = try await Task.detached(priority: .userInitiated) { () throws -> [URL] in
-                    var results: [URL] = []
-                    for item in items {
-                        results.append(try LocalFileSystem.duplicate(at: item.url, isDirectory: item.isDirectory))
-                    }
-                    return results
-                }.value
-                self.model.refresh(selecting: created.last?.standardizedFileURL.path)
+                created.append(try LocalFileSystem.duplicate(at: item.url, isDirectory: item.isDirectory))
             } catch {
-                self.model.refresh()
-                self.presentError(title: "Couldn’t Duplicate", message: error.localizedDescription)
+                if firstError == nil { firstError = error }
             }
+        }
+        if !created.isEmpty {
+            context.undo.register(title: created.count == 1 ? "Duplicate “\(selected[0].name)”" : "Duplicate \(created.count) Items") {
+                for url in created where FileManager.default.fileExists(atPath: url.path) {
+                    _ = try LocalFileSystem.moveToTrash(at: url)
+                }
+            }
+            let lastPath = created.last?.standardizedFileURL.path
+            if let lastPath, created.allSatisfy({ $0.deletingLastPathComponent().standardizedFileURL == model.currentURL.standardizedFileURL }) {
+                model.refresh(selecting: lastPath)
+            } else {
+                model.refresh()
+            }
+        }
+        if let firstError {
+            presentError(title: "Couldn’t Duplicate", message: firstError.localizedDescription)
         }
     }
 
     func moveSelectionToTrash() {
-        let items = model.selectedItems
-        guard !items.isEmpty else {
+        let selected = model.selectedItems
+        guard !selected.isEmpty else {
             NSSound.beep()
             return
         }
-        // A search can select both a folder and an item inside it. Trash only
-        // the outer folder so the inner item does not fail with “not found”.
-        let urls = TransferService.normalizedTopLevelSources(items.map(\.url))
-        Task { [weak self] in
-            guard let self else { return }
-            let failures = await Task.detached(priority: .userInitiated) { () -> [String] in
-                var failures: [String] = []
-                for url in urls {
-                    do {
-                        _ = try LocalFileSystem.moveToTrash(at: url)
-                    } catch {
-                        failures.append("“\(url.lastPathComponent)”: \(error.localizedDescription)")
-                    }
+        moveURLsToTrash(selected.map(\.url))
+    }
+
+    func moveURLsToTrash(_ urls: [URL]) {
+        var pairs: [(original: URL, trashed: URL)] = []
+        var firstError: Error?
+        let trashPrefix = FavoritesStore.trashURL.standardizedFileURL.path + "/"
+        for url in urls {
+            let normalized = url.standardizedFileURL
+            if normalized.path.hasPrefix(trashPrefix) {
+                // Already in the Trash; nothing to move.
+                continue
+            }
+            do {
+                if let trashed = try LocalFileSystem.moveToTrash(at: normalized) {
+                    pairs.append((normalized, trashed))
                 }
-                return failures
-            }.value
-            self.model.refresh()
-            if !failures.isEmpty {
-                self.presentError(title: "Some Items Were Not Moved to Trash", message: failures.joined(separator: "\n"))
+            } catch {
+                if firstError == nil { firstError = error }
             }
         }
-    }
-
-    func copySelectedPaths() {
-        copyPaths(useWindowsStyle: context.settings.pathStyle == .windows)
-    }
-
-    func copySelectedPathsAsWindows() {
-        copyPaths(useWindowsStyle: true)
-    }
-
-    private func copyPaths(useWindowsStyle: Bool) {
-        let items = model.selectedItems
-        let paths: [String]
-        if useWindowsStyle {
-            let table = driveTable()
-            paths = items.map { WindowsPath.windowsPath(for: $0.url, drives: table) }
-        } else {
-            paths = items.map(\.url.path)
+        if !pairs.isEmpty {
+            context.undo.register(title: pairs.count == 1 ? "Move “\(pairs[0].original.lastPathComponent)” to Trash" : "Move \(pairs.count) Items to Trash") {
+                var undoError: Error?
+                for pair in pairs {
+                    guard FileManager.default.fileExists(atPath: pair.trashed.path) else { continue }
+                    guard !FileManager.default.fileExists(atPath: pair.original.path) else {
+                        if undoError == nil {
+                            undoError = FileSystemError.alreadyExists(pair.original.lastPathComponent)
+                        }
+                        continue
+                    }
+                    do {
+                        try FileManager.default.moveItem(at: pair.trashed, to: pair.original)
+                    } catch {
+                        if undoError == nil { undoError = error }
+                    }
+                }
+                if let undoError { throw undoError }
+            }
+            model.refresh()
+            onSelectionChanged?([])
         }
-        guard !paths.isEmpty else {
-            NSSound.beep()
-            return
+        if let firstError {
+            presentError(title: "Couldn’t Move to Trash", message: firstError.localizedDescription)
         }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
     }
 
-    func revealSelectionInFinder() {
-        let urls = model.selectedItems.map(\.url)
-        guard !urls.isEmpty else {
-            NSSound.beep()
-            return
-        }
-        NSWorkspace.shared.activateFileViewerSelecting(urls)
-    }
-
-    func showEnclosingFolderOfSelection() {
-        guard let item = model.selectedItems.first else {
-            NSSound.beep()
-            return
-        }
-        model.revealInFolder(item.parentURL, selecting: item.id)
-    }
-
-    func showInfoForSelection() {
+    func deleteImmediately() {
         let selected = model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
         }
         let alert = NSAlert()
-        alert.alertStyle = .informational
-        var lines: [String] = []
+        alert.alertStyle = .warning
+        alert.messageText = selected.count == 1
+            ? "Delete “\(selected[0].name)” immediately?"
+            : "Delete \(selected.count) items immediately?"
+        alert.informativeText = "These items will be removed permanently. This action cannot be undone."
+        let deleteButton = alert.addButton(withTitle: "Delete")
+        deleteButton.hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
 
-        if selected.count == 1 {
-            let item = selected[0]
-            alert.messageText = item.name
-            lines.append("Kind: \(item.kind)")
-            if item.isDirectory && !item.isPackage {
-                lines.append("Size: —")
+        let performDelete: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            var firstError: Error?
+            for item in selected {
+                do {
+                    try FileManager.default.removeItem(at: item.url)
+                } catch {
+                    if firstError == nil { firstError = error }
+                }
+            }
+            if self.model.isVirtual {
+                self.model.refresh()
             } else {
-                lines.append("Size: \(DisplayFormat.bytes(item.size))")
+                self.model.refresh()
             }
-            lines.append("Where: \(item.parentURL.path)")
-            lines.append("Modified: \(DisplayFormat.preciseDate(item.modificationDate))")
-            lines.append("Created: \(DisplayFormat.preciseDate(item.creationDate))")
-            if !item.isWritable { lines.append("Access: Read-only") }
-            if !item.tags.isEmpty { lines.append("Tags: \(item.tags.joined(separator: ", "))") }
-            if item.isSymbolicLink { lines.append("This item is a symbolic link.") }
-        } else {
-            alert.messageText = "\(selected.count) Items Selected"
-            let fileSizes = selected.compactMap(\.size)
-            if fileSizes.count == selected.count {
-                let total = fileSizes.reduce(Int64(0), +)
-                lines.append("Total Size: \(DisplayFormat.bytes(total))")
-            }
-            lines.append("Items: \(selected.prefix(6).map(\.name).joined(separator: ", "))\(selected.count > 6 ? ", …" : "")")
-        }
-        if let free = LocalFileSystem.freeSpace(at: model.currentURL) {
-            lines.append("Available Space: \(DisplayFormat.bytes(free))")
-        }
-        alert.informativeText = lines.joined(separator: "\n")
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Copy Path")
-
-        let responseHandler: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            if response == .alertSecondButtonReturn {
-                self?.copySelectedPaths()
+            if let firstError {
+                self.presentError(title: "Couldn’t Delete Items", message: firstError.localizedDescription)
             }
         }
         if let window = view.window {
-            alert.beginSheetModal(for: window, completionHandler: responseHandler)
+            alert.beginSheetModal(for: window, completionHandler: performDelete)
         } else {
-            responseHandler(alert.runModal())
+            performDelete(alert.runModal())
         }
+    }
+
+    func compressSelection() {
+        let selected = model.selectedItems
+        guard !selected.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let destinationDirectory = model.currentURL.standardizedFileURL
+        guard !model.isVirtual else {
+            NSSound.beep()
+            return
+        }
+        let stem = selected.count == 1 ? selected[0].name : "Archive"
+        let baseZip = destinationDirectory.appendingPathComponent("\(stem).zip")
+        let destination = LocalFileSystem.uniqueDestination(for: baseZip, isDirectory: false)
+        let items = selected
+        let allInCurrent = items.allSatisfy { $0.parentURL.standardizedFileURL == destinationDirectory }
+
+        Task { [weak self] in
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    if items.count == 1 {
+                        try Self.runProcess(
+                            "/usr/bin/ditto",
+                            ["-c", "-k", "--sequesterRsrc", "--keepParent", items[0].url.path, destination.path],
+                            currentDirectory: nil
+                        )
+                    } else if allInCurrent {
+                        try Self.runProcess(
+                            "/usr/bin/zip",
+                            ["-r", "-q", "-y", destination.lastPathComponent] + items.map(\.name),
+                            currentDirectory: destinationDirectory
+                        )
+                    } else {
+                        try Self.runProcess(
+                            "/usr/bin/zip",
+                            ["-r", "-q", "-j", "-y", destination.lastPathComponent] + items.map(\.url.path),
+                            currentDirectory: destinationDirectory
+                        )
+                    }
+                }.value
+
+                guard let self else { return }
+                self.context.undo.register(title: "Compress \(items.count == 1 ? "“\(items[0].name)”" : "\(items.count) Items")") {
+                    if FileManager.default.fileExists(atPath: destination.path) {
+                        _ = try LocalFileSystem.moveToTrash(at: destination)
+                    }
+                }
+                self.model.refresh(selecting: destination.path)
+                self.onSelectionChanged?(self.model.selectedItems)
+            } catch {
+                guard let self else { return }
+                self.presentError(title: "Couldn’t Compress Items", message: error.localizedDescription)
+            }
+        }
+    }
+
+    nonisolated private static func runProcess(_ launchPath: String, _ arguments: [String], currentDirectory: URL?) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: launchPath)
+        process.arguments = arguments
+        if let currentDirectory {
+            process.currentDirectoryURL = currentDirectory
+        }
+        let pipe = Pipe()
+        process.standardError = pipe
+        process.standardOutput = pipe
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let message = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw ArchiveError(message: message.isEmpty ? "The archive could not be created." : message)
+        }
+    }
+
+    nonisolated private struct ArchiveError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    func revealSelectionInFinder() {
+        let url = model.selectedItems.isEmpty ? model.currentURL : nil
+        if let url {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting(model.selectedItems.map(\.url))
+        }
+    }
+
+    func getInfoSelection() {
+        let selected = model.selectedItems
+        guard !selected.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let controller = InfoPanelController(items: selected)
+        infoControllers.append(controller)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func openWithApp(_ appURL: URL) {
+        let urls = model.selectedItems.map(\.url)
+        guard !urls.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+            if let error {
+                DispatchQueue.main.async {
+                    self?.presentError(title: "Couldn’t Open Items", message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func chooseApplicationForSelection() {
+        guard !model.selectedItems.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = "Choose an Application"
+        panel.prompt = "Open"
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let appURL = panel.url else { return }
+            self?.openWithApp(appURL)
+        }
+        if let window = view.window {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            completion(panel.runModal())
+        }
+    }
+
+    func presentError(title: String, message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        if let window = view.window {
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        } else {
+            alert.runModal()
+        }
+    }
+
+    // MARK: Sorting actions
+
+    private func applySortOrder(_ order: FileSortOrder) {
+        if model.isVirtual {
+            model.sortOrder = order
+        } else {
+            model.sortOrder = order
+        }
+    }
+
+    @objc func sortFieldChosen(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let field = SortField(rawValue: raw) else { return }
+        var order = model.sortOrder
+        order.field = field
+        applySortOrder(order)
+    }
+
+    @objc func sortAscendingChosen(_ sender: Any?) {
+        var order = model.sortOrder
+        order.ascending = true
+        applySortOrder(order)
+    }
+
+    @objc func sortDescendingChosen(_ sender: Any?) {
+        var order = model.sortOrder
+        order.ascending = false
+        applySortOrder(order)
+    }
+
+    @objc func sortFoldersFirstToggled(_ sender: Any?) {
+        context.settings.foldersFirst.toggle()
+    }
+
+    @objc func sortUseAsDefaultChosen(_ sender: Any?) {
+        context.settings.setDefaultSortOrder(model.sortOrder)
+    }
+
+    @objc private func showSortMenu(_ sender: NSButton) {
+        activate()
+        let menu = SortMenuBuilder.build(
+            order: model.sortOrder,
+            target: self,
+            fieldAction: #selector(sortFieldChosen(_:)),
+            ascendingAction: #selector(sortAscendingChosen(_:)),
+            descendingAction: #selector(sortDescendingChosen(_:)),
+            foldersFirstAction: #selector(sortFoldersFirstToggled(_:)),
+            defaultAction: #selector(sortUseAsDefaultChosen(_:)),
+            viewOptionsAction: #selector(showViewOptionsAction(_:))
+        )
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func showViewOptionsAction(_ sender: Any?) {
+        (view.window?.windowController as? WorkspaceWindowController)?.showViewOptions(sender)
+    }
+
+    @objc private func scopeControlChanged(_ sender: NSSegmentedControl) {
+        let scopes = PaneSearchScope.allCases
+        let index = min(max(sender.selectedSegment, 0), scopes.count - 1)
+        activate()
+        model.setSearchScope(scopes[index])
+    }
+
+    // MARK: Inline rename
+
+    func beginRenameSelection() {
+        guard model.selectedItems.count == 1, let item = model.selectedItems.first else {
+            NSSound.beep()
+            return
+        }
+        guard let frame = renameFrame(for: item) else {
+            NSSound.beep()
+            return
+        }
+        renamingItem = item
+        renameField.frame = frame
+        renameField.stringValue = item.name
+        renameField.isHidden = false
+        view.window?.makeFirstResponder(renameField)
+        if let editor = renameField.currentEditor() {
+            let nsName = item.name as NSString
+            let base = nsName.deletingPathExtension.isEmpty ? item.name : nsName.deletingPathExtension
+            let length = base.isEmpty ? nsName.length : (base as NSString).length
+            editor.selectedRange = NSRange(location: 0, length: length)
+        } else {
+            renameField.selectText(nil)
+        }
+    }
+
+    private func renameFrame(for item: FileItem) -> NSRect? {
+        guard let index = model.items.firstIndex(where: { $0.id == item.id }) else { return nil }
+        switch model.viewMode {
+        case .list:
+            listTable.scrollRowToVisible(index)
+            let cell = listTable.frameOfCell(atColumn: 0, row: index)
+            let rect = listTable.convert(cell, to: rootView)
+            return NSRect(x: rect.minX + 30, y: rect.midY - 11, width: max(90, rect.width - 36), height: 22)
+        case .icons:
+            let indexPath = IndexPath(item: index, section: 0)
+            iconCollection.scrollToItems(at: Set([indexPath]), scrollPosition: [])
+            iconCollection.layoutSubtreeIfNeeded()
+            guard let attributes = iconCollection.layoutAttributesForItem(at: indexPath) else { return nil }
+            let rect = iconCollection.convert(attributes.frame, to: rootView)
+            return NSRect(x: rect.minX + 6, y: rect.minY + 5, width: max(80, rect.width - 12), height: 26)
+        case .columns:
+            return columnBrowser.renameFrame(for: item.id, in: rootView)
+        case .gallery:
+            return galleryView.renameFrame(for: item.id, in: rootView)
+        }
+    }
+
+    private func commitRename() {
+        guard !isFinishingRename, let item = renamingItem else { return }
+        isFinishingRename = true
+        let newName = renameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if newName.isEmpty || newName == item.name {
+            isFinishingRename = false
+            cancelRename()
+            return
+        }
+        do {
+            let renamed = try LocalFileSystem.rename(at: item.url, to: newName)
+            let oldName = item.name
+            let renamedURL = renamed.standardizedFileURL
+            context.undo.register(title: "Rename “\(oldName)”") {
+                guard FileManager.default.fileExists(atPath: renamedURL.path) else {
+                    throw FileSystemError.notFound(renamedURL.path)
+                }
+                _ = try LocalFileSystem.rename(at: renamedURL, to: oldName)
+            }
+            isFinishingRename = false
+            renamingItem = nil
+            renameField.isHidden = true
+            if model.isVirtual {
+                model.refresh()
+            } else {
+                model.refresh(selecting: renamedURL.path)
+            }
+            view.window?.makeFirstResponder(nil)
+            focusFileViewAfterNavigation()
+        } catch {
+            isFinishingRename = false
+            cancelRename()
+            presentError(title: "Couldn’t Rename “\(item.name)”", message: error.localizedDescription)
+        }
+    }
+
+    private func cancelRename() {
+        renamingItem = nil
+        renameField.isHidden = true
+        renameField.stringValue = ""
+        if view.window?.firstResponder === renameField.currentEditor() || view.window?.firstResponder === renameField {
+            view.window?.makeFirstResponder(nil)
+        }
+        focusFileViewAfterNavigation()
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === renameField, renamingItem != nil else { return }
+        commitRename()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === renameField else { return false }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            commitRename()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            cancelRename()
+            return true
+        }
+        return false
+    }
+
+    // MARK: Context menu
+
+    func contextMenu(for item: FileItem?, event: NSEvent) -> NSMenu? {
+        let menu = NSMenu(title: "Context")
+        menu.autoenablesItems = false
+        let selected = model.selectedItems
+        let count = selected.count
+
+        func add(_ title: String, _ action: Selector, represented: Any? = nil, enabled: Bool = true, destructive: Bool = false) {
+            let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            menuItem.target = self
+            menuItem.representedObject = represented
+            menuItem.isEnabled = enabled
+            if destructive { menuItem.isAlternate = false }
+            menu.addItem(menuItem)
+        }
+
+        if item != nil {
+            add(count > 1 ? "Open \(count) Items" : "Open", #selector(openItemAction(_:)))
+
+            let apps = NSWorkspace.shared.urlsForApplications(toOpen: (item ?? selected.first)?.url ?? model.currentURL)
+                .sorted { $0.deletingPathExtension().lastPathComponent.localizedStandardCompare($1.deletingPathExtension().lastPathComponent) == .orderedAscending }
+            let openWith = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
+            let submenu = NSMenu(title: "Open With")
+            submenu.autoenablesItems = false
+            for app in apps.prefix(10) {
+                let appItem = NSMenuItem(title: app.deletingPathExtension().lastPathComponent, action: #selector(openWithAppAction(_:)), keyEquivalent: "")
+                appItem.target = self
+                appItem.representedObject = app
+                submenu.addItem(appItem)
+            }
+            if !apps.isEmpty { submenu.addItem(.separator()) }
+            let other = NSMenuItem(title: "Other…", action: #selector(chooseApplicationAction(_:)), keyEquivalent: "")
+            other.target = self
+            submenu.addItem(other)
+            openWith.submenu = submenu
+            menu.addItem(openWith)
+
+            menu.addItem(.separator())
+            add("Get Info", #selector(getInfoAction(_:)))
+            add("Rename", #selector(renameAction(_:)), enabled: count == 1)
+            add("Duplicate", #selector(duplicateAction(_:)))
+            add(count > 1 ? "Compress \(count) Items" : "Compress “\(item?.name ?? "")”", #selector(compressAction(_:)))
+            add("Quick Look", #selector(quickLookAction(_:)))
+            menu.addItem(.separator())
+            add(count > 1 ? "Copy \(count) Selected Items" : "Copy", #selector(copySelectionAction(_:)))
+            add("Cut", #selector(cutSelectionAction(_:)))
+            let hasFilesOnPasteboard = canPasteFromPasteboard() && !model.isVirtual
+            add("Paste Items", #selector(pasteAction(_:)), enabled: hasFilesOnPasteboard)
+            add("Move Items Here", #selector(pasteMoveAction(_:)), enabled: hasFilesOnPasteboard)
+            add(count > 1 ? "Copy \(count) Paths" : "Copy Path", #selector(copyPathAction(_:)))
+            menu.addItem(.separator())
+            add("Move to Trash", #selector(trashAction(_:)))
+            add("Delete Immediately…", #selector(deleteImmediatelyAction(_:)), destructive: true)
+            menu.addItem(.separator())
+            add("Reveal in Finder", #selector(revealAction(_:)))
+        } else {
+            add("New Folder", #selector(newFolderAction(_:)), enabled: !model.isVirtual)
+            let hasFilesOnPasteboard = canPasteFromPasteboard() && !model.isVirtual
+            add("Paste Items", #selector(pasteAction(_:)), enabled: hasFilesOnPasteboard)
+            add("Move Items Here", #selector(pasteMoveAction(_:)), enabled: hasFilesOnPasteboard)
+            menu.addItem(.separator())
+            let sortItem = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
+            sortItem.submenu = SortMenuBuilder.build(
+                order: model.sortOrder,
+                target: self,
+                fieldAction: #selector(sortFieldChosen(_:)),
+                ascendingAction: #selector(sortAscendingChosen(_:)),
+                descendingAction: #selector(sortDescendingChosen(_:)),
+                foldersFirstAction: #selector(sortFoldersFirstToggled(_:)),
+                defaultAction: #selector(sortUseAsDefaultChosen(_:)),
+                viewOptionsAction: #selector(showViewOptionsAction(_:))
+            )
+            menu.addItem(sortItem)
+            add("Show View Options…", #selector(showViewOptionsAction(_:)))
+            add("Reveal in Finder", #selector(revealAction(_:)), enabled: true)
+        }
+        return menu
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let count = model.selectedItems.count
+        switch menuItem.action {
+        case #selector(copySelectionAction(_:)),
+             #selector(cutSelectionAction(_:)),
+             #selector(duplicateAction(_:)),
+             #selector(compressAction(_:)),
+             #selector(revealAction(_:)),
+             #selector(getInfoAction(_:)),
+             #selector(trashAction(_:)),
+             #selector(deleteImmediatelyAction(_:)),
+             #selector(quickLookAction(_:)),
+             #selector(openItemAction(_:)),
+             #selector(openWithAppAction(_:)),
+             #selector(copyPathAction(_:)):
+            return count > 0
+        case #selector(renameAction(_:)):
+            return count == 1
+        case #selector(chooseApplicationAction(_:)):
+            return count > 0
+        case #selector(pasteAction(_:)), #selector(pasteMoveAction(_:)):
+            return canPasteFromPasteboard() && !model.isVirtual
+        case #selector(newFolderAction(_:)):
+            return !model.isVirtual
+        default:
+            return true
+        }
+    }
+
+    @objc private func openItemAction(_ sender: Any?) { openSelection() }
+    @objc private func openWithAppAction(_ sender: NSMenuItem) {
+        guard let appURL = sender.representedObject as? URL else { return }
+        openWithApp(appURL)
+    }
+    @objc private func chooseApplicationAction(_ sender: Any?) { chooseApplicationForSelection() }
+    @objc private func getInfoAction(_ sender: Any?) { getInfoSelection() }
+    @objc private func renameAction(_ sender: Any?) { beginRenameSelection() }
+    @objc private func duplicateAction(_ sender: Any?) { duplicateSelection() }
+    @objc private func compressAction(_ sender: Any?) { compressSelection() }
+    @objc private func quickLookAction(_ sender: Any?) { toggleQuickLook() }
+    @objc private func copySelectionAction(_ sender: Any?) { copySelection() }
+    @objc private func cutSelectionAction(_ sender: Any?) { cutSelection() }
+    @objc private func pasteAction(_ sender: Any?) { _ = pasteFromPasteboard(move: false) }
+    @objc private func pasteMoveAction(_ sender: Any?) { _ = pasteFromPasteboard(move: true) }
+    @objc private func copyPathAction(_ sender: Any?) { copySelectedPaths() }
+    @objc private func trashAction(_ sender: Any?) { moveSelectionToTrash() }
+    @objc private func deleteImmediatelyAction(_ sender: Any?) { deleteImmediately() }
+    @objc private func revealAction(_ sender: Any?) { revealSelectionInFinder() }
+    @objc private func newFolderAction(_ sender: Any?) { newFolder() }
+
+    // MARK: Drag and drop
+
+    private func draggedURLs(from info: NSDraggingInfo) -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
+        return (urls ?? []).map(\.standardizedFileURL)
+    }
+
+    private func dropModifier(for info: NSDraggingInfo) -> DropModifier {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.option) { return .copy }
+        if flags.contains(.command) { return .move }
+        let mask = info.draggingSourceOperationMask
+        if !mask.contains(.generic) {
+            let hasCopy = mask.contains(.copy)
+            let hasMove = mask.contains(.move)
+            if hasCopy && !hasMove { return .copy }
+            if hasMove && !hasCopy { return .move }
+        }
+        return .none
+    }
+
+    private func hoveredFolder(atWindowPoint point: NSPoint) -> FileItem? {
+        switch model.viewMode {
+        case .list:
+            let local = listTable.convert(point, from: nil)
+            let row = listTable.row(at: local)
+            guard row >= 0, row < model.items.count else { return nil }
+            let item = model.items[row]
+            return item.isDirectory && !item.isSymbolicLink && item.url.pathExtension.lowercased() != "app" ? item : nil
+        case .icons:
+            let local = iconCollection.convert(point, from: nil)
+            guard let indexPath = iconCollection.indexPathForItem(at: local), indexPath.item < model.items.count else { return nil }
+            let item = model.items[indexPath.item]
+            return item.isDirectory && !item.isSymbolicLink && item.url.pathExtension.lowercased() != "app" ? item : nil
+        case .columns:
+            return columnBrowser.folderItem(atWindowPoint: point)
+        case .gallery:
+            return galleryView.folderItem(atWindowPoint: point)
+        }
+    }
+
+    private func paneDropDestination(for info: NSDraggingInfo) -> (destination: URL, hovered: FileItem?)? {
+        guard !model.isVirtual else { return nil }
+        let hovered = hoveredFolder(atWindowPoint: info.draggingLocation)
+        return (hovered?.url ?? model.currentURL, hovered)
+    }
+
+    func validateDrop(urls: [URL], destination: URL, modifier: DropModifier, toTrash: Bool) -> NSDragOperation {
+        let validSources = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !validSources.isEmpty else { return [] }
+        if toTrash {
+            let trashPrefix = FavoritesStore.trashURL.standardizedFileURL.path + "/"
+            let candidates = validSources.filter { !$0.standardizedFileURL.path.hasPrefix(trashPrefix) }
+            return candidates.isEmpty ? [] : .move
+        }
+        // App bundles (including the AirDrop shortcut) are not folders to drop into.
+        guard destination.pathExtension.lowercased() != "app" else { return [] }
+        guard let plan = try? DropPlanner.plan(sources: validSources, destinationDirectory: destination, modifier: modifier) else {
+            return []
+        }
+        guard !plan.actions.isEmpty else { return [] }
+        var operation: NSDragOperation = []
+        if plan.hasCopy { operation.insert(.copy) }
+        if plan.hasMove { operation.insert(.move) }
+        return operation
+    }
+
+    @discardableResult
+    func performDrop(urls: [URL], destination: URL, modifier: DropModifier, toTrash: Bool) -> Bool {
+        let validSources = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !validSources.isEmpty else { return false }
+        if toTrash {
+            let trashPrefix = FavoritesStore.trashURL.standardizedFileURL.path + "/"
+            let candidates = validSources.filter { !$0.standardizedFileURL.path.hasPrefix(trashPrefix) }
+            guard !candidates.isEmpty else { return false }
+            moveURLsToTrash(candidates)
+            return true
+        }
+        guard destination.pathExtension.lowercased() != "app" else { return false }
+        guard let plan = try? DropPlanner.plan(sources: validSources, destinationDirectory: destination, modifier: modifier),
+              !plan.actions.isEmpty else {
+            return false
+        }
+        let copies = plan.actions.filter { $0.operation == .copy }.map(\.source)
+        let moves = plan.actions.filter { $0.operation == .move }.map(\.source)
+        let verify = context.settings.copyVerifiesContents
+        if !copies.isEmpty {
+            _ = context.transfers.enqueue(sources: copies, destination: destination, operation: .copy, verifyContents: verify)
+        }
+        if !moves.isEmpty {
+            _ = context.transfers.enqueue(sources: moves, destination: destination, operation: .move, verifyContents: verify)
+        }
+        return true
+    }
+
+    private func validatePaneDrag(_ info: NSDraggingInfo) -> NSDragOperation {
+        guard model.state == .loaded, let target = paneDropDestination(for: info) else {
+            clearPaneDropFeedback()
+            return []
+        }
+        let urls = draggedURLs(from: info)
+        let modifier = dropModifier(for: info)
+        let operation = validateDrop(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
+        guard !operation.isEmpty else {
+            clearPaneDropFeedback()
+            return []
+        }
+        setPaneDropFeedback(destination: target.destination, hovered: target.hovered, operation: operation)
+        scheduleSpringLoad(hovered: target.hovered)
+        return operation
+    }
+
+    private func performPaneDrag(_ info: NSDraggingInfo) -> Bool {
+        guard model.state == .loaded, let target = paneDropDestination(for: info) else {
+            clearPaneDropFeedback()
+            return false
+        }
+        clearPaneDropFeedback()
+        let urls = draggedURLs(from: info)
+        let modifier = dropModifier(for: info)
+        return performDrop(urls: urls, destination: target.destination, modifier: modifier, toTrash: false)
+    }
+
+    private func setPaneDropFeedback(destination: URL, hovered: FileItem?, operation: NSDragOperation) {
+        rootView.layer?.borderWidth = 2
+        rootView.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor
+        let name = DisplayFormat.folderName(for: destination)
+        let verb: String
+        if hovered != nil {
+            verb = "Open"
+        } else if operation == .copy {
+            verb = "Copy"
+        } else if operation == .move {
+            verb = "Move"
+        } else {
+            verb = "Drop"
+        }
+        dropStatusText = "\(verb) to “\(name)”"
+        updateStatus()
+    }
+
+    private func clearPaneDropFeedback() {
+        guard isViewLoaded else { return }
+        rootView.layer?.borderWidth = 0
+        rootView.layer?.borderColor = nil
+        dropStatusText = nil
+        cancelSpringLoad()
+        updateStatus()
+    }
+
+    private func scheduleSpringLoad(hovered: FileItem?) {
+        guard let hovered, hovered.isDirectory, !hovered.isSymbolicLink else {
+            cancelSpringLoad()
+            return
+        }
+        let path = hovered.url.standardizedFileURL.path
+        if path == model.currentURL.standardizedFileURL.path {
+            cancelSpringLoad()
+            return
+        }
+        if springTargetPath == path { return }
+        cancelSpringLoad()
+        springTargetPath = path
+        springTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.springTask = nil
+            self.springTargetPath = nil
+            guard !self.model.isVirtual, FileManager.default.fileExists(atPath: path) else { return }
+            self.model.navigate(to: URL(fileURLWithPath: path, isDirectory: true))
+            self.focusFileViewAfterNavigation()
+        }
+    }
+
+    private func cancelSpringLoad() {
+        springTask?.cancel()
+        springTask = nil
+        springTargetPath = nil
     }
 
     // MARK: Quick Look
@@ -1219,6 +1986,7 @@ final class FilePaneViewController: NSViewController {
             NSSound.beep()
             return
         }
+        activate()
         panel.dataSource = self
         panel.delegate = self
         panel.currentPreviewItemIndex = 0
@@ -1244,57 +2012,9 @@ final class FilePaneViewController: NSViewController {
         panel.dataSource = nil
         panel.delegate = nil
     }
-
-    // MARK: Dialogs
-
-    private func promptForText(title: String, message: String, defaultValue: String, confirmTitle: String) async -> String? {
-        guard let window = view.window else { return nil }
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: confirmTitle)
-        alert.addButton(withTitle: "Cancel")
-
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        field.stringValue = defaultValue
-        field.placeholderString = "Name"
-        field.selectText(nil)
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-
-        let response = await withCheckedContinuation { continuation in
-            alert.beginSheetModal(for: window) { response in
-                continuation.resume(returning: response)
-            }
-        }
-        return response == .alertFirstButtonReturn ? field.stringValue : nil
-    }
-
-    func presentError(title: String, message: String) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: "OK")
-        if let window = view.window {
-            if window.attachedSheet != nil {
-                alert.runModal()
-            } else {
-                alert.beginSheetModal(for: window, completionHandler: nil)
-            }
-        } else {
-            alert.runModal()
-        }
-    }
-
-    // MARK: Menu helpers
-
-    private func makeMenuItem(_ title: String, _ action: Selector) -> NSMenuItem {
-        NSMenuItem(title: title, action: action, keyEquivalent: "")
-    }
 }
 
-// MARK: - Table data source and delegate
+// MARK: - Table view
 
 extension FilePaneViewController: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int {
@@ -1302,72 +2022,58 @@ extension FilePaneViewController: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard model.items.indices.contains(row), let tableColumn else { return nil }
+        guard let tableColumn, row >= 0, row < model.items.count else { return nil }
         let item = model.items[row]
-
-        switch tableColumn.identifier {
-        case ColumnID.name:
-            let cell = (tableView.makeView(withIdentifier: NameCellView.identifier, owner: self) as? NameCellView)
-                ?? NameCellView(frame: .zero)
-            cell.configure(item: item, iconImage: context.thumbnails.icon(for: item))
-            if model.isRecursiveSearch, let relative = DisplayFormat.relativeParent(of: item.url, under: model.currentURL) {
-                cell.title.toolTip = "\(relative) › \(item.name)"
-            } else {
-                cell.title.toolTip = item.url.path
-            }
+        switch tableColumn.identifier.rawValue {
+        case "name":
+            let cell = (tableView.makeView(withIdentifier: NameCellView.identifier, owner: nil) as? NameCellView) ?? NameCellView(frame: .zero)
+            cell.configure(item: item, icon: context.thumbnails.icon(for: item), tags: item.tags)
             return cell
-
-        case ColumnID.date:
-            let cell = textCell(tableView, identifier: NSUserInterfaceItemIdentifier("Aster.DateCell"), alignment: .left)
-            cell.configure(DisplayFormat.date(item.modificationDate))
+        case "date":
+            let cell = textCell(tableView)
+            cell.configure(text: DisplayFormat.date(item.modificationDate))
             return cell
-
-        case ColumnID.size:
-            let cell = textCell(tableView, identifier: NSUserInterfaceItemIdentifier("Aster.SizeCell"), alignment: .right)
-            let sizeText = (item.isDirectory && !item.isPackage) ? "—" : DisplayFormat.bytes(item.size)
-            cell.configure(sizeText)
+        case "size":
+            let cell = textCell(tableView)
+            cell.configure(text: item.isDirectory ? "--" : DisplayFormat.bytes(item.size), alignment: .right)
             return cell
-
-        case ColumnID.kind:
-            let cell = textCell(tableView, identifier: NSUserInterfaceItemIdentifier("Aster.KindCell"), alignment: .left)
-            cell.configure(item.kind)
+        case "kind":
+            let cell = textCell(tableView)
+            cell.configure(text: item.kind)
             return cell
-
+        case "tags":
+            let cell = (tableView.makeView(withIdentifier: TagsCellView.identifier, owner: nil) as? TagsCellView) ?? TagsCellView(frame: .zero)
+            cell.configure(tags: item.tags)
+            return cell
         default:
             return nil
         }
     }
 
-    private func textCell(_ tableView: NSTableView, identifier: NSUserInterfaceItemIdentifier, alignment: NSTextAlignment) -> TextCellView {
-        if let reused = tableView.makeView(withIdentifier: identifier, owner: self) as? TextCellView {
-            return reused
-        }
-        let cell = TextCellView(alignment: alignment)
-        cell.identifier = identifier
-        return cell
+    private func textCell(_ tableView: NSTableView) -> TextCellView {
+        (tableView.makeView(withIdentifier: TextCellView.identifier, owner: nil) as? TextCellView) ?? TextCellView(frame: .zero)
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        28
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isSyncingSelection else { return }
-        syncSelectionFromTable()
-        onActivate?()
+        let ids = selectionFromList()
+        if ids != model.selectedIDs {
+            activate()
+            model.selectedIDs = ids
+        }
     }
 
-    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-        guard let descriptor = tableView.sortDescriptors.first,
-              let key = descriptor.key,
-              let field = SortField(rawValue: key) else { return }
-        var order = model.sortOrder
-        order.field = field
-        order.ascending = descriptor.ascending
-        if order != model.sortOrder {
-            model.sortOrder = order
-        }
-        updateHeaderSortIndicator()
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard row >= 0, row < model.items.count else { return nil }
+        return model.items[row].url as NSURL
     }
 }
 
-// MARK: - Collection data source and delegate
+// MARK: - Collection view
 
 extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDelegate {
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
@@ -1375,89 +2081,40 @@ extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDe
     }
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
-        let item = collectionView.makeItem(withIdentifier: FileCollectionViewItem.identifier, for: indexPath)
-        guard let cell = item as? FileCollectionViewItem else { return item }
-        if model.items.indices.contains(indexPath.item) {
-            cell.configure(item: model.items[indexPath.item], thumbnailService: context.thumbnails)
+        let item = model.items[indexPath.item]
+        let cell = collectionView.makeItem(withIdentifier: FileCollectionViewItem.identifier, for: indexPath)
+        if let fileCell = cell as? FileCollectionViewItem {
+            let image = iconThumbnails[item.id] ?? context.thumbnails.icon(for: item)
+            fileCell.configure(item: item, icon: image, tags: item.tags)
         }
         return cell
     }
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
         guard !isSyncingSelection else { return }
-        syncSelectionFromCollection()
-        onActivate?()
+        let ids = selectionFromCollection()
+        if ids != model.selectedIDs {
+            activate()
+            model.selectedIDs = ids
+        }
     }
 
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
         guard !isSyncingSelection else { return }
-        syncSelectionFromCollection()
+        let ids = selectionFromCollection()
+        if ids != model.selectedIDs {
+            activate()
+            model.selectedIDs = ids
+        }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+        guard indexPath.item < model.items.count else { return nil }
+        return model.items[indexPath.item].url as NSURL
     }
 }
 
-// MARK: - Inline rename delegate
-
-extension FilePaneViewController: NSTextFieldDelegate {
-    func controlTextDidEndEditing(_ notification: Notification) {
-        // Leaving the Windows-style path field without pressing Return
-        // restores the current folder path.
-        if let field = notification.object as? NSTextField, field === windowsPathField {
-            updatePathBar()
-            return
-        }
-        guard let field = notification.object as? NSTextField, let editingID = editingItemID else { return }
-        let rawMovement = (notification.userInfo?["NSTextMovement"] as? Int) ?? NSTextMovement.other.rawValue
-        let movement = NSTextMovement(rawValue: rawMovement)
-        let newName = field.stringValue
-        finishInlineEditing()
-        // Clicking another control also ends editing; do not steal its focus.
-        if movement != .other {
-            focusFileViewAfterNavigation()
-        }
-        if movement == .cancel { return }
-        guard let item = model.items.first(where: { $0.id == editingID }) else { return }
-        commitRename(item: item, newName: newName)
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        guard control === windowsPathField else { return false }
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            commitWindowsPathInput(textView.string)
-            return true
-        }
-        return false
-    }
-}
-
-// MARK: - Context menu
-
-extension FilePaneViewController: NSMenuDelegate {
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        guard menu === contextMenu else { return }
-
-        menu.addItem(makeMenuItem("Open", #selector(WorkspaceWindowController.openSelection(_:))))
-        menu.addItem(makeMenuItem("Quick Look", #selector(WorkspaceWindowController.quickLookSelection(_:))))
-        menu.addItem(.separator())
-        menu.addItem(makeMenuItem("Copy to Other Pane", #selector(WorkspaceWindowController.copyToOtherPane(_:))))
-        menu.addItem(makeMenuItem("Move to Other Pane", #selector(WorkspaceWindowController.moveToOtherPane(_:))))
-        menu.addItem(.separator())
-        menu.addItem(makeMenuItem("Copy", #selector(WorkspaceWindowController.copy(_:))))
-        menu.addItem(makeMenuItem("Rename…", #selector(WorkspaceWindowController.renameSelection(_:))))
-        menu.addItem(makeMenuItem("Duplicate", #selector(WorkspaceWindowController.duplicateSelection(_:))))
-        menu.addItem(makeMenuItem("Move to Trash", #selector(WorkspaceWindowController.moveSelectionToTrash(_:))))
-        menu.addItem(.separator())
-        menu.addItem(makeMenuItem("Get Info", #selector(WorkspaceWindowController.getInfo(_:))))
-        menu.addItem(makeMenuItem("Copy Path", #selector(WorkspaceWindowController.copySelectedPaths(_:))))
-        menu.addItem(makeMenuItem("Copy Windows Path", #selector(WorkspaceWindowController.copyWindowsPath(_:))))
-        menu.addItem(makeMenuItem("Show Enclosing Folder", #selector(WorkspaceWindowController.showEnclosingFolder(_:))))
-        menu.addItem(makeMenuItem("Reveal in Finder", #selector(WorkspaceWindowController.revealInFinder(_:))))
-        menu.addItem(.separator())
-        menu.addItem(makeMenuItem("New Folder", #selector(WorkspaceWindowController.newFolder(_:))))
-    }
-}
-
-// MARK: - Quick Look
+// MARK: - Quick Look panel
 
 extension FilePaneViewController: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
@@ -1468,5 +2125,107 @@ extension FilePaneViewController: QLPreviewPanelDataSource, QLPreviewPanelDelega
         let items = quickLookSelectedItems
         guard items.indices.contains(index) else { return nil }
         return items[index].url as NSURL
+    }
+}
+
+// MARK: - Empty state view
+
+final class PaneEmptyStateView: NSView {
+    var onAction: (() -> Void)?
+
+    private let spinner = NSProgressIndicator()
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let subtitleLabel = NSTextField(labelWithString: "")
+    private let actionButton = NSButton(title: "Action", target: nil, action: nil)
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.style = .spinning
+        spinner.controlSize = .regular
+        spinner.isDisplayedWhenStopped = false
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.contentTintColor = .tertiaryLabelColor
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.alignment = .center
+        titleLabel.textColor = .labelColor
+
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        subtitleLabel.font = .systemFont(ofSize: 12)
+        subtitleLabel.alignment = .center
+        subtitleLabel.textColor = .secondaryLabelColor
+        subtitleLabel.maximumNumberOfLines = 4
+        subtitleLabel.lineBreakMode = .byWordWrapping
+        subtitleLabel.cell?.wraps = true
+        subtitleLabel.preferredMaxLayoutWidth = 340
+
+        actionButton.translatesAutoresizingMaskIntoConstraints = false
+        actionButton.bezelStyle = .rounded
+        actionButton.target = self
+        actionButton.action = #selector(actionClicked)
+
+        let stack = NSStackView(views: [spinner, iconView, titleLabel, subtitleLabel, actionButton])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -12),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+            iconView.widthAnchor.constraint(equalToConstant: 46),
+            iconView.heightAnchor.constraint(equalToConstant: 46),
+            spinner.widthAnchor.constraint(equalToConstant: 24),
+            spinner.heightAnchor.constraint(equalToConstant: 24)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not used")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    }
+
+    func show(symbol: String?, title: String, subtitle: String, actionTitle: String?, showsSpinner: Bool) {
+        titleLabel.stringValue = title
+        subtitleLabel.stringValue = subtitle
+        subtitleLabel.isHidden = subtitle.isEmpty
+        if showsSpinner {
+            spinner.isHidden = false
+            spinner.startAnimation(nil)
+            iconView.isHidden = true
+        } else {
+            spinner.stopAnimation(nil)
+            spinner.isHidden = true
+            iconView.isHidden = symbol == nil
+            if let symbol {
+                iconView.image = SystemSymbol.image(symbol, pointSize: 40, weight: .ultraLight)
+            }
+        }
+        if let actionTitle {
+            actionButton.title = actionTitle
+            actionButton.isHidden = false
+        } else {
+            actionButton.isHidden = true
+        }
+    }
+
+    @objc private func actionClicked() {
+        onAction?()
     }
 }

@@ -1,0 +1,340 @@
+import AppKit
+import AsterCore
+
+/// Finder-style column browser. Ancestor folders appear as columns on the
+/// left, the current folder is the rightmost column, and clicking a folder in
+/// any column navigates the pane to that folder.
+final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    var onSelectItems: (([FileItem]) -> Void)?
+    var onOpenItem: ((FileItem) -> Void)?
+    var onContextMenu: ((FileItem?, NSEvent) -> NSMenu?)?
+    var onNavigateToFolder: ((URL) -> Void)?
+    var onDeleteKey: (() -> Void)?
+    var onRenameKey: (() -> Void)?
+    var onQuickLookKey: (() -> Void)?
+    var onInteract: (() -> Void)?
+
+    private let scrollView = NSScrollView()
+    private let stack = NSStackView()
+    private var columns: [ColumnTableView] = []
+    private var columnFolders: [URL] = []
+    private(set) var currentItems: [FileItem] = []
+    private(set) var currentFolder: URL?
+    private var selectedIDs: Set<FileItem.ID> = []
+    private var loadGeneration = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.hasHorizontalScroller = true
+        scrollView.hasVerticalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
+
+        stack.orientation = .horizontal
+        stack.alignment = .top
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let document = ColumnDocumentView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        scrollView.documentView = document
+        addSubview(scrollView)
+
+        NSLayoutConstraint.activate([
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            document.heightAnchor.constraint(equalTo: scrollView.contentView.heightAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not used")
+    }
+
+    func configure(currentURL: URL, items: [FileItem], selectedIDs: Set<FileItem.ID>) {
+        loadGeneration += 1
+        let generation = loadGeneration
+        self.currentFolder = currentURL.standardizedFileURL
+        self.currentItems = items
+        self.selectedIDs = selectedIDs
+
+        let ancestors = Self.ancestorFolders(of: currentURL.standardizedFileURL)
+        rebuildColumns(ancestors: ancestors, items: items, selectedIDs: selectedIDs)
+        loadAncestorContents(ancestors: ancestors, generation: generation)
+    }
+
+    func updateSelection(_ ids: Set<FileItem.ID>) {
+        selectedIDs = ids
+        guard let last = columns.last else { return }
+        last.select(ids: ids, notify: false)
+    }
+
+    private static func ancestorFolders(of url: URL) -> [URL] {
+        var result: [URL] = []
+        var cursor = url.standardizedFileURL
+        while true {
+            result.append(cursor)
+            let parent = cursor.deletingLastPathComponent()
+            if parent.path == cursor.path || cursor.path == "/" { break }
+            cursor = parent
+        }
+        return result.reversed()
+    }
+
+    private func rebuildColumns(ancestors: [URL], items: [FileItem], selectedIDs: Set<FileItem.ID>) {
+        for column in columns {
+            let view = column.enclosingScrollView ?? column
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        columns = []
+        columnFolders = ancestors
+
+        for (index, folder) in ancestors.enumerated() {
+            let isFinal = index == ancestors.count - 1
+            let built = makeColumn(isFinal: isFinal)
+            let column = built.column
+            let scroll = built.scroll
+            if isFinal {
+                column.items = items
+                column.select(ids: selectedIDs, notify: false)
+            }
+            column.onSelect = { [weak self] selected in
+                self?.handleSelection(selected, isFinal: isFinal)
+            }
+            column.onDoubleClick = { [weak self] selected in
+                guard let self, let item = selected.first else { return }
+                if item.isDirectory {
+                    self.onNavigateToFolder?(item.url)
+                } else {
+                    self.onOpenItem?(item)
+                }
+            }
+            column.onContextMenu = { [weak self] event in
+                guard let self else { return nil }
+                let selected = column.selectedItems
+                return self.onContextMenu?(selected.first, event)
+            }
+            column.onMouseDown = { [weak self] in self?.onInteract?() }
+            columns.append(column)
+            stack.addArrangedSubview(scroll)
+        }
+    }
+
+    /// Returns the folder row under a window point, if any. Used for drop
+    /// targeting and spring-loaded folders.
+    func folderItem(atWindowPoint windowPoint: NSPoint) -> FileItem? {
+        for column in columns {
+            let point = column.convert(windowPoint, from: nil)
+            let row = column.row(at: point)
+            guard row >= 0, row < column.items.count else { continue }
+            let item = column.items[row]
+            if item.isDirectory, !item.isSymbolicLink {
+                return item
+            }
+        }
+        return nil
+    }
+
+    /// Frame of an item name in the root view's coordinates for inline rename.
+    func renameFrame(for itemID: FileItem.ID, in root: NSView) -> NSRect? {
+        guard let column = columns.last,
+              let row = column.items.firstIndex(where: { $0.id == itemID }) else { return nil }
+        column.scrollRowToVisible(row)
+        let cell = column.frameOfCell(atColumn: 0, row: row)
+        let rect = column.convert(cell, to: root)
+        return NSRect(x: rect.minX + 30, y: rect.midY - 11, width: max(80, rect.width - 34), height: 22)
+    }
+
+    func focusFinalColumn() {
+        if let last = columns.last {
+            window?.makeFirstResponder(last)
+        }
+    }
+
+    private func makeColumn(isFinal: Bool) -> (column: ColumnTableView, scroll: NSScrollView) {
+        let column = ColumnTableView()
+        column.allowsMultipleSelection = isFinal
+        column.headerView = nil
+        column.rowHeight = 26
+        column.intercellSpacing = NSSize(width: 0, height: 2)
+        column.gridStyleMask = []
+        column.backgroundColor = .clear
+        column.selectionHighlightStyle = .regular
+        column.usesAlternatingRowBackgroundColors = false
+        column.style = .fullWidth
+        column.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        column.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name")))
+        column.dataSource = self
+        column.delegate = self
+        column.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
+        column.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        column.onDeleteKey = { [weak self] in self?.onDeleteKey?() }
+        column.onRenameKey = { [weak self] in self?.onRenameKey?() }
+        column.onQuickLookKey = { [weak self] in self?.onQuickLookKey?() }
+
+        let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.documentView = column
+        scroll.widthAnchor.constraint(equalToConstant: 210).isActive = true
+        scroll.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
+        return (column, scroll)
+    }
+
+    private func loadAncestorContents(ancestors: [URL], generation: Int) {
+        let includeHidden = UserDefaults.standard.bool(forKey: "aster.settings.showHiddenFiles")
+        for (index, folder) in ancestors.enumerated() where index < ancestors.count - 1 {
+            Task.detached(priority: .userInitiated) {
+                let children = (try? LocalFileSystem.contents(of: folder, includeHidden: includeHidden)) ?? []
+                await MainActor.run { [weak self] in
+                    guard let self, self.loadGeneration == generation, index < self.columns.count else { return }
+                    let column = self.columns[index]
+                    column.items = children
+                    if index + 1 < ancestors.count {
+                        let nextPath = ancestors[index + 1].standardizedFileURL.path
+                        if let row = children.firstIndex(where: { $0.url.standardizedFileURL.path == nextPath }) {
+                            column.select(rows: IndexSet(integer: row), notify: false)
+                            column.scrollRowToVisible(row)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleSelection(_ selected: [FileItem], isFinal: Bool) {
+        if isFinal {
+            onSelectItems?(selected)
+            // Finder-style columns: clicking a single folder in the rightmost
+            // column opens it and appends its contents as the new final column.
+            if selected.count == 1, let item = selected.first, item.isDirectory {
+                onNavigateToFolder?(item.url)
+            }
+            return
+        }
+        guard let item = selected.first else { return }
+        if item.isDirectory {
+            onNavigateToFolder?(item.url)
+        } else {
+            onSelectItems?(selected)
+        }
+    }
+
+    // MARK: Table data source
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        (tableView as? ColumnTableView)?.items.count ?? 0
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let column = tableView as? ColumnTableView, row < column.items.count else { return nil }
+        let item = column.items[row]
+        let cell: NameCellView
+        if let reused = tableView.makeView(withIdentifier: NameCellView.identifier, owner: nil) as? NameCellView {
+            cell = reused
+        } else {
+            cell = NameCellView(frame: .zero)
+        }
+        let icon = SystemSymbol.icon(for: item, size: 18)
+        cell.configure(item: item, icon: icon, tags: item.tags)
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        26
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard let column = notification.object as? ColumnTableView else { return }
+        guard !column.isProgrammaticSelection else { return }
+        column.onSelect?(column.selectedItems)
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard let column = tableView as? ColumnTableView, row >= 0, row < column.items.count else { return nil }
+        return column.items[row].url as NSURL
+    }
+}
+
+/// Table used inside one column of the column browser.
+final class ColumnTableView: NSTableView {
+    var items: [FileItem] = [] {
+        didSet { reloadData() }
+    }
+    var onSelect: (([FileItem]) -> Void)?
+    var onDoubleClick: (([FileItem]) -> Void)?
+    var onContextMenu: ((NSEvent) -> NSMenu?)?
+    var onDeleteKey: (() -> Void)?
+    var onRenameKey: (() -> Void)?
+    var onQuickLookKey: (() -> Void)?
+    var onMouseDown: (() -> Void)?
+    var isProgrammaticSelection = false
+
+    var selectedItems: [FileItem] {
+        selectedRowIndexes.compactMap { $0 < items.count ? items[$0] : nil }
+    }
+
+    func select(ids: Set<FileItem.ID>, notify: Bool) {
+        let indexes = IndexSet(items.indices.filter { ids.contains(items[$0].id) })
+        select(rows: indexes, notify: notify)
+    }
+
+    func select(rows: IndexSet, notify: Bool) {
+        isProgrammaticSelection = true
+        selectRowIndexes(rows, byExtendingSelection: false)
+        isProgrammaticSelection = false
+        if notify {
+            onSelect?(selectedItems)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onMouseDown?()
+        super.mouseDown(with: event)
+        if event.clickCount == 2 {
+            onDoubleClick?(selectedItems)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
+        if modifiers.isEmpty {
+            switch event.keyCode {
+            case 51, 117:
+                onDeleteKey?()
+                return
+            case 36, 76:
+                onRenameKey?()
+                return
+            case 49:
+                onQuickLookKey?()
+                return
+            default:
+                break
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        onContextMenu?(event) ?? super.menu(for: event)
+    }
+}
+
+private final class ColumnDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}

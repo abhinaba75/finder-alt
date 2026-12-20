@@ -1,0 +1,191 @@
+import AppKit
+import Quartz
+import AsterCore
+
+/// Right-hand Quick Look preview pane. Files render with QLPreviewView;
+/// folders, multiple selections and empty selections show a calm summary.
+final class PreviewPaneViewController: NSViewController {
+    private let headerLabel = NSTextField(labelWithString: "Preview")
+    private let previewContainer = NSView()
+    private let placeholderView = NSView()
+    private let placeholderIcon = NSImageView()
+    private let placeholderLabel = NSTextField(labelWithString: "")
+    private let metadataStack = NSStackView()
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let kindLabel = NSTextField(labelWithString: "")
+    private let sizeLabel = NSTextField(labelWithString: "")
+    private let modifiedLabel = NSTextField(labelWithString: "")
+    private let tagsLabel = NSTextField(labelWithString: "")
+    private let pathLabel = NSTextField(labelWithString: "")
+
+    private var quickLookView: QLPreviewView?
+    private var currentPreviewURL: URL?
+    private var currentItems: [FileItem] = []
+
+    override func loadView() {
+        let root = NSView()
+        root.wantsLayer = true
+        view = root
+
+        headerLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        headerLabel.textColor = .secondaryLabelColor
+        root.addSubview(headerLabel)
+
+        previewContainer.translatesAutoresizingMaskIntoConstraints = false
+        previewContainer.wantsLayer = true
+        previewContainer.layer?.cornerRadius = 8
+        previewContainer.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.45).cgColor
+        previewContainer.layer?.masksToBounds = true
+        root.addSubview(previewContainer)
+
+        placeholderView.translatesAutoresizingMaskIntoConstraints = false
+        previewContainer.addSubview(placeholderView)
+        placeholderIcon.translatesAutoresizingMaskIntoConstraints = false
+        placeholderIcon.imageScaling = .scaleProportionallyUpOrDown
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        placeholderLabel.alignment = .center
+        placeholderLabel.font = .systemFont(ofSize: 13)
+        placeholderLabel.textColor = .secondaryLabelColor
+        placeholderLabel.lineBreakMode = .byWordWrapping
+        placeholderLabel.maximumNumberOfLines = 3
+        placeholderLabel.cell?.wraps = true
+        placeholderView.addSubview(placeholderIcon)
+        placeholderView.addSubview(placeholderLabel)
+
+        if let qlView = QLPreviewView(frame: NSRect(x: 0, y: 0, width: 280, height: 300), style: .normal) {
+            qlView.translatesAutoresizingMaskIntoConstraints = false
+            previewContainer.addSubview(qlView)
+            NSLayoutConstraint.activate([
+                qlView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
+                qlView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
+                qlView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
+                qlView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor)
+            ])
+            qlView.isHidden = true
+            quickLookView = qlView
+        }
+
+        metadataStack.translatesAutoresizingMaskIntoConstraints = false
+        metadataStack.orientation = .vertical
+        metadataStack.alignment = .leading
+        metadataStack.spacing = 4
+        nameLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.maximumNumberOfLines = 2
+        nameLabel.cell?.wraps = true
+        for label in [kindLabel, sizeLabel, modifiedLabel, tagsLabel, pathLabel] {
+            label.font = .systemFont(ofSize: 11)
+            label.textColor = .secondaryLabelColor
+            label.maximumNumberOfLines = 2
+            label.lineBreakMode = .byWordWrapping
+            label.cell?.wraps = true
+        }
+        pathLabel.lineBreakMode = .byTruncatingMiddle
+        [nameLabel, kindLabel, sizeLabel, modifiedLabel, tagsLabel, pathLabel].forEach { metadataStack.addArrangedSubview($0) }
+        root.addSubview(metadataStack)
+
+        NSLayoutConstraint.activate([
+            headerLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -14),
+            headerLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+
+            previewContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            previewContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            previewContainer.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 8),
+            previewContainer.bottomAnchor.constraint(equalTo: metadataStack.topAnchor, constant: -10),
+
+            placeholderView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
+            placeholderView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
+            placeholderView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
+            placeholderView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
+            placeholderIcon.centerXAnchor.constraint(equalTo: placeholderView.centerXAnchor),
+            placeholderIcon.centerYAnchor.constraint(equalTo: placeholderView.centerYAnchor, constant: -14),
+            placeholderIcon.widthAnchor.constraint(equalToConstant: 112),
+            placeholderIcon.heightAnchor.constraint(equalToConstant: 112),
+            placeholderLabel.topAnchor.constraint(equalTo: placeholderIcon.bottomAnchor, constant: 10),
+            placeholderLabel.leadingAnchor.constraint(equalTo: placeholderView.leadingAnchor, constant: 12),
+            placeholderLabel.trailingAnchor.constraint(equalTo: placeholderView.trailingAnchor, constant: -12),
+
+            metadataStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            metadataStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+            metadataStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12)
+        ])
+
+        update(selection: [], currentFolder: nil)
+    }
+
+    func update(selection: [FileItem], currentFolder: URL?) {
+        currentItems = selection
+        if selection.isEmpty {
+            closePreviewIfNeeded()
+            placeholderView.isHidden = false
+            placeholderIcon.contentTintColor = .tertiaryLabelColor
+            placeholderIcon.image = SystemSymbol.image("sidebar.right", pointSize: 64, weight: .ultraLight)
+            placeholderLabel.stringValue = currentFolder == nil ? "Select a file to preview it." : "Select a file to preview it with Quick Look."
+            nameLabel.stringValue = ""
+            kindLabel.stringValue = ""
+            sizeLabel.stringValue = ""
+            modifiedLabel.stringValue = ""
+            tagsLabel.stringValue = ""
+            pathLabel.stringValue = ""
+            return
+        }
+
+        if selection.count > 1 {
+            closePreviewIfNeeded()
+            placeholderView.isHidden = false
+            placeholderIcon.contentTintColor = .secondaryLabelColor
+            placeholderIcon.image = SystemSymbol.image("square.stack.3d.up", pointSize: 64, weight: .ultraLight)
+            placeholderLabel.stringValue = "\(selection.count) items selected"
+            let totalSize = selection.compactMap(\.size).reduce(0, +)
+            nameLabel.stringValue = "\(selection.count) Items Selected"
+            kindLabel.stringValue = "\(selection.filter(\.isDirectory).count) folders, \(selection.filter { !$0.isDirectory }.count) files"
+            sizeLabel.stringValue = "\(DisplayFormat.bytes(totalSize)) total"
+            modifiedLabel.stringValue = ""
+            tagsLabel.stringValue = ""
+            pathLabel.stringValue = ""
+            return
+        }
+
+        let item = selection[0]
+        nameLabel.stringValue = item.name
+        kindLabel.stringValue = item.kind
+        sizeLabel.stringValue = item.isDirectory ? "Folder" : DisplayFormat.bytes(item.size)
+        modifiedLabel.stringValue = "Modified \(DisplayFormat.date(item.modificationDate))"
+        let tagNames = item.tags.map { TagPalette.cleanName($0) }
+        tagsLabel.stringValue = tagNames.isEmpty ? "" : "Tags: " + tagNames.joined(separator: ", ")
+        pathLabel.stringValue = item.url.path
+        pathLabel.toolTip = item.url.path
+
+        placeholderIcon.contentTintColor = nil
+        placeholderIcon.image = SystemSymbol.icon(for: item, size: 112)
+        placeholderLabel.stringValue = item.name
+
+        let previewIsVisible = view.window != nil && !view.isHiddenOrHasHiddenAncestor
+        if !item.isDirectory, let qlView = quickLookView, previewIsVisible {
+            placeholderView.isHidden = true
+            qlView.isHidden = false
+            if currentPreviewURL != item.url {
+                currentPreviewURL = item.url
+                qlView.previewItem = item.url as NSURL
+            }
+        } else {
+            closePreviewIfNeeded()
+            placeholderView.isHidden = false
+            placeholderLabel.stringValue = item.isDirectory ? "Folder" : item.name
+        }
+    }
+
+    /// QLPreviewView only tolerates close() after it has an active preview
+    /// item. Closing an untouched view trips a Quick Look assertion.
+    private func closePreviewIfNeeded() {
+        if let qlView = quickLookView {
+            if currentPreviewURL != nil {
+                qlView.close()
+            }
+            qlView.isHidden = true
+        }
+        currentPreviewURL = nil
+    }
+}

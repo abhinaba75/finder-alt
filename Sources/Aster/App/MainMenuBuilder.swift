@@ -1,12 +1,13 @@
 import AppKit
+import AsterCore
 
+/// Builds the standard macOS menu bar. Most commands use the responder chain,
+/// so they reach the focused pane or the owning workspace window.
 @MainActor
 enum MainMenuBuilder {
     static func build(appDelegate: AppDelegate) -> NSMenu {
         let mainMenu = NSMenu()
-        mainMenu.autoenablesItems = true
-
-        mainMenu.addItem(makeApplicationMenu(appDelegate: appDelegate))
+        mainMenu.addItem(makeAppMenu(appDelegate: appDelegate))
         mainMenu.addItem(makeFileMenu(appDelegate: appDelegate))
         mainMenu.addItem(makeEditMenu())
         mainMenu.addItem(makeViewMenu())
@@ -15,157 +16,169 @@ enum MainMenuBuilder {
         return mainMenu
     }
 
-    private static func item(
-        _ title: String,
-        _ action: Selector?,
-        key: String = "",
-        modifiers: NSEvent.ModifierFlags = [.command],
-        target: AnyObject? = nil
-    ) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        if !key.isEmpty {
-            item.keyEquivalentModifierMask = modifiers
-        }
-        item.target = target
-        return item
+    private static func item(_ title: String, _ action: Selector?, key: String = "", modifiers: NSEvent.ModifierFlags = [.command]) -> NSMenuItem {
+        let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        menuItem.keyEquivalentModifierMask = modifiers
+        return menuItem
     }
 
-    private static func makeApplicationMenu(appDelegate: AppDelegate) -> NSMenuItem {
-        let root = NSMenuItem()
+    private static func makeAppMenu(appDelegate: AppDelegate) -> NSMenuItem {
+        let appItem = NSMenuItem()
         let menu = NSMenu(title: "Aster")
 
-        menu.addItem(item("About Aster", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp))
+        menu.addItem(item("About Aster", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), key: ""))
         menu.addItem(.separator())
-        menu.addItem(item("Settings…", #selector(AppDelegate.showSettings(_:)), key: ",", target: appDelegate))
 
-        let servicesRoot = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        let settings = item("Settings…", #selector(AppDelegate.showSettings(_:)), key: ",")
+        settings.target = appDelegate
+        menu.addItem(settings)
+        menu.addItem(.separator())
+
+        let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
         let servicesMenu = NSMenu(title: "Services")
-        servicesRoot.submenu = servicesMenu
-        menu.addItem(servicesRoot)
+        servicesItem.submenu = servicesMenu
         NSApp.servicesMenu = servicesMenu
-
+        menu.addItem(servicesItem)
         menu.addItem(.separator())
-        menu.addItem(item("Hide Aster", #selector(NSApplication.hide(_:)), key: "h", target: NSApp))
-        menu.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), key: "h", modifiers: [.command, .option], target: NSApp))
-        menu.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:)), target: NSApp))
-        menu.addItem(.separator())
-        menu.addItem(item("Quit Aster", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
 
-        root.submenu = menu
-        return root
+        menu.addItem(item("Hide Aster", #selector(NSApplication.hide(_:)), key: "h"))
+        menu.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), key: "h", modifiers: [.command, .option]))
+        menu.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:)), key: ""))
+        menu.addItem(.separator())
+        menu.addItem(item("Quit Aster", #selector(NSApplication.terminate(_:)), key: "q"))
+
+        appItem.submenu = menu
+        return appItem
     }
 
     private static func makeFileMenu(appDelegate: AppDelegate) -> NSMenuItem {
-        let root = NSMenuItem()
+        let fileItem = NSMenuItem()
         let menu = NSMenu(title: "File")
 
-        menu.addItem(item("New Window", #selector(AppDelegate.newWindow(_:)), key: "n", target: appDelegate))
-        menu.addItem(item("New Tab", #selector(AppDelegate.newTab(_:)), key: "t", target: appDelegate))
+        let newWindow = item("New Window", #selector(AppDelegate.newWindow(_:)), key: "n")
+        newWindow.target = appDelegate
+        menu.addItem(newWindow)
+        let newTab = item("New Tab", #selector(AppDelegate.newTab(_:)), key: "t")
+        newTab.target = appDelegate
+        menu.addItem(newTab)
+        menu.addItem(item("New Folder", #selector(WorkspaceWindowController.newFolder(_:)), key: "n", modifiers: [.command, .shift]))
         menu.addItem(.separator())
 
         menu.addItem(item("Open", #selector(WorkspaceWindowController.openSelection(_:)), key: "o"))
         menu.addItem(item("Quick Look", #selector(WorkspaceWindowController.quickLookSelection(_:)), key: "y"))
         menu.addItem(.separator())
 
-        menu.addItem(item("New Folder", #selector(WorkspaceWindowController.newFolder(_:)), key: "n", modifiers: [.command, .shift]))
-        menu.addItem(item("Rename…", #selector(WorkspaceWindowController.renameSelection(_:))))
+        menu.addItem(item("Rename", #selector(WorkspaceWindowController.renameSelection(_:)), key: ""))
         menu.addItem(item("Duplicate", #selector(WorkspaceWindowController.duplicateSelection(_:)), key: "d"))
-        menu.addItem(item("Get Info", #selector(WorkspaceWindowController.getInfo(_:)), key: "i"))
-        menu.addItem(item("Copy Path", #selector(WorkspaceWindowController.copySelectedPaths(_:))))
-        menu.addItem(item("Copy Windows Path", #selector(WorkspaceWindowController.copyWindowsPath(_:))))
+        menu.addItem(item("Compress", #selector(WorkspaceWindowController.compressSelection(_:)), key: ""))
         menu.addItem(.separator())
 
-        menu.addItem(item("Move to Trash", #selector(WorkspaceWindowController.moveSelectionToTrash(_:)), key: "\u{8}", modifiers: [.command]))
+        menu.addItem(item("Move to Trash", #selector(WorkspaceWindowController.moveSelectionToTrash(_:)), key: "\u{8}"))
+        menu.addItem(item("Delete Immediately…", #selector(WorkspaceWindowController.deleteSelectionImmediately(_:)), key: "\u{8}", modifiers: [.command, .option]))
         menu.addItem(.separator())
 
-        menu.addItem(item("Copy to Other Pane", #selector(WorkspaceWindowController.copyToOtherPane(_:)), key: "c", modifiers: [.control, .option]))
-        menu.addItem(item("Move to Other Pane", #selector(WorkspaceWindowController.moveToOtherPane(_:)), key: "m", modifiers: [.control, .option]))
+        menu.addItem(item("Get Info", #selector(WorkspaceWindowController.getInfoSelection(_:)), key: "i"))
+        menu.addItem(item("Reveal in Finder", #selector(WorkspaceWindowController.revealSelectionInFinder(_:)), key: "r", modifiers: [.command, .shift]))
+        menu.addItem(item("Copy Path", #selector(WorkspaceWindowController.copySelectionPath(_:)), key: "c", modifiers: [.command, .option]))
         menu.addItem(.separator())
+        menu.addItem(item("Close Window", #selector(NSWindow.performClose(_:)), key: "w"))
 
-        menu.addItem(item("Add to Sidebar", #selector(WorkspaceWindowController.addCurrentFolderToSidebar(_:))))
-        menu.addItem(.separator())
-        menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), key: "w"))
-
-        root.submenu = menu
-        return root
+        fileItem.submenu = menu
+        return fileItem
     }
 
     private static func makeEditMenu() -> NSMenuItem {
-        let root = NSMenuItem()
+        let editItem = NSMenuItem()
         let menu = NSMenu(title: "Edit")
 
-        menu.addItem(item("Undo", Selector(("undo:")), key: "z"))
-        menu.addItem(item("Redo", Selector(("redo:")), key: "z", modifiers: [.command, .shift]))
+        menu.addItem(item("Undo", #selector(WorkspaceWindowController.undoAction(_:)), key: "z"))
         menu.addItem(.separator())
-        menu.addItem(item("Cut", Selector(("cut:")), key: "x"))
+        menu.addItem(item("Cut", #selector(WorkspaceWindowController.cut(_:)), key: "x"))
         menu.addItem(item("Copy", #selector(WorkspaceWindowController.copy(_:)), key: "c"))
         menu.addItem(item("Paste", #selector(WorkspaceWindowController.paste(_:)), key: "v"))
-        menu.addItem(item("Move Items Here", #selector(WorkspaceWindowController.moveItemsHere(_:)), key: "v", modifiers: [.command, .option]))
-        menu.addItem(item("Select All", #selector(WorkspaceWindowController.selectAll(_:)), key: "a"))
+        menu.addItem(item("Move Items Here", #selector(WorkspaceWindowController.pasteMoveSelection(_:)), key: "v", modifiers: [.command, .option]))
         menu.addItem(.separator())
-        menu.addItem(item("Find…", #selector(WorkspaceWindowController.focusSearch(_:)), key: "f"))
+        menu.addItem(item("Select All", #selector(NSText.selectAll(_:)), key: "a"))
+        menu.addItem(.separator())
+        menu.addItem(item("Find", #selector(WorkspaceWindowController.focusSearch(_:)), key: "f"))
 
-        root.submenu = menu
-        return root
+        editItem.submenu = menu
+        return editItem
     }
 
     private static func makeViewMenu() -> NSMenuItem {
-        let root = NSMenuItem()
+        let viewItem = NSMenuItem()
         let menu = NSMenu(title: "View")
 
-        menu.addItem(item("as Icons", #selector(WorkspaceWindowController.showAsIcons(_:)), key: "1"))
-        menu.addItem(item("as List", #selector(WorkspaceWindowController.showAsList(_:)), key: "2"))
+        menu.addItem(item("as Icons", #selector(WorkspaceWindowController.viewAsIcons(_:)), key: "1"))
+        menu.addItem(item("as List", #selector(WorkspaceWindowController.viewAsList(_:)), key: "2"))
+        menu.addItem(item("as Columns", #selector(WorkspaceWindowController.viewAsColumns(_:)), key: "3"))
+        menu.addItem(item("as Gallery", #selector(WorkspaceWindowController.viewAsGallery(_:)), key: "4"))
         menu.addItem(.separator())
-        menu.addItem(item("Toggle Split", #selector(WorkspaceWindowController.toggleSplit(_:)), key: "\\"))
-        menu.addItem(item("Switch Active Pane", #selector(WorkspaceWindowController.switchPane(_:)), key: "\\", modifiers: [.command, .shift]))
-        menu.addItem(item("Hide Sidebar", #selector(WorkspaceWindowController.toggleSidebar(_:)), key: "s", modifiers: [.command, .option]))
-        menu.addItem(.separator())
-        menu.addItem(item("Refresh", #selector(WorkspaceWindowController.refresh(_:)), key: "r"))
-        menu.addItem(item("Show Hidden Files", #selector(WorkspaceWindowController.toggleHiddenFiles(_:))))
-        menu.addItem(item("Windows-Style Paths", #selector(WorkspaceWindowController.togglePathStyle(_:)), key: "p", modifiers: [.command, .option]))
-        menu.addItem(.separator())
-        menu.addItem(item("Transfers", #selector(WorkspaceWindowController.showTransfers(_:)), key: "0"))
 
-        root.submenu = menu
-        return root
+        let sortItem = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
+        let sortMenu = NSMenu(title: "Sort By")
+        for field in SortField.allCases {
+            let fieldItem = NSMenuItem(title: field.title, action: #selector(WorkspaceWindowController.sortFieldChosen(_:)), keyEquivalent: "")
+            fieldItem.representedObject = field.rawValue
+            sortMenu.addItem(fieldItem)
+        }
+        sortMenu.addItem(.separator())
+        sortMenu.addItem(item("Ascending", #selector(WorkspaceWindowController.sortAscendingChosen(_:)), key: ""))
+        sortMenu.addItem(item("Descending", #selector(WorkspaceWindowController.sortDescendingChosen(_:)), key: ""))
+        sortMenu.addItem(.separator())
+        sortMenu.addItem(item("Folders on Top", #selector(WorkspaceWindowController.sortFoldersFirstToggled(_:)), key: ""))
+        sortMenu.addItem(.separator())
+        sortMenu.addItem(item("Use Sort as Default for New Folders", #selector(WorkspaceWindowController.sortUseAsDefaultChosen(_:)), key: ""))
+        sortItem.submenu = sortMenu
+        menu.addItem(sortItem)
+
+        menu.addItem(item("Show View Options…", #selector(WorkspaceWindowController.showViewOptions(_:)), key: "j"))
+        menu.addItem(.separator())
+
+        menu.addItem(item("Show Sidebar", #selector(WorkspaceWindowController.toggleSidebar(_:)), key: "s", modifiers: [.command, .option]))
+        menu.addItem(item("Show Preview Pane", #selector(WorkspaceWindowController.togglePreviewPane(_:)), key: "p", modifiers: [.command, .option]))
+        menu.addItem(item("Show Hidden Files", #selector(WorkspaceWindowController.toggleHiddenFiles(_:)), key: ".", modifiers: [.command, .shift]))
+        menu.addItem(.separator())
+        menu.addItem(item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), key: "f", modifiers: [.command, .control]))
+
+        viewItem.submenu = menu
+        return viewItem
     }
 
     private static func makeGoMenu() -> NSMenuItem {
-        let root = NSMenuItem()
+        let goItem = NSMenuItem()
         let menu = NSMenu(title: "Go")
 
         menu.addItem(item("Back", #selector(WorkspaceWindowController.goBack(_:)), key: "["))
         menu.addItem(item("Forward", #selector(WorkspaceWindowController.goForward(_:)), key: "]"))
-        menu.addItem(item("Enclosing Folder", #selector(WorkspaceWindowController.goUp(_:)), key: "\u{F700}"))
-        menu.addItem(.separator())
-        menu.addItem(item("Home", #selector(WorkspaceWindowController.goHome(_:)), key: "h", modifiers: [.command, .shift]))
-        menu.addItem(item("Desktop", #selector(WorkspaceWindowController.goDesktop(_:)), key: "d", modifiers: [.command, .shift]))
-        menu.addItem(item("Documents", #selector(WorkspaceWindowController.goDocuments(_:)), key: "o", modifiers: [.command, .shift]))
-        menu.addItem(item("Downloads", #selector(WorkspaceWindowController.goDownloads(_:)), key: "l", modifiers: [.command, .option]))
-        menu.addItem(item("Applications", #selector(WorkspaceWindowController.goApplications(_:)), key: "a", modifiers: [.command, .shift]))
+        menu.addItem(item("Enclosing Folder", #selector(WorkspaceWindowController.goEnclosingFolder(_:)), key: "\u{F700}"))
         menu.addItem(.separator())
         menu.addItem(item("Go to Folder…", #selector(WorkspaceWindowController.goToFolder(_:)), key: "g", modifiers: [.command, .shift]))
+        menu.addItem(item("Edit Path", #selector(WorkspaceWindowController.focusPathBar(_:)), key: "l"))
+        menu.addItem(.separator())
+        menu.addItem(item("Home", #selector(WorkspaceWindowController.goHomeFolder(_:)), key: "h", modifiers: [.command, .shift]))
+        menu.addItem(item("Documents", #selector(WorkspaceWindowController.goDocumentsFolder(_:)), key: "o", modifiers: [.command, .shift]))
+        menu.addItem(item("Downloads", #selector(WorkspaceWindowController.goDownloadsFolder(_:)), key: "l", modifiers: [.command, .option]))
+        menu.addItem(item("Applications", #selector(WorkspaceWindowController.goApplicationsFolder(_:)), key: "a", modifiers: [.command, .shift]))
 
-        root.submenu = menu
-        return root
+        goItem.submenu = menu
+        return goItem
     }
 
     private static func makeWindowMenu() -> NSMenuItem {
-        let root = NSMenuItem()
+        let windowItem = NSMenuItem()
         let menu = NSMenu(title: "Window")
 
         menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), key: "m"))
-        menu.addItem(item("Zoom", #selector(NSWindow.performZoom(_:))))
+        menu.addItem(item("Zoom", #selector(NSWindow.performZoom(_:)), key: ""))
         menu.addItem(.separator())
-        menu.addItem(item("Show Previous Tab", #selector(NSWindow.selectPreviousTab(_:)), key: "[", modifiers: [.command, .shift]))
-        menu.addItem(item("Show Next Tab", #selector(NSWindow.selectNextTab(_:)), key: "]", modifiers: [.command, .shift]))
-        menu.addItem(item("Move Tab to New Window", #selector(NSWindow.moveTabToNewWindow(_:))))
-        menu.addItem(item("Merge All Windows", #selector(NSWindow.mergeAllWindows(_:))))
+        menu.addItem(item("Transfers", #selector(WorkspaceWindowController.showTransfers(_:)), key: ""))
         menu.addItem(.separator())
-        menu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), target: NSApp))
-        NSApp.windowsMenu = menu
+        menu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), key: ""))
 
-        root.submenu = menu
-        return root
+        windowItem.submenu = menu
+        NSApp.windowsMenu = menu
+        return windowItem
     }
 }

@@ -31,6 +31,7 @@ struct TransferJob: Identifiable, Equatable {
     var state: TransferJobState
     var progress: TransferProgress
     var completedURLs: [URL] = []
+    var completedPairs: [TransferCompletion] = []
     var completedCount: Int = 0
     var skippedCount: Int = 0
     var failureCount: Int = 0
@@ -70,6 +71,10 @@ final class TransferCenter: ObservableObject {
 
     /// Supplies the window used for conflict sheets.
     var windowProvider: (() -> NSWindow?)?
+
+    /// Called on the main actor after a job finishes, including failures and
+    /// cancellation, so callers can register undo or refresh views.
+    var onJobFinished: ((TransferJob) -> Void)?
 
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var conflictTail: Task<ConflictResolution, Never>?
@@ -192,6 +197,7 @@ final class TransferCenter: ObservableObject {
         var finishedJob: TransferJob?
         updateJob(id) { job in
             job.completedURLs = summary.completed
+            job.completedPairs = summary.completedPairs
             job.completedCount = summary.completed.count
             job.skippedCount = summary.skipped.count
             job.failureCount = summary.failures.count
@@ -224,6 +230,7 @@ final class TransferCenter: ObservableObject {
 
         if let finishedJob {
             pruneHistory()
+            onJobFinished?(finishedJob)
             NotificationCenter.default.post(
                 name: .asterTransferDidFinish,
                 object: nil,

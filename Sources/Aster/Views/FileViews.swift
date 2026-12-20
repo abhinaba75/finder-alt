@@ -1,115 +1,289 @@
 import AppKit
-import QuartzCore
 import AsterCore
 
-/// A plain view that makes its pane active on a click in an empty area.
-@MainActor
+/// Finder-style tag colours for the standard tags. Custom tags use graphite.
+enum TagPalette {
+    static let standardTags: [(name: String, color: NSColor)] = [
+        ("Red", .systemRed),
+        ("Orange", .systemOrange),
+        ("Yellow", .systemYellow),
+        ("Green", .systemGreen),
+        ("Blue", .systemBlue),
+        ("Purple", .systemPurple),
+        ("Gray", .systemGray)
+    ]
+
+    static func color(for rawTag: String) -> NSColor {
+        let tag = rawTag.components(separatedBy: "\n").first ?? rawTag
+        switch tag.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "red": return .systemRed
+        case "orange": return .systemOrange
+        case "yellow": return .systemYellow
+        case "green": return .systemGreen
+        case "blue": return .systemBlue
+        case "purple": return .systemPurple
+        case "gray", "grey": return .systemGray
+        default: return .tertiaryLabelColor
+        }
+    }
+
+    static func cleanName(_ rawTag: String) -> String {
+        rawTag.components(separatedBy: "\n").first ?? rawTag
+    }
+}
+
+final class TagDotsView: NSView {
+    var tags: [String] = [] {
+        didSet {
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let count = min(tags.count, 5)
+        guard count > 0 else { return NSSize(width: 0, height: 12) }
+        return NSSize(width: CGFloat(count) * 11 - 3, height: 12)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let diameter: CGFloat = 8
+        let spacing: CGFloat = 3
+        for (index, tag) in tags.prefix(5).enumerated() {
+            let rect = NSRect(x: CGFloat(index) * (diameter + spacing), y: (bounds.height - diameter) / 2, width: diameter, height: diameter)
+            TagPalette.color(for: tag).setFill()
+            NSBezierPath(ovalIn: rect).fill()
+        }
+    }
+}
+
+/// Root view of a pane. It registers for file URL drops and forwards the
+/// AppKit dragging destination calls to the pane controller.
 final class PaneRootView: NSView {
-    var onActivate: (() -> Void)?
+    var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDropPerform: ((NSDraggingInfo) -> Bool)?
+    var onDropExit: (() -> Void)?
+    var onMouseDown: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
 
     override func mouseDown(with event: NSEvent) {
-        onActivate?()
+        onMouseDown?()
         super.mouseDown(with: event)
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropEnter?(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDropUpdate?(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDropExit?()
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDropExit?()
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        true
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDropPerform?(sender) ?? false
     }
 }
 
-@MainActor
-final class ActivatingVisualEffectView: NSVisualEffectView {
-    var onActivate: (() -> Void)?
-
-    override func mouseDown(with event: NSEvent) {
-        onActivate?()
-        super.mouseDown(with: event)
-    }
-}
-
-@MainActor
+/// Table view used for list view. Delete, Return, Space and Escape are routed
+/// to the owning controller so the standard responder actions still work.
 final class PaneTableView: NSTableView {
-    var onActivate: (() -> Void)?
-    var onSpace: (() -> Void)?
-    var onReturn: (() -> Void)?
-    var onContextClick: (() -> Void)?
+    var onDeleteKey: (() -> Void)?
+    var onRenameKey: (() -> Void)?
+    var onQuickLookKey: (() -> Void)?
+    var onEscapeKey: (() -> Void)?
+    var onMouseDown: (() -> Void)?
+    var onMenu: ((NSEvent) -> NSMenu?)?
 
     override func mouseDown(with event: NSEvent) {
-        onActivate?()
+        onMouseDown?()
         super.mouseDown(with: event)
-    }
-
-    override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if modifiers.isEmpty, event.keyCode == 49 {
-            onSpace?()
-            return
-        }
-        if modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76 {
-            onReturn?()
-            return
-        }
-        super.keyDown(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        let point = convert(event.locationInWindow, from: nil)
-        let clicked = row(at: point)
-        if clicked >= 0, !selectedRowIndexes.contains(clicked) {
-            selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false)
+        onMenu?(event) ?? super.menu(for: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
+        if modifiers.isEmpty {
+            switch event.keyCode {
+            case 51, 117:
+                onDeleteKey?()
+                return
+            case 36, 76:
+                onRenameKey?()
+                return
+            case 49:
+                onQuickLookKey?()
+                return
+            case 53:
+                onEscapeKey?()
+                return
+            default:
+                break
+            }
         }
-        onActivate?()
-        onContextClick?()
-        return menu
+        super.keyDown(with: event)
     }
 }
 
-@MainActor
+/// Icon view collection. Text and icon drags are supplied by the controller
+/// through the collection view data source methods.
 final class FileCollectionView: NSCollectionView {
-    var onActivate: (() -> Void)?
-    var onSpace: (() -> Void)?
-    var onReturn: (() -> Void)?
-    var onDoubleClickIndex: ((Int) -> Void)?
-    var onContextClick: (() -> Void)?
+    var items: [FileItem] = [] {
+        didSet { reloadData() }
+    }
+    var onDeleteKey: (() -> Void)?
+    var onRenameKey: (() -> Void)?
+    var onQuickLookKey: (() -> Void)?
+    var onMouseDown: (() -> Void)?
+    var onMenu: ((NSEvent) -> NSMenu?)?
+    var onDoubleClickAtIndexPath: ((IndexPath) -> Void)?
 
     override func mouseDown(with event: NSEvent) {
-        onActivate?()
-        super.mouseDown(with: event)
+        onMouseDown?()
         if event.clickCount == 2 {
             let point = convert(event.locationInWindow, from: nil)
             if let indexPath = indexPathForItem(at: point) {
-                onDoubleClickIndex?(indexPath.item)
+                onDoubleClickAtIndexPath?(indexPath)
+                return
             }
         }
-    }
-
-    override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if modifiers.isEmpty, event.keyCode == 49 {
-            onSpace?()
-            return
-        }
-        if modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76 {
-            onReturn?()
-            return
-        }
-        super.keyDown(with: event)
+        super.mouseDown(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        let point = convert(event.locationInWindow, from: nil)
-        if let indexPath = indexPathForItem(at: point), !selectionIndexPaths.contains(indexPath) {
-            selectionIndexPaths = [indexPath]
+        onMenu?(event) ?? super.menu(for: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
+        if modifiers.isEmpty {
+            switch event.keyCode {
+            case 51, 117:
+                onDeleteKey?()
+                return
+            case 36, 76:
+                onRenameKey?()
+                return
+            case 49:
+                onQuickLookKey?()
+                return
+            default:
+                break
+            }
         }
-        onActivate?()
-        onContextClick?()
-        return menu
+        super.keyDown(with: event)
     }
 }
 
-/// Name column cell with an icon and a single line of text.
-@MainActor
-final class NameCellView: NSTableCellView {
-    static let identifier = NSUserInterfaceItemIdentifier("Aster.NameCell")
+final class FileCollectionViewItem: NSCollectionViewItem {
+    static let identifier = NSUserInterfaceItemIdentifier("FileCollectionViewItem")
 
-    let icon = NSImageView()
-    let title = NSTextField(labelWithString: "")
+    private let iconView = NSImageView()
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let tagDots = TagDotsView()
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 112, height: 112))
+        root.wantsLayer = true
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.imageAlignment = .alignCenter
+
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.alignment = .center
+        nameLabel.font = .systemFont(ofSize: 12)
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.maximumNumberOfLines = 2
+        nameLabel.cell?.wraps = true
+        nameLabel.cell?.isScrollable = false
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        tagDots.translatesAutoresizingMaskIntoConstraints = false
+
+        root.addSubview(iconView)
+        root.addSubview(nameLabel)
+        root.addSubview(tagDots)
+
+        NSLayoutConstraint.activate([
+            iconView.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
+            iconView.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 64),
+            iconView.heightAnchor.constraint(equalToConstant: 64),
+            nameLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 5),
+            nameLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
+            nameLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
+            tagDots.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 3),
+            tagDots.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            tagDots.heightAnchor.constraint(equalToConstant: 12)
+        ])
+        view = root
+    }
+
+    func configure(item: FileItem, icon: NSImage, tags: [String]) {
+        iconView.image = icon
+        nameLabel.stringValue = item.name
+        tagDots.tags = tags
+        nameLabel.toolTip = item.name
+        view.toolTip = item.name
+        view.setAccessibilityLabel(item.name)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        iconView.image = nil
+        nameLabel.stringValue = ""
+        tagDots.tags = []
+    }
+
+    override var isSelected: Bool {
+        didSet { updateSelectionAppearance() }
+    }
+
+    override var highlightState: NSCollectionViewItem.HighlightState {
+        didSet { updateSelectionAppearance() }
+    }
+
+    private func updateSelectionAppearance() {
+        guard isViewLoaded else { return }
+        let selected = isSelected || highlightState == .forSelection
+        nameLabel.textColor = selected ? .white : .labelColor
+        view.layer?.backgroundColor = selected ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor
+        view.layer?.cornerRadius = 8
+    }
+}
+
+final class NameCellView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("NameCellView")
+
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private let dots = TagDotsView()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -117,267 +291,170 @@ final class NameCellView: NSTableCellView {
 
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.imageAlignment = .alignCenter
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
-        addSubview(icon)
 
-        title.translatesAutoresizingMaskIntoConstraints = false
-        title.lineBreakMode = .byTruncatingMiddle
-        title.usesSingleLineMode = true
-        title.maximumNumberOfLines = 1
-        title.font = .systemFont(ofSize: 13)
-        title.textColor = .labelColor
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        title.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        addSubview(title)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.lineBreakMode = .byTruncatingMiddle
+        label.drawsBackground = false
+        label.isBordered = false
+        label.isEditable = false
+        label.isSelectable = false
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        dots.translatesAutoresizingMaskIntoConstraints = false
+        dots.setContentCompressionResistancePriority(.required, for: .horizontal)
+        dots.setContentHuggingPriority(.required, for: .horizontal)
+
+        addSubview(icon)
+        addSubview(label)
+        addSubview(dots)
+        self.imageView = icon
+        self.textField = label
 
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            icon.heightAnchor.constraint(equalToConstant: 18),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-            title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            title.centerYAnchor.constraint(equalTo: centerYAnchor)
+            icon.widthAnchor.constraint(equalToConstant: 20),
+            icon.heightAnchor.constraint(equalToConstant: 20),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            dots.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            dots.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: dots.leadingAnchor, constant: -6)
         ])
-
-        imageView = icon
-        textField = title
     }
 
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        fatalError("init(coder:) not used")
     }
 
-    func configure(item: FileItem, iconImage: NSImage) {
-        icon.image = iconImage
-        title.stringValue = item.name
-        title.isEditable = false
-        title.isSelectable = false
-        title.isBordered = false
-        title.drawsBackground = false
-        title.delegate = nil
-        title.textColor = .labelColor
-        title.toolTip = item.url.path
-        icon.setAccessibilityElement(false)
-        title.setAccessibilityLabel(item.name)
-    }
-
-    func beginEditing() {
-        title.isEditable = true
-        title.isSelectable = true
-        title.isBordered = false
-        title.drawsBackground = true
-        title.backgroundColor = .textBackgroundColor
-        title.textColor = .textColor
-        title.focusRingType = .default
-    }
-
-    func endEditing() {
-        title.isEditable = false
-        title.isSelectable = false
-        title.drawsBackground = false
-        title.focusRingType = .none
-        title.delegate = nil
+    func configure(item: FileItem, icon image: NSImage, tags: [String]) {
+        icon.image = image
+        label.stringValue = item.name
+        label.toolTip = item.name
+        dots.tags = tags
+        dots.isHidden = tags.isEmpty
     }
 }
 
-/// A compact cell for date, size and kind columns.
-@MainActor
 final class TextCellView: NSTableCellView {
-    static let identifier = NSUserInterfaceItemIdentifier("Aster.TextCell")
-    let label = NSTextField(labelWithString: "")
+    static let identifier = NSUserInterfaceItemIdentifier("TextCellView")
+    private let label = NSTextField(labelWithString: "")
 
-    init(alignment: NSTextAlignment) {
-        super.init(frame: .zero)
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
         identifier = Self.identifier
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.alignment = alignment
         label.lineBreakMode = .byTruncatingMiddle
-        label.usesSingleLineMode = true
-        label.maximumNumberOfLines = 1
-        label.font = .systemFont(ofSize: 12)
         label.textColor = .secondaryLabelColor
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.font = .systemFont(ofSize: 12)
         addSubview(label)
+        textField = label
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             label.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
-        textField = label
     }
 
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        fatalError("init(coder:) not used")
     }
 
-    func configure(_ text: String) {
+    func configure(text: String, alignment: NSTextAlignment = .left, tint: NSColor = .secondaryLabelColor) {
         label.stringValue = text
-        label.textColor = .secondaryLabelColor
+        label.alignment = alignment
+        label.textColor = tint
     }
 }
 
-@MainActor
-final class SidebarCellView: NSTableCellView {
-    static let identifier = NSUserInterfaceItemIdentifier("Aster.SidebarCell")
-    let icon = NSImageView()
-    let title = NSTextField(labelWithString: "")
+final class TagsCellView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("TagsCellView")
+    private let dots = TagDotsView()
+    private let label = NSTextField(labelWithString: "")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         identifier = Self.identifier
-
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.imageScaling = .scaleProportionallyDown
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        addSubview(icon)
-
-        title.translatesAutoresizingMaskIntoConstraints = false
-        title.lineBreakMode = .byTruncatingTail
-        title.usesSingleLineMode = true
-        title.maximumNumberOfLines = 1
-        title.font = .systemFont(ofSize: 13)
-        title.textColor = .labelColor
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        addSubview(title)
-
-        NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 16),
-            icon.heightAnchor.constraint(equalToConstant: 16),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-            title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            title.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
-        imageView = icon
-        textField = title
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func configure(title text: String, symbolName: String, toolTip: String) {
-        title.stringValue = text
-        title.toolTip = toolTip
-        icon.image = SystemSymbol.image(symbolName, accessibilityDescription: nil, pointSize: 13)
-    }
-}
-
-@MainActor
-final class SidebarSectionCellView: NSTableCellView {
-    static let identifier = NSUserInterfaceItemIdentifier("Aster.SidebarSection")
-    let title = NSTextField(labelWithString: "")
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        identifier = Self.identifier
-        title.translatesAutoresizingMaskIntoConstraints = false
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
-        title.textColor = .secondaryLabelColor
-        title.usesSingleLineMode = true
-        addSubview(title)
-        NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            title.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)
-        ])
-        textField = title
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-}
-
-/// One grid item: a large thumbnail above a two-line name.
-@MainActor
-final class FileCollectionViewItem: NSCollectionViewItem {
-    static let identifier = NSUserInterfaceItemIdentifier("Aster.FileGridItem")
-
-    private var representedID: String?
-    private var thumbnailTask: Task<Void, Never>?
-
-    override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 112, height: 132))
-        root.wantsLayer = true
-        root.layer?.cornerRadius = 8
-
-        let thumb = NSImageView()
-        thumb.translatesAutoresizingMaskIntoConstraints = false
-        thumb.imageScaling = .scaleProportionallyUpOrDown
-        thumb.imageAlignment = .alignCenter
-        root.addSubview(thumb)
-
-        let label = NSTextField(labelWithString: "")
+        dots.translatesAutoresizingMaskIntoConstraints = false
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.alignment = .center
-        label.font = .systemFont(ofSize: 12)
-        label.textColor = .labelColor
+        label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
-        label.maximumNumberOfLines = 2
-        label.cell?.wraps = true
-        label.cell?.isScrollable = false
-        label.isSelectable = false
-        label.isEditable = false
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        root.addSubview(label)
-
+        addSubview(dots)
+        addSubview(label)
         NSLayoutConstraint.activate([
-            thumb.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
-            thumb.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            thumb.widthAnchor.constraint(equalToConstant: 84),
-            thumb.heightAnchor.constraint(equalToConstant: 84),
-            label.topAnchor.constraint(equalTo: thumb.bottomAnchor, constant: 6),
-            label.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4)
+            dots.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            dots.centerYAnchor.constraint(equalTo: centerYAnchor),
+            dots.widthAnchor.constraint(lessThanOrEqualToConstant: 55),
+            dots.heightAnchor.constraint(equalToConstant: 12),
+            label.leadingAnchor.constraint(equalTo: dots.trailingAnchor, constant: 6),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
+    }
 
-        view = root
-        imageView = thumb
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not used")
+    }
+
+    func configure(tags: [String]) {
+        dots.tags = tags
+        dots.isHidden = tags.isEmpty
+        let names = tags.map { TagPalette.cleanName($0) }.joined(separator: ", ")
+        label.stringValue = names
+        label.isHidden = names.isEmpty
+    }
+}
+
+/// Sidebar outline row: SF Symbol or file icon, title and optional tag colour.
+final class SidebarCellView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("SidebarCellView")
+
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        identifier = Self.identifier
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(icon)
+        addSubview(label)
+        imageView = icon
         textField = label
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.heightAnchor.constraint(equalToConstant: 18),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 7),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
     }
 
-    override var isSelected: Bool {
-        didSet { updateSelectionAppearance() }
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not used")
     }
 
-    private func updateSelectionAppearance() {
-        view.layer?.backgroundColor = isSelected
-            ? NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
-            : NSColor.clear.cgColor
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        thumbnailTask?.cancel()
-        thumbnailTask = nil
-        representedID = nil
-        imageView?.image = nil
-        textField?.stringValue = ""
-    }
-
-    func configure(item: FileItem, thumbnailService: ThumbnailService) {
-        thumbnailTask?.cancel()
-        representedID = item.id
-
-        let label = textField
-        label?.stringValue = item.name
-        label?.toolTip = item.url.path
-        label?.setAccessibilityLabel(item.name)
-        view.toolTip = item.url.path
-        imageView?.image = SystemSymbol.icon(for: item, size: 64)
-        updateSelectionAppearance()
-
-        guard !item.isDirectory, !item.isSymbolicLink else { return }
-        let expectedID = item.id
-        thumbnailTask = Task { @MainActor [weak self] in
-            let preview = await thumbnailService.thumbnail(for: item, size: CGSize(width: 84, height: 84))
-            guard let self, !Task.isCancelled, self.representedID == expectedID, let preview else { return }
-            self.imageView?.image = preview
+    func configure(title: String, symbolName: String?, image: NSImage? = nil, tagColor: NSColor? = nil) {
+        label.stringValue = title
+        if let tagColor {
+            let configuration = NSImage.SymbolConfiguration(pointSize: 10, weight: .regular)
+            icon.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: title)?.withSymbolConfiguration(configuration)
+            icon.contentTintColor = tagColor
+        } else if let image {
+            icon.image = image
+            icon.contentTintColor = nil
+        } else if let symbolName {
+            let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+            icon.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?.withSymbolConfiguration(configuration)
+            icon.contentTintColor = .controlAccentColor
+        } else {
+            icon.image = nil
         }
+        toolTip = title
     }
 }
