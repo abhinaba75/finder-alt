@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 import AsterCore
 
+private var auditExceptionDirectory: URL?
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var coordinator: AppCoordinator?
@@ -26,14 +28,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let next = CommandLine.arguments.indices.contains(index + 1) ? CommandLine.arguments[index + 1] : nil
             let directory = next ?? NSTemporaryDirectory() + "/aster-ui-audit"
             let auditDirectory = URL(fileURLWithPath: directory, isDirectory: true)
+            auditExceptionDirectory = auditDirectory
             NSSetUncaughtExceptionHandler { exception in
                 let text = "\(exception.name.rawValue): \(exception.reason ?? "")\n\(exception.callStackSymbols.joined(separator: "\n"))\n"
                 NSLog("AsterUIAudit exception: %@", text)
-                try? text.write(
-                    to: auditDirectory.appendingPathComponent("audit-exception.log"),
-                    atomically: true,
-                    encoding: .utf8
-                )
+                if let target = auditExceptionDirectory?.appendingPathComponent("audit-exception.log") {
+                    try? text.write(to: target, atomically: true, encoding: .utf8)
+                }
             }
             let runner = UIAuditRunner(
                 coordinator: coordinator,
