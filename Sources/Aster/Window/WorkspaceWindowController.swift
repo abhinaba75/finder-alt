@@ -13,6 +13,18 @@ private extension NSToolbarItem.Identifier {
     static let asterSearch = NSToolbarItem.Identifier("Aster.Search")
 }
 
+/// Workspace window. In `--ui-audit` mode AppKit's screen constraint is
+/// bypassed so CI can lay out and capture 1280 and 1600 point windows on a
+/// smaller runner display.
+final class AsterWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        if CommandLine.arguments.contains("--ui-audit") {
+            return frameRect
+        }
+        return super.constrainFrameRect(frameRect, to: screen)
+    }
+}
+
 @MainActor
 final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, NSMenuItemValidation, NSSearchFieldDelegate {
     let workspace: WorkspaceViewController
@@ -35,7 +47,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         self.coordinator = coordinator
         self.workspace = WorkspaceViewController(initialURL: initialURL, context: coordinator.context)
 
-        let window = NSWindow(
+        let window = AsterWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1240, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -93,7 +105,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     /// is room. The panes split whatever width is available.
     private func fitWindowToScreen(_ window: NSWindow) {
         let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first
-        guard let visible = screen?.visibleFrame else { return }
+        guard         let visible = screen?.visibleFrame else { return }
         let width = min(1280, max(390, visible.width - 16))
         let height = min(800, max(480, visible.height - 8))
         let frame = NSRect(
@@ -150,6 +162,26 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         pathBar.onInvalidInput = { [weak self] message in
             self?.presentPathError(message)
         }
+    }
+
+    func auditToolbarInfo() -> (total: Int, visible: Int, customViewOverflow: Bool) {
+        guard let toolbar = window?.toolbar else { return (0, 0, false) }
+        let visible = toolbar.visibleItems ?? []
+        var overflow = false
+        if let window {
+            for item in visible {
+                guard let itemView = item.view else { continue }
+                let rect = itemView.convert(itemView.bounds, to: nil)
+                if !window.frame.insetBy(dx: -1, dy: -1).contains(rect) {
+                    overflow = true
+                }
+            }
+        }
+        return (toolbar.items.count, visible.count, overflow)
+    }
+
+    func auditPathBarView() -> PathBarView {
+        pathBar
     }
 
     private func presentPathError(_ message: String) {

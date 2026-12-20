@@ -678,3 +678,81 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 }
 
+extension SidebarViewController {
+    func auditRow(matching url: URL, trash: Bool = false) -> Int? {
+        let targetPath = url.standardizedFileURL.path
+        for row in 0..<outlineView.numberOfRows {
+            guard let node = outlineView.item(atRow: row) as? SidebarNode else { continue }
+            if trash {
+                if case .trash = node.kind { return row }
+            } else if let nodeURL = node.url, nodeURL.standardizedFileURL.path == targetPath {
+                return row
+            }
+        }
+        return nil
+    }
+
+    func auditRowCenterInWindow(_ row: Int) -> NSPoint? {
+        guard row >= 0, row < outlineView.numberOfRows else { return nil }
+        outlineView.scrollRowToVisible(row)
+        outlineView.layoutSubtreeIfNeeded()
+        let rect = outlineView.rect(ofRow: row)
+        return outlineView.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+    }
+
+    func auditHoverDrop(
+        onRow row: Int,
+        urls: [URL],
+        at windowPoint: NSPoint,
+        modifier: DropModifier = .none
+    ) -> DropDecision {
+        guard let node = outlineView.item(atRow: row) as? SidebarNode, let destination = dropDestination(for: node) else {
+            let decision = DropDecision.rejected("This sidebar item cannot receive drops")
+            if let window = outlineView.window {
+                _ = presentDropFeedback(decision, row: nil, at: windowPoint, window: window)
+            } else {
+                clearDropFeedback()
+            }
+            return decision
+        }
+        let decision = dropDecision(onRow: row, urls: urls, destination: destination, modifier: modifier)
+        if let window = outlineView.window {
+            _ = presentDropFeedback(decision, row: row, at: windowPoint, window: window)
+        } else if decision.isAllowed, !decision.operation.isEmpty {
+            outlineView.dropHighlightRow = row
+        } else {
+            outlineView.dropHighlightRow = nil
+        }
+        return decision
+    }
+
+    func auditPrepareDrop(onRow row: Int, urls: [URL], modifier: DropModifier = .none) -> Bool {
+        prepareDrop(onRow: row, urls: urls, modifier: modifier)
+    }
+
+    func auditPerformDrop(onRow row: Int, urls: [URL], modifier: DropModifier = .none) -> Bool {
+        performDrop(onRow: row, urls: urls, modifier: modifier)
+    }
+
+    func auditClearDropFeedback() {
+        clearDropFeedback()
+        dragFeedback.hide()
+    }
+
+    func auditHighlightedRow() -> Int? {
+        outlineView.dropHighlightRow
+    }
+
+    func auditRowCount() -> Int {
+        outlineView.numberOfRows
+    }
+
+    func auditRowTitle(_ row: Int) -> String? {
+        (outlineView.item(atRow: row) as? SidebarNode)?.title
+    }
+
+    func auditIsSidebarDropSource(_ row: Int) -> Bool {
+        guard let node = outlineView.item(atRow: row) as? SidebarNode else { return false }
+        return outlineView(self.outlineView, pasteboardWriterForItem: node) != nil
+    }
+}

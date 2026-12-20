@@ -2388,6 +2388,192 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 }
 
+// MARK: - Automation hooks
+
+extension FilePaneViewController {
+    func auditResolveModifier(sourceMask: NSDragOperation, override: DropModifier?) -> DropModifier {
+        if let override { return override }
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.option) { return .copy }
+        if flags.contains(.command) { return .move }
+        let hasCopy = sourceMask.contains(.copy)
+        let hasMove = sourceMask.contains(.move)
+        if hasCopy && !hasMove { return .copy }
+        if hasMove && !hasCopy { return .move }
+        return .none
+    }
+
+    func auditWindowPoint(forItemID id: FileItem.ID) -> NSPoint? {
+        guard let index = model.items.firstIndex(where: { $0.id == id }) else { return nil }
+        view.layoutSubtreeIfNeeded()
+        switch model.viewMode {
+        case .list:
+            listTable.scrollRowToVisible(index)
+            view.layoutSubtreeIfNeeded()
+            let rect = listTable.rect(ofRow: index)
+            guard rect.height > 0 else { return nil }
+            return listTable.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        case .icons:
+            let indexPath = IndexPath(item: index, section: 0)
+            iconCollection.scrollToItems(at: Set([indexPath]), scrollPosition: [])
+            iconCollection.layoutSubtreeIfNeeded()
+            guard let attributes = iconCollection.layoutAttributesForItem(at: indexPath) else { return nil }
+            return iconCollection.convert(NSPoint(x: attributes.frame.midX, y: attributes.frame.midY), to: nil)
+        case .columns:
+            return columnBrowser.windowPoint(forItemID: id)
+        case .gallery:
+            return galleryView.windowPoint(forItemID: id)
+        }
+    }
+
+    func auditHoverDrop(
+        urls: [URL],
+        at windowPoint: NSPoint,
+        sourceMask: NSDragOperation = [.copy, .move],
+        modifier: DropModifier? = nil
+    ) -> NSDragOperation {
+        paneHover(urls: urls, at: windowPoint, modifier: auditResolveModifier(sourceMask: sourceMask, override: modifier))
+    }
+
+    func auditPrepareDrop(
+        urls: [URL],
+        at windowPoint: NSPoint,
+        sourceMask: NSDragOperation = [.copy, .move],
+        modifier: DropModifier? = nil
+    ) -> Bool {
+        panePrepare(urls: urls, at: windowPoint, modifier: auditResolveModifier(sourceMask: sourceMask, override: modifier))
+    }
+
+    func auditPerformDrop(
+        urls: [URL],
+        at windowPoint: NSPoint,
+        sourceMask: NSDragOperation = [.copy, .move],
+        modifier: DropModifier? = nil
+    ) -> Bool {
+        panePerform(urls: urls, at: windowPoint, modifier: auditResolveModifier(sourceMask: sourceMask, override: modifier))
+    }
+
+    func auditExitDrop() {
+        clearPaneDropFeedback()
+    }
+
+    func auditDropDestinationView() -> NSView {
+        switch model.viewMode {
+        case .list: return listTable
+        case .icons: return iconCollection
+        case .columns: return columnBrowser
+        case .gallery: return galleryView
+        }
+    }
+
+    func auditDestinationAcceptsFileURLs() -> Bool {
+        rootView.registeredDraggedTypes.contains(.fileURL)
+            && auditDropDestinationView().registeredDraggedTypes.contains(.fileURL)
+    }
+
+    func auditSourceURLsForSelection() -> [URL] {
+        switch model.viewMode {
+        case .list:
+            return listTable.selectedRowIndexes.compactMap { row in
+                guard row >= 0, row < model.items.count else { return nil }
+                guard let writer = self.tableView(listTable, pasteboardWriterForRow: row) as? NSURL else { return nil }
+                return (writer as URL).standardizedFileURL
+            }
+        case .icons:
+            guard let pressedID = model.items.first(where: { model.selectedIDs.contains($0.id) })?.id else { return [] }
+            return iconDraggedItems(forPressedID: pressedID).map { $0.url.standardizedFileURL }
+        case .columns:
+            guard let firstID = model.items.first(where: { model.selectedIDs.contains($0.id) })?.id else { return [] }
+            return columnBrowser.finalColumnPasteboardURLs(forItemID: firstID)
+        case .gallery:
+            guard let firstID = model.items.first(where: { model.selectedIDs.contains($0.id) })?.id else { return [] }
+            return galleryView.dragURLs(forItemID: firstID)
+        }
+    }
+
+    func auditSetSelection(_ ids: Set<FileItem.ID>) {
+        model.selectedIDs = ids
+        syncSelectionToViews()
+    }
+
+    func auditDropOverlayHasFeedback() -> Bool {
+        !dropOverlay.isHidden && dropOverlay.feedback != nil
+    }
+
+    func auditDropOverlayHasCellHighlight() -> Bool {
+        dropOverlay.feedback?.highlightRect != nil
+    }
+
+    func auditDropOverlayHasInsertionLine() -> Bool {
+        dropOverlay.feedback?.insertionLineY != nil
+    }
+
+    func auditPaneBorderIsHighlighted() -> Bool {
+        (rootView.layer?.borderWidth ?? 0) >= 1.5
+    }
+
+    func auditClearIconDragState() {
+        iconDragStarted = false
+        iconDragActive = false
+        iconPressedItemID = nil
+        iconMouseDownPoint = nil
+        iconPendingCollapseID = nil
+    }
+
+    func auditTransferControlsVisible() -> Bool {
+        !transferIndicator.isHidden && !cancelTransferButton.isHidden
+    }
+
+    func auditCancelActiveTransfer() {
+        cancelActiveTransfer(nil)
+    }
+
+    func auditStatusText() -> String {
+        statusLabel.stringValue
+    }
+
+    func auditLayoutViolations() -> [String] {
+        var problems: [String] = []
+        if model.viewMode == .list {
+            fitListColumns()
+        }
+        let paneBounds = view.bounds
+        func check(_ v: NSView, _ name: String) {
+            guard !v.isHidden else { return }
+            let rect = v.convert(v.bounds, to: view)
+            if rect.minX < -1.5 || rect.minY < -1.5 || rect.maxX > paneBounds.maxX + 1.5 || rect.maxY > paneBounds.maxY + 1.5 {
+                problems.append("\(name) frame \(NSStringFromRect(rect)) exceeds pane \(NSStringFromRect(paneBounds))")
+            }
+        }
+        check(headerView, "header")
+        check(contentView, "content")
+        check(statusBar, "statusBar")
+        check(dropOverlay, "dropOverlay")
+        if model.viewMode == .list {
+            let columns = listTable.tableColumns
+            let total = columns.reduce(CGFloat(0)) { $0 + $1.width }
+            if total > listTable.bounds.width + 1.5 {
+                problems.append("list columns total \(Int(total)) exceeds table width \(Int(listTable.bounds.width))")
+            }
+            if listTable.frame.width > listScroll.contentSize.width + 1.5 {
+                problems.append("list table width \(Int(listTable.frame.width)) exceeds scroll content \(Int(listScroll.contentSize.width)) (pane \(Int(paneBounds.width)), scroll \(Int(listScroll.frame.width)), clip \(Int(listScroll.contentView.bounds.width)), columns \(columns.map { Int($0.width) }))")
+            }
+            if let header = listTable.headerView, !header.isHidden {
+                let headerRect = header.convert(header.bounds, to: view)
+                if headerRect.maxX > paneBounds.maxX + 1.5 {
+                    problems.append("list header exceeds pane width (header \(NSStringFromRect(headerRect)), pane \(NSStringFromRect(paneBounds)))")
+                }
+            }
+        }
+        if model.viewMode == .icons {
+            if iconCollection.frame.width > iconScroll.contentSize.width + 1.5 {
+                problems.append("icon collection width \(Int(iconCollection.frame.width)) exceeds scroll content \(Int(iconScroll.contentSize.width))")
+            }
+        }
+        return problems
+    }
+}
+
 // MARK: - Table view
 
 extension FilePaneViewController: NSTableViewDataSource, NSTableViewDelegate {

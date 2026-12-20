@@ -188,6 +188,34 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
     }
 
     /// Window point at the center of the row for an item in the final column.
+    func windowPoint(forItemID id: FileItem.ID) -> NSPoint? {
+        guard let column = columns.last,
+              let row = column.items.firstIndex(where: { $0.id == id }) else { return nil }
+        column.scrollRowToVisible(row)
+        let rect = column.rect(ofRow: row)
+        let point = NSPoint(x: rect.midX, y: rect.midY)
+        return column.convert(point, to: nil)
+    }
+
+    func selectFinalColumnItem(_ id: FileItem.ID) {
+        guard let column = columns.last,
+              let row = column.items.firstIndex(where: { $0.id == id }) else { return }
+        column.select(rows: IndexSet(integer: row), notify: false)
+    }
+
+    func finalColumnPasteboardURLs(forItemID id: FileItem.ID) -> [URL] {
+        guard let column = columns.last,
+              let row = column.items.firstIndex(where: { $0.id == id }) else { return [] }
+        let indexes = column.selectedRowIndexes.contains(row) ? column.selectedRowIndexes : IndexSet(integer: row)
+        return indexes.compactMap { r in
+            guard r < column.items.count,
+                  let writer = tableView(column, pasteboardWriterForRow: r) else { return nil }
+            if let nsURL = writer as? NSURL { return (nsURL as URL).standardizedFileURL }
+            if let url = writer as? URL { return url.standardizedFileURL }
+            return nil
+        }
+    }
+
     /// Frame of an item name in the root view's coordinates for inline rename.
     func renameFrame(for itemID: FileItem.ID, in root: NSView) -> NSRect? {
         guard let column = columns.last,

@@ -345,6 +345,20 @@ final class GalleryView: NSView {
         return nil
     }
 
+    /// Window point for a tile, scrolling the filmstrip if needed.
+    func windowPoint(forItemID id: FileItem.ID) -> NSPoint? {
+        guard let tile = tiles[id] else { return nil }
+        tile.scrollToVisible(tile.bounds)
+        layoutSubtreeIfNeeded()
+        let point = NSPoint(x: tile.bounds.midX, y: tile.bounds.midY)
+        return tile.convert(point, to: nil)
+    }
+
+    func dragURLs(forItemID id: FileItem.ID) -> [URL] {
+        guard let tile = tiles[id] else { return [] }
+        return tile.dragURLs()
+    }
+
     /// Frame of an item label in the root view's coordinates for inline rename.
     func renameFrame(for itemID: FileItem.ID, in root: NSView) -> NSRect? {
         guard let tile = tiles[itemID] else { return nil }
@@ -495,6 +509,11 @@ final class GalleryTileView: NSView, NSDraggingSource {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func dragURLs() -> [URL] {
+        let dragged = onDragItems?() ?? [item]
+        return dragged.map { $0.url.standardizedFileURL }
+    }
 
     private func updateAppearance() {
         layer?.backgroundColor = isChosen ? NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor : NSColor.clear.cgColor

@@ -621,5 +621,51 @@ extension BrowserSplitViewController {
         guard isViewLoaded, !isBalancing else { return }
         updateLayout(forBrowserWidth: splitView.bounds.width)
     }
+
+    var auditPreviewIsCollapsed: Bool {
+        previewItem?.isCollapsed ?? true
+    }
 }
 
+extension WorkspaceViewController {
+    func auditSetSidebar(width: Double, collapsed: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            sidebarItem.isCollapsed = collapsed
+        }
+        if !collapsed {
+            context.settings.sidebarWidth = min(320, max(190, width))
+            applySidebarWidth(targetSidebarWidth(), animated: false)
+        } else {
+            browserController.rebalancePanes()
+        }
+    }
+
+    func auditSidebarWidth() -> CGFloat {
+        sidebarItem.isCollapsed ? 0 : sidebarController.view.frame.width
+    }
+
+    func auditPreviewCollapsed() -> Bool {
+        browserController.auditPreviewIsCollapsed
+    }
+
+    func auditSetPreviewVisible(_ visible: Bool) {
+        context.settings.showPreviewPane = visible
+        browserController.setPreviewVisible(visible)
+    }
+
+    func auditSelectPane(_ pane: FilePaneViewController) {
+        setActivePane(pane)
+    }
+
+    func auditPaneFrames() -> (left: NSRect, right: NSRect, browser: NSRect, sidebar: NSRect, preview: NSRect) {
+        (
+            leftPane.view.frame,
+            rightPane.view.frame,
+            browserController.view.frame,
+            sidebarController.view.frame,
+            previewController.view.frame
+        )
+    }
+}
