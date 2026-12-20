@@ -396,10 +396,15 @@ final class ConversionCenter: ObservableObject {
     @discardableResult
     func handleDonutKey(_ command: DonutKeyCommand) -> Bool {
         guard donut.isVisible else { return false }
+        // Tab flips between the actions face and the progress face whenever a
+        // progress job exists, including after the gesture has committed.
+        if command == .tab {
+            return donut.flipFace()
+        }
         if donut.face == .progress {
             switch command {
             case .tab:
-                return donut.flipFace()
+                return false
             case .escape:
                 if donut.progress.isFinished {
                     hideDonutProgress()
@@ -423,7 +428,7 @@ final class ConversionCenter: ObservableObject {
             cancelDonutGesture(.escape)
             return true
         case .tab:
-            return donut.flipFace()
+            return false
         case .returnKey:
             commitKeyboardHighlight()
             return true
