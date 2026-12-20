@@ -74,12 +74,28 @@ jobs:
           NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
         run: ./scripts/build-dmg.sh
 
-      - name: Check app and DMG
+      - name: Verify DMG contents and signature
         run: |
           lipo -archs dist/Aster.app/Contents/MacOS/Aster
-          codesign --verify --strict --verbose=2 dist/Aster.app
-          codesign -dv --verbose=2 dist/Aster.app 2>&1 | grep -E 'Identifier|TeamIdentifier|Signature' || true
-          hdiutil verify dist/Aster-*-arm64.dmg
+          codesign -dv --verbose=2 dist/Aster.app 2>&1 | grep -E 'Identifier|TeamIdentifier|Authority|Signature' || true
+          MOUNT_POINT="$(mktemp -d)"
+          cleanup_mount() {
+            hdiutil detach "$MOUNT_POINT" -quiet || true
+            rmdir "$MOUNT_POINT" 2>/dev/null || true
+          }
+          trap cleanup_mount EXIT
+          hdiutil attach dist/Aster-*-arm64.dmg -nobrowse -readonly -mountpoint "$MOUNT_POINT"
+          test -d "$MOUNT_POINT/Aster.app"
+          test -L "$MOUNT_POINT/Applications"
+          lipo -archs "$MOUNT_POINT/Aster.app/Contents/MacOS/Aster"
+          codesign --verify --strict "$MOUNT_POINT/Aster.app"
+          if codesign -dv --verbose=2 "$MOUNT_POINT/Aster.app" 2>&1 | grep -q 'Authority=Developer ID Application'; then
+            echo "Developer ID signed build. Checking Gatekeeper and notarization..."
+            spctl --assess --type execute --verbose=2 "$MOUNT_POINT/Aster.app"
+            xcrun stapler validate dist/Aster-*-arm64.dmg
+          else
+            echo "Ad-hoc signed build. Notarization checks skipped."
+          fi
           ls -lh dist
 
       - name: Upload DMG artifact

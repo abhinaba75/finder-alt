@@ -19,6 +19,8 @@ if [[ "$(uname -m)" != "arm64" ]]; then
     exit 1
 fi
 
+PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/Packaging/Info.plist")"
+
 if [[ -n "${NOTARY_APPLE_ID:-}${NOTARY_PASSWORD:-}${NOTARY_TEAM_ID:-}" ]]; then
     if [[ -z "${NOTARY_APPLE_ID:-}" || -z "${NOTARY_PASSWORD:-}" || -z "${NOTARY_TEAM_ID:-}" ]]; then
         echo "error: set all of NOTARY_APPLE_ID, NOTARY_PASSWORD and NOTARY_TEAM_ID, or none of them." >&2
@@ -26,6 +28,23 @@ if [[ -n "${NOTARY_APPLE_ID:-}${NOTARY_PASSWORD:-}${NOTARY_TEAM_ID:-}" ]]; then
     fi
     if [[ "${CODE_SIGN_IDENTITY:--}" == "-" ]]; then
         echo "error: notarization needs CODE_SIGN_IDENTITY set to a Developer ID Application identity." >&2
+        exit 1
+    fi
+fi
+
+# A published tag must match the app version and use Developer ID signing and
+# notarization. Branch and local builds can still be ad-hoc signed.
+if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+    if [[ "${GITHUB_REF_NAME:-}" != "v${PLIST_VERSION}" ]]; then
+        echo "error: tag ${GITHUB_REF_NAME:-} does not match v${PLIST_VERSION} from Packaging/Info.plist." >&2
+        exit 1
+    fi
+    if [[ "${CODE_SIGN_IDENTITY:--}" == "-" ]]; then
+        echo "error: tagged releases need CODE_SIGN_IDENTITY set to a Developer ID Application identity." >&2
+        exit 1
+    fi
+    if [[ -z "${NOTARY_APPLE_ID:-}" || -z "${NOTARY_PASSWORD:-}" || -z "${NOTARY_TEAM_ID:-}" ]]; then
+        echo "error: tagged releases need NOTARY_APPLE_ID, NOTARY_PASSWORD and NOTARY_TEAM_ID." >&2
         exit 1
     fi
 fi

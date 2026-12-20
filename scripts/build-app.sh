@@ -37,8 +37,8 @@ if [[ -f "$ROOT/Packaging/AppIcon.icns" ]]; then
 fi
 
 # Ad-hoc signing lets the app run on the Mac that built it. For distribution,
-# set CODE_SIGN_IDENTITY to a Developer ID Application identity. Notarization
-# and stapling are separate steps and are not automated here.
+# set CODE_SIGN_IDENTITY to a Developer ID Application identity.
+# scripts/build-dmg.sh packages the app as a DMG and adds optional notarization.
 IDENTITY="${CODE_SIGN_IDENTITY:--}"
 if [[ "$IDENTITY" == "-" ]]; then
     echo "Signing ad-hoc..."

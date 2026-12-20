@@ -33,7 +33,7 @@ swift test
 
 ### Production arm64 DMG
 
-The `Build macOS DMG` GitHub Actions workflow builds a release, arm64-only DMG on an Apple Silicon `macos-15` runner. A push to `main` uploads `Aster-<version>-arm64.dmg` and its `.sha256` checksum as workflow artifacts. Pushing a tag such as `v0.1.0` also publishes them on the Releases page:
+The `Build macOS DMG` GitHub Actions workflow builds a release, arm64-only DMG on an Apple Silicon `macos-15` runner. A push to `main` uploads `Aster-<version>-arm64.dmg` and its `.sha256` checksum as workflow artifacts. Pushing a version tag such as `v0.1.0` also publishes them on the Releases page, but only when the signing and notarization secrets below are configured and the tag matches `CFBundleShortVersionString`:
 
 https://github.com/abhinaba75/finder-alt/releases
 
@@ -53,14 +53,14 @@ The DMG contains `Aster.app` and an Applications shortcut. The build is a releas
 CODE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./scripts/build-app.sh
 ```
 
-The release workflow signs and notarizes when repository secrets are set:
+The release workflow signs and notarizes when these repository secrets are set:
 
 - `MACOS_CERTIFICATE` – base64-encoded Developer ID Application certificate (`.p12`)
 - `MACOS_CERTIFICATE_PASSWORD` – password for the certificate
 - `MACOS_KEYCHAIN_PASSWORD` – optional temporary keychain password
 - `NOTARY_APPLE_ID`, `NOTARY_PASSWORD`, `NOTARY_TEAM_ID` – notarization credentials
 
-Without these secrets, the DMG contains an ad-hoc signed app. macOS Gatekeeper may block an ad-hoc signed app downloaded from the internet. Right-click the app and choose Open, or build it locally. The app is not sandboxed in this build.
+Without these secrets, pushes to `main` and local builds contain an ad-hoc signed app. Tagged releases fail the signing check until the secrets are configured. The `v0.1.0` release was built before this check and is ad-hoc signed. macOS 15 blocks ad-hoc signed apps downloaded from the internet: try to open Aster once, then go to System Settings → Privacy & Security and click Open Anyway. The app is not sandboxed in this build.
 
 ## What is in this alpha
 
@@ -82,7 +82,8 @@ Without these secrets, the DMG contains an ad-hoc signed app. macOS Gatekeeper m
 - WebDAV, SFTP or other remote/internet connections. Mounted network volumes appear in the sidebar, but Aster has no built-in remote client or credential storage yet.
 - Column and Gallery views, Spotlight (content) search, batch rename, undo/redo for file operations, drag and drop between panes/Finder, file tags editing, Compress/Get Info size calculation for folders.
 - Background refresh of open folders when another app changes them (use `⌘R`), and restoring open windows across launches.
-- App sandbox, notarization workflow, automatic updates, localizations other than English.
+- App sandbox, automatic updates, localizations other than English.
+- A Developer ID signed and notarized release. The workflow supports and requires it for new tags, but the `v0.1.0` release is ad-hoc signed.
 - Physical drive hot-plug, permissions, power loss and sleep/wake have not been tested on hardware.
 
 ## Safety rules in the code
@@ -106,4 +107,4 @@ Without these secrets, the DMG contains an ad-hoc signed app. macOS Gatekeeper m
 
 ## Status
 
-This is the first local-alpha slice. The core logic and its 37 unit tests pass on Linux and in the macOS GitHub Actions workflow. That workflow compiles the AppKit/SwiftUI app in release mode on an Apple Silicon runner, builds the arm64 DMG and publishes tagged releases. The app has not been opened and tested by hand yet, including the Windows-style path bar UI; treat the UI as alpha and expect rough edges.
+This is the first local-alpha slice. The core logic passes its 37 unit tests on Linux; in the macOS GitHub Actions workflow 35 tests pass and 2 cross-volume tests skip because the runner has no second volume. That workflow compiles the AppKit/SwiftUI app in release mode on an Apple Silicon runner, builds the arm64 DMG and publishes tagged releases. The app has not been opened and tested by hand yet, including the Windows-style path bar UI; treat the UI as alpha and expect rough edges.
