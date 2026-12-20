@@ -21,6 +21,15 @@ targets.append(
         swiftSettings: [.swiftLanguageMode(.v5)]
     )
 )
+products.append(.executable(name: "AsterConvert", targets: ["AsterConvert"]))
+targets.append(
+    .executableTarget(
+        name: "AsterConvert",
+        dependencies: ["AsterCore"],
+        path: "Sources/AsterConvert",
+        swiftSettings: [.swiftLanguageMode(.v5)]
+    )
+)
 #endif
 
 let package = Package(
