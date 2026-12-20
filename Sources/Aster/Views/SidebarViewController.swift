@@ -932,6 +932,31 @@ extension SidebarViewController {
         (outlineView.item(atRow: row) as? SidebarNode)?.title
     }
 
+    @discardableResult
+    func auditFocusOutline() -> Bool {
+        guard let window = outlineView.window else { return false }
+        return window.makeFirstResponder(outlineView)
+    }
+
+    @discardableResult
+    func auditSendMoveDownKey() -> Bool {
+        guard let window = outlineView.window else { return false }
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "\u{F701}",
+            charactersIgnoringModifiers: "\u{F701}",
+            isARepeat: false,
+            keyCode: 125
+        ) else { return false }
+        outlineView.keyDown(with: event)
+        return true
+    }
+
     func auditIsSidebarDropSource(_ row: Int) -> Bool {
         guard let node = outlineView.item(atRow: row) as? SidebarNode else { return false }
         return outlineView(self.outlineView, pasteboardWriterForItem: node) != nil

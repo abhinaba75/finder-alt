@@ -759,6 +759,10 @@ extension WorkspaceViewController {
         browserController.setPreviewVisible(visible)
     }
 
+    func auditActivePaneIs(_ pane: FilePaneViewController) -> Bool {
+        activePane === pane
+    }
+
     func auditSelectPane(_ pane: FilePaneViewController) {
         setActivePane(pane)
     }

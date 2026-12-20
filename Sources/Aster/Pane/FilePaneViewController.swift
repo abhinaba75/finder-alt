@@ -2832,6 +2832,41 @@ extension FilePaneViewController {
         statusLabel.stringValue
     }
 
+    func auditFileViewIsFirstResponder() -> Bool {
+        guard let responder = view.window?.firstResponder else { return false }
+        switch model.viewMode {
+        case .list:
+            return responder === listTable
+        case .icons:
+            return responder === iconCollection
+        case .columns:
+            return responder === columnBrowser
+        case .gallery:
+            return responder === galleryView
+        }
+    }
+
+    func auditRenderedMatchesModel() -> Bool {
+        guard isViewLoaded else { return false }
+        return renderedItems == model.items
+            && renderedMode == model.viewMode
+            && renderedLocationKey == currentLocationKey
+    }
+
+    func auditOverlayTitle() -> String? {
+        overlayView.isHidden ? nil : overlayView.auditTitle()
+    }
+
+    @discardableResult
+    func auditRenameSelection(to newName: String) -> Bool {
+        guard model.selectedItems.count == 1 else { return false }
+        beginRenameSelection()
+        guard renamingItem != nil, !renameField.isHidden else { return false }
+        renameField.stringValue = newName
+        commitRename()
+        return true
+    }
+
     func auditEjectButtonVisible() -> Bool {
         !ejectButton.isHidden
     }
@@ -3356,6 +3391,10 @@ final class AdaptiveIconFlowLayout: NSCollectionViewLayout {
 
 final class PaneEmptyStateView: NSView {
     var onAction: (() -> Void)?
+
+    func auditTitle() -> String {
+        titleLabel.stringValue
+    }
 
     private let spinner = NSProgressIndicator()
     private let iconView = NSImageView()

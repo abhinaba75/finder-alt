@@ -231,7 +231,6 @@ final class PathBarView: NSView, NSTextFieldDelegate {
             button.widthAnchor.constraint(equalToConstant: CGFloat(max(24, width))).isActive = true
             crumbStack.addArrangedSubview(button)
         }
-        crumbStack.layoutSubtreeIfNeeded()
     }
 
     @objc private func ellipsisClicked(_ sender: NSButton) {
@@ -261,6 +260,31 @@ final class PathBarView: NSView, NSTextFieldDelegate {
     @objc private func segmentClicked(_ sender: NSButton) {
         guard sender.tag >= 0, sender.tag < segmentURLs.count else { return }
         onNavigate?(segmentURLs[sender.tag])
+    }
+
+    var auditCurrentPath: String? { currentURL?.path }
+    var auditIsEditing: Bool { isEditingAddress }
+    var auditBreadcrumbCount: Int { segmentURLs.count }
+    var auditBreadcrumbPaths: [String] { segmentURLs.map(\.path) }
+
+    @discardableResult
+    func auditJump(toBreadcrumbIndex index: Int) -> Bool {
+        guard index >= 0, index < segmentURLs.count else { return false }
+        onNavigate?(segmentURLs[index])
+        return true
+    }
+
+    @discardableResult
+    func auditSubmitPath(_ path: String) -> Bool {
+        guard !isEditingAddress, currentURL != nil else { return false }
+        beginEditing()
+        addressField.stringValue = path
+        commitEditing()
+        return true
+    }
+
+    func auditCancelEditing() {
+        if isEditingAddress { endEditing() }
     }
 
     @objc private func editButtonClicked() {

@@ -209,6 +209,9 @@ final class UIAuditRunner {
         await runSidebarMatrix()
         auditStage("transfer feedback")
         await runTransferFeedbackChecks()
+        auditStage("interaction matrix")
+        await runInteractionMatrix()
+        writeAuditSnapshot("ui-audit-pre-performance.json")
         auditStage("performance suite")
         await runPerformanceSuite()
         auditStage("performance suite done")
@@ -288,6 +291,17 @@ final class UIAuditRunner {
     private func settle(_ seconds: Double = 0.2) async {
         let ns = UInt64(max(0.01, seconds) * 1_000_000_000)
         try? await Task.sleep(nanoseconds: ns)
+    }
+
+    @discardableResult
+    private func waitFor(_ timeout: Double, _ condition: @escaping () -> Bool) async -> Bool {
+        if condition() { return true }
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            await settle(0.04)
+            if condition() { return true }
+        }
+        return condition()
     }
 
     @discardableResult
@@ -1308,6 +1322,438 @@ final class UIAuditRunner {
         if let data = try? encoder.encode(snapshot) {
             try? data.write(to: outputDirectory.appendingPathComponent("performance-progress.json"), options: .atomic)
         }
+    }
+
+
+    // MARK: - Interaction matrix
+
+    private func runInteractionMatrix() async {
+        guard let window, let workspace, let left, let right, let windowController else { return }
+        workspace.auditSetSidebar(width: 240, collapsed: false)
+        workspace.auditSetPreviewVisible(true)
+        _ = await resizeWindow(width: 1280, height: 660)
+        workspace.auditSelectPane(right)
+        _ = await navigate(right, to: targetDir)
+        await settle(0.2)
+
+        let emptyDir = fixtureRoot.appendingPathComponent("InteractionEmpty", isDirectory: true)
+        let deniedDir = fixtureRoot.appendingPathComponent("InteractionDenied", isDirectory: true)
+        let renameOriginal = targetDir.appendingPathComponent("interaction-rename.txt")
+        let renameNew = targetDir.appendingPathComponent("interaction-renamed.txt")
+        let hiddenFile = targetDir.appendingPathComponent(".interaction-hidden")
+        try? fileManager.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        try? fileManager.createDirectory(at: deniedDir, withIntermediateDirectories: true)
+        try? writeFile(deniedDir.appendingPathComponent("secret.txt"), text: "secret")
+        try? writeFile(hiddenFile, text: "hidden")
+        try? writeFile(renameOriginal, text: "rename me")
+
+        let sidebar = workspace.sidebarController
+        let pathBar = windowController.auditPathBarView()
+
+        // Back and forward navigation, header title and rendered content.
+        let startPath = targetDir.standardizedFileURL.path
+        _ = await navigate(right, to: sourceDir)
+        let sourceLoaded = right.model.currentURL.standardizedFileURL.path == sourceDir.standardizedFileURL.path
+            && right.model.state == .loaded
+            && right.auditRenderedMatchesModel()
+        right.model.goBack()
+        let backOK = await waitFor(4) {
+            right.model.currentURL.standardizedFileURL.path == startPath
+                && right.model.state == .loaded
+                && right.auditRenderedMatchesModel()
+                && window.title == right.model.displayName
+        }
+        right.model.goForward()
+        let forwardOK = await waitFor(4) {
+            right.model.currentURL.standardizedFileURL.path == sourceDir.standardizedFileURL.path
+                && right.model.state == .loaded
+                && right.auditRenderedMatchesModel()
+                && window.title == right.model.displayName
+        }
+        right.model.goBack()
+        _ = await waitFor(4) {
+            right.model.currentURL.standardizedFileURL.path == startPath && right.model.state == .loaded
+        }
+        await settle(0.15)
+        let backObserved = "source=\(sourceLoaded), back=\(backOK), forward=\(forwardOK), title=\(window.title)"
+        addRow(
+            "interaction-back-forward",
+            view: "navigation",
+            action: "navigate Source, goBack, goForward, goBack",
+            expected: "URL, rendered items, header title and path bar follow history with no stale content",
+            observed: backObserved,
+            passed: sourceLoaded && backOK && forwardOK && right.auditRenderedMatchesModel(),
+            proof: "PaneModel history driven through the same methods as menu and toolbar actions"
+        )
+
+        // Breadcrumb jump on a deep path.
+        _ = await navigate(right, to: deepDir)
+        await settle(0.2)
+        let crumbCount = pathBar.auditBreadcrumbCount
+        let crumbIndex = max(0, min(crumbCount - 2, 3))
+        let crumbPaths = pathBar.auditBreadcrumbPaths
+        let crumbTargetPath = crumbPaths.indices.contains(crumbIndex)
+            ? URL(fileURLWithPath: crumbPaths[crumbIndex]).standardizedFileURL.path
+            : ""
+        let crumbClicked = pathBar.auditJump(toBreadcrumbIndex: crumbIndex)
+        let crumbNavigated = await waitFor(4) {
+            !crumbTargetPath.isEmpty
+                && right.model.currentURL.standardizedFileURL.path == crumbTargetPath
+                && right.model.state == .loaded
+                && right.auditRenderedMatchesModel()
+        }
+        let crumbBarUpdated = await waitFor(2) { pathBar.auditCurrentPath == crumbTargetPath }
+        let crumbObserved = "crumbs=\(crumbCount), index=\(crumbIndex), target=\(crumbTargetPath), navigated=\(crumbNavigated), bar=\(crumbBarUpdated)"
+        addRow(
+            "interaction-breadcrumb-jump",
+            view: "path bar",
+            action: "open a deep folder and activate a breadcrumb segment",
+            expected: "active pane opens the breadcrumb folder, content and path bar refresh",
+            observed: crumbObserved,
+            passed: crumbClicked && crumbNavigated && crumbBarUpdated,
+            proof: "PathBarView segment action routed through onNavigate"
+        )
+        _ = await navigate(right, to: targetDir)
+        await settle(0.15)
+
+        // Editable path bar with a real path.
+        let editSubmitted = pathBar.auditSubmitPath(sourceDir.path)
+        let editNavigated = await waitFor(4) {
+            right.model.currentURL.standardizedFileURL.path == sourceDir.standardizedFileURL.path
+                && right.model.state == .loaded
+                && !pathBar.auditIsEditing
+                && right.auditRenderedMatchesModel()
+        }
+        let editBarUpdated = await waitFor(2) { pathBar.auditCurrentPath == sourceDir.path }
+        let editObserved = "submitted=\(editSubmitted), navigated=\(editNavigated), bar=\(editBarUpdated), editing=\(pathBar.auditIsEditing)"
+        addRow(
+            "interaction-pathbar-edit",
+            view: "path bar",
+            action: "edit the address field and submit a real folder path",
+            expected: "pane navigates to the path and breadcrumbs return",
+            observed: editObserved,
+            passed: editSubmitted && editNavigated && editBarUpdated,
+            proof: "PathBarView text field commit path"
+        )
+        _ = await navigate(right, to: targetDir)
+        await settle(0.15)
+
+        // Sort menu action.
+        let originalOrder = right.model.sortOrder
+        windowController.sortDescendingChosen(nil)
+        let descOK = await waitFor(3) {
+            right.model.sortOrder.ascending == false && right.model.state == .loaded
+        }
+        await settle(0.15)
+        let descNames = right.model.items.map(\.name)
+        windowController.sortAscendingChosen(nil)
+        let ascOK = await waitFor(3) {
+            right.model.sortOrder.ascending == true && right.model.state == .loaded
+        }
+        await settle(0.15)
+        let ascNames = right.model.items.map(\.name)
+        let sortChanged = descNames != ascNames || right.model.items.count <= 1
+        right.model.sortOrder = originalOrder
+        _ = await waitFor(2) { right.model.state == .loaded }
+        await settle(0.15)
+        let sortObserved = "desc=\(descOK), asc=\(ascOK), orderChanged=\(sortChanged), rendered=\(right.auditRenderedMatchesModel())"
+        addRow(
+            "interaction-sort-menu",
+            view: "toolbar / View menu",
+            action: "choose descending then ascending sort through the window controller actions",
+            expected: "sort order changes and items reorder cleanly",
+            observed: sortObserved,
+            passed: descOK && ascOK && sortChanged && right.auditRenderedMatchesModel(),
+            proof: "WorkspaceWindowController sort actions used by the toolbar and View menu"
+        )
+
+        // Filter, no-match overlay and clear.
+        let unfilteredCount = right.model.items.count
+        right.model.filterText = "drop-anchor"
+        let filteredOK = await waitFor(3) {
+            right.model.items.count == 1
+                && right.model.items.first?.name == "drop-anchor.txt"
+                && right.auditRenderedMatchesModel()
+        }
+        right.model.filterText = "zzzz-no-such-name"
+        let noMatchesOK = await waitFor(3) {
+            right.model.items.isEmpty && right.auditOverlayTitle() == "No Matches"
+        }
+        let noMatchesTitle = right.auditOverlayTitle()
+        right.model.filterText = ""
+        let filterCleared = await waitFor(3) {
+            right.model.items.count == unfilteredCount
+                && right.auditOverlayTitle() == nil
+                && right.auditRenderedMatchesModel()
+        }
+        let filterObserved = "filtered=\(filteredOK), noMatches=\(noMatchesOK), title=\(noMatchesTitle ?? "nil"), cleared=\(filterCleared)"
+        addRow(
+            "interaction-filter-search",
+            view: "toolbar search field",
+            action: "filter, type a query with no matches, then clear the filter",
+            expected: "matching items only, No Matches overlay, then original items restored",
+            observed: filterObserved,
+            passed: filteredOK && noMatchesOK && filterCleared,
+            proof: "PaneModel filterText used by the toolbar search field"
+        )
+
+        // Empty folder overlay.
+        let emptyNav = await navigate(right, to: emptyDir)
+        let emptyOK = emptyNav && await waitFor(3) {
+            right.model.state == .loaded
+                && right.model.items.isEmpty
+                && right.auditOverlayTitle() == "This Folder Is Empty"
+                && right.auditRenderedMatchesModel()
+        }
+        let emptyTitle = right.auditOverlayTitle()
+        addRow(
+            "interaction-empty-folder",
+            view: "pane",
+            action: "open an empty folder",
+            expected: "empty-folder overlay appears with no stale items",
+            observed: "navigated=\(emptyNav), title=\(emptyTitle ?? "nil"), items=\(right.model.items.count)",
+            passed: emptyOK,
+            proof: "Empty fixture directory opened in the right pane"
+        )
+        _ = await navigate(right, to: targetDir)
+
+        // Permission-denied folder.
+        try? fileManager.setAttributes([.posixPermissions: 0], ofItemAtPath: deniedDir.path)
+        right.model.navigate(to: deniedDir)
+        let deniedOK = await waitFor(5) {
+            if case .failed = right.model.state {
+                return right.auditOverlayTitle() == "Can’t Open This Folder"
+            }
+            return false
+        }
+        let deniedTitle = right.auditOverlayTitle()
+        try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: deniedDir.path)
+        addRow(
+            "interaction-permission-denied",
+            view: "pane",
+            action: "navigate to a folder with mode 000",
+            expected: "error overlay reports the folder cannot be opened",
+            observed: "state=\(right.model.state), title=\(deniedTitle ?? "nil")",
+            passed: deniedOK,
+            proof: "chmod 000 fixture; permissions restored after the check"
+        )
+        _ = await navigate(right, to: targetDir)
+
+        // Missing volume / network path.
+        let missingURL = URL(
+            fileURLWithPath: "/Volumes/AsterMissing-\(UUID().uuidString.prefix(6))",
+            isDirectory: true
+        )
+        right.model.navigate(to: missingURL)
+        let missingOK = await waitFor(5) {
+            if case .failed = right.model.state {
+                return right.auditOverlayTitle() == "Can’t Open This Folder"
+            }
+            return false
+        }
+        let missingTitle = right.auditOverlayTitle()
+        addRow(
+            "interaction-missing-volume",
+            view: "pane",
+            action: "navigate to a missing /Volumes path",
+            expected: "error overlay appears and the app stays responsive",
+            observed: "state=\(right.model.state), title=\(missingTitle ?? "nil")",
+            passed: missingOK,
+            proof: "Missing mount path; real slow network shares remain a hand test"
+        )
+        _ = await navigate(right, to: targetDir)
+
+        // Hidden files toggle via menu action.
+        context.settings.showHiddenFiles = false
+        right.model.refresh()
+        _ = await waitFor(2) { right.model.state == .loaded && !right.model.showHiddenFiles }
+        let hiddenBefore = right.model.items.contains { $0.name == ".interaction-hidden" }
+        windowController.toggleHiddenFiles(nil)
+        let hiddenShown = await waitFor(4) {
+            right.model.showHiddenFiles
+                && right.model.items.contains { $0.name == ".interaction-hidden" }
+                && right.auditRenderedMatchesModel()
+        }
+        windowController.toggleHiddenFiles(nil)
+        let hiddenHiddenAgain = await waitFor(4) {
+            !right.model.showHiddenFiles
+                && !right.model.items.contains { $0.name == ".interaction-hidden" }
+                && right.auditRenderedMatchesModel()
+        }
+        addRow(
+            "interaction-hidden-files",
+            view: "View menu / keyboard shortcut action",
+            action: "toggle hidden files twice through the window controller action",
+            expected: "dotfiles appear when enabled and disappear when disabled",
+            observed: "before=\(hiddenBefore), shown=\(hiddenShown), hiddenAgain=\(hiddenHiddenAgain)",
+            passed: !hiddenBefore && hiddenShown && hiddenHiddenAgain,
+            proof: "WorkspaceWindowController.toggleHiddenFiles action"
+        )
+        try? fileManager.removeItem(at: hiddenFile)
+
+        // Inline rename through the rename field.
+        _ = await navigate(right, to: targetDir)
+        await settle(0.15)
+        var renameStarted = false
+        var renameFinished = false
+        if let item = right.model.items.first(where: { $0.name == "interaction-rename.txt" }) {
+            right.auditSetSelection([item.id])
+            await settle(0.1)
+            renameStarted = right.auditRenameSelection(to: "interaction-renamed.txt")
+            renameFinished = await waitFor(4) {
+                fileManager.fileExists(atPath: renameNew.path)
+                    && !fileManager.fileExists(atPath: renameOriginal.path)
+                    && right.model.items.contains { $0.name == "interaction-renamed.txt" }
+                    && right.model.selectedItems.first?.name == "interaction-renamed.txt"
+                    && right.auditRenderedMatchesModel()
+            }
+        }
+        addRow(
+            "interaction-rename",
+            view: "list",
+            action: "inline rename interaction-rename.txt to interaction-renamed.txt",
+            expected: "file renamed on disk, refreshed item list, new name selected",
+            observed: "started=\(renameStarted), finished=\(renameFinished), selected=\(right.model.selectedItems.first?.name ?? "nil")",
+            passed: renameStarted && renameFinished,
+            proof: "Inline rename overlay commit path"
+        )
+        try? fileManager.removeItem(at: renameNew)
+        try? fileManager.removeItem(at: renameOriginal)
+
+        // Sidebar collapse/expand, row click navigation and file view focus.
+        workspace.auditSetSidebar(width: 240, collapsed: false)
+        await settle(0.2)
+        let widthBefore = workspace.auditSidebarWidth()
+        let urlBeforeCollapse = right.model.currentURL.standardizedFileURL.path
+        workspace.toggleSidebar()
+        let collapsedOK = await waitFor(3) { workspace.isSidebarCollapsed }
+        workspace.toggleSidebar()
+        let expandedOK = await waitFor(3) {
+            !workspace.isSidebarCollapsed && workspace.auditSidebarWidth() >= 180
+        }
+        let widthAfter = workspace.auditSidebarWidth()
+        let collapseObserved = "before=\(Int(widthBefore)), collapsed=\(collapsedOK), expanded=\(expandedOK), after=\(Int(widthAfter)), urlStable=\(right.model.currentURL.standardizedFileURL.path == urlBeforeCollapse)"
+        addRow(
+            "interaction-sidebar-collapse",
+            view: "sidebar / toolbar",
+            action: "collapse then expand the sidebar and reselect the favorite folder",
+            expected: "sidebar hides and restores width without changing the open folder",
+            observed: collapseObserved,
+            passed: collapsedOK && expandedOK && widthAfter >= 180
+                && right.model.currentURL.standardizedFileURL.path == urlBeforeCollapse,
+            proof: "WorkspaceViewController.toggleSidebar path"
+        )
+
+        let favoriteRow = sidebar.auditRow(matching: favoriteDir)
+        var favoriteFocused = false
+        var favoriteOpened = false
+        if let favoriteRow {
+            favoriteOpened = sidebar.auditSelectRow(favoriteRow, activate: true)
+            let opened = await waitFor(4) {
+                right.model.currentURL.standardizedFileURL.path == favoriteDir.standardizedFileURL.path
+                    && right.model.state == .loaded
+                    && right.auditRenderedMatchesModel()
+            }
+            favoriteFocused = await waitFor(2) { right.auditFileViewIsFirstResponder() }
+            favoriteOpened = favoriteOpened && opened
+        }
+        addRow(
+            "interaction-sidebar-click-focus",
+            view: "sidebar row",
+            action: "click the favorite folder row and inspect focus",
+            expected: "active pane opens the folder, content matches and the file view keeps keyboard focus",
+            observed: "row=\(favoriteRow.map(String.init) ?? "nil"), opened=\(favoriteOpened), focus=\(favoriteFocused)",
+            passed: favoriteOpened && favoriteFocused,
+            proof: "Sidebar row activation and focusFileViewAfterNavigation"
+        )
+
+        var keyboardMoved = false
+        var keyboardRows = "nil"
+        if let favoriteRow {
+            sidebar.auditSelectRow(favoriteRow, activate: false)
+            let beforeRow = sidebar.auditSelectedRow()
+            let focused = sidebar.auditFocusOutline()
+            let sent = sidebar.auditSendMoveDownKey()
+            await settle(0.25)
+            let afterRow = sidebar.auditSelectedRow()
+            keyboardMoved = focused && sent && afterRow != beforeRow && afterRow >= 0
+            keyboardRows = "before=\(beforeRow), after=\(afterRow), focused=\(focused)"
+        }
+        addRow(
+            "interaction-sidebar-keyboard",
+            view: "sidebar",
+            action: "focus the sidebar outline and press the Down arrow key",
+            expected: "keyboard selection moves to the next selectable sidebar row",
+            observed: keyboardRows,
+            passed: keyboardMoved,
+            proof: "Key event delivered to the sidebar NSOutlineView"
+        )
+
+        // Pane activation and preview pane toggle.
+        let activeRight = workspace.auditActivePaneIs(right)
+        workspace.auditSelectPane(left)
+        let leftBecameActive = workspace.auditActivePaneIs(left)
+        workspace.auditSelectPane(right)
+        let rightBecameActive = workspace.auditActivePaneIs(right)
+        workspace.auditSetPreviewVisible(false)
+        await settle(0.25)
+        let previewHidden = workspace.auditPreviewCollapsed()
+        workspace.auditSetPreviewVisible(true)
+        await settle(0.3)
+        let previewShown = !workspace.auditPreviewCollapsed()
+        let frames = workspace.auditPaneFrames()
+        let balanced = abs(frames.left.width - frames.right.width) <= 2.0
+        let splitObserved = "activeRight=\(activeRight), left=\(leftBecameActive), right=\(rightBecameActive), previewHidden=\(previewHidden), previewShown=\(previewShown), leftWidth=\(Int(frames.left.width)), rightWidth=\(Int(frames.right.width))"
+        addRow(
+            "interaction-split-panes",
+            view: "split panes / preview pane",
+            action: "switch active pane, hide preview, show preview",
+            expected: "active pane follows selection, preview toggles, panes stay balanced",
+            observed: splitObserved,
+            passed: activeRight && leftBecameActive && rightBecameActive && previewHidden && previewShown && balanced,
+            proof: "WorkspaceViewController pane activation and preview visibility paths"
+        )
+
+        // Multiple tabs: open, switch and close.
+        _ = await navigate(right, to: targetDir)
+        workspace.auditSelectPane(left)
+        let baseCount = coordinator.windowControllers.count
+        var opened: [WorkspaceWindowController] = []
+        for _ in 0..<3 {
+            let extra = coordinator.openWindow(at: sourceDir, asTabOf: windowController)
+            opened.append(extra)
+            _ = await waitFor(3) { extra.window?.isVisible == true }
+            await settle(0.1)
+        }
+        let allOpened = coordinator.windowControllers.count == baseCount + 3
+        var switchedAll = true
+        for extra in opened {
+            extra.window?.makeKeyAndOrderFront(nil)
+            await settle(0.06)
+            if NSApp.keyWindow !== extra.window { switchedAll = false }
+        }
+        for extra in opened {
+            let before = coordinator.windowControllers.count
+            extra.window?.performClose(nil)
+            _ = await waitFor(3) { coordinator.windowControllers.count < before }
+        }
+        let closedBack = coordinator.windowControllers.count == baseCount
+        window.makeKeyAndOrderFront(nil)
+        await settle(0.2)
+        addRow(
+            "interaction-many-tabs",
+            view: "tab bar",
+            action: "open three extra tabs, switch between them and close them",
+            expected: "each tab becomes key and closing restores the original tab count",
+            observed: "base=\(baseCount), opened=\(coordinator.windowControllers.count - baseCount), allOpened=\(allOpened), switched=\(switchedAll), closedBack=\(closedBack)",
+            passed: allOpened && switchedAll && closedBack,
+            proof: "Coordinator tab creation, key-window switch and close"
+        )
+
+        // Restore fixtures and the main window state before performance tests.
+        workspace.auditSelectPane(left)
+        _ = await navigate(right, to: targetDir)
+        await settle(0.2)
     }
 
     private func runPerformanceSuite() async {
