@@ -110,12 +110,15 @@ public enum FileFormatCatalogue {
 
         // MARK: PDF
         FileFormat(id: "pdf", name: "PDF document", category: .pdf, extensions: ["pdf"], viewer: .quickLook),
+        FileFormat(id: "pdfa", name: "PDF/A document", category: .pdf, extensions: ["pdfa"], viewer: .quickLook),
 
         // MARK: Document
         FileFormat(id: "doc", name: "Word document", category: .document, extensions: ["doc"], viewer: .quickLook),
         FileFormat(id: "docx", name: "Word document", category: .document, extensions: ["docx", "docm", "dotx", "dotm"], viewer: .quickLook),
         FileFormat(id: "odt", name: "OpenDocument text", category: .document, extensions: ["odt", "ott"], viewer: .quickLook),
         FileFormat(id: "rtf", name: "Rich Text document", category: .document, extensions: ["rtf"], viewer: .quickLook),
+        FileFormat(id: "eps", name: "EPS document", category: .other, extensions: ["eps"], viewer: nil),
+        FileFormat(id: "ps", name: "PostScript document", category: .other, extensions: ["ps"], viewer: nil),
         FileFormat(id: "pages", name: "Pages document", category: .document, extensions: ["pages"], viewer: .quickLook),
         FileFormat(id: "wpd", name: "WordPerfect document", category: .document, extensions: ["wpd", "wps"], viewer: nil),
         FileFormat(id: "xps", name: "XPS document", category: .document, extensions: ["xps", "oxps"], viewer: nil),

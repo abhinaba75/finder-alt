@@ -7,6 +7,10 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case imageToPDF
     case textCodec
     case hwpxToText
+    case libreOffice
+    case ghostscript
+    case pandoc
+    case tesseract
 }
 
 /// A supported conversion from one source file to one target format.
@@ -19,6 +23,17 @@ public struct ConversionRoute: Equatable, Sendable {
         self.kind = kind
         self.sourceFormat = sourceFormat
         self.targetFormat = targetFormat
+    }
+
+    /// Optional engine needed by this route, or nil for built-in routes.
+    public var engineID: String? {
+        switch kind {
+        case .libreOffice: return ConversionEngineID.libreOffice
+        case .ghostscript: return ConversionEngineID.ghostscript
+        case .pandoc: return ConversionEngineID.pandoc
+        case .tesseract: return ConversionEngineID.tesseract
+        default: return nil
+        }
     }
 }
 
@@ -40,6 +55,7 @@ public enum ConversionSupport {
         case "text": return "txt"
         case "markdown": return "md"
         case "jpeg": return "jpg"
+        case "pdfa": return "pdf"
         default:
             return FileFormatCatalogue.format(forID: id)?.extensions.first
         }
@@ -98,6 +114,11 @@ public enum ConversionSupport {
         case "tiff": return "TIFF"
         case "bmp": return "BMP"
         case "pdf": return "PDF"
+        case "pdfa": return "PDF/A"
+        case "docx": return "DOCX"
+        case "odt": return "ODT"
+        case "eps": return "EPS"
+        case "ps": return "PS"
         case "text": return "TXT"
         case "markdown": return "Markdown"
         case "html": return "HTML"
@@ -106,8 +127,60 @@ public enum ConversionSupport {
         }
     }
 
+    /// Engine id needed for a named engine-backed route, even when the engine
+    /// is missing. Used to show "what to install" instead of failing.
+    public static func engineRequirement(sourceURL: URL, targetFormatID: String) -> String? {
+        let detection = FormatDetector.detect(fileURL: sourceURL)
+        guard !detection.isFolder, let source = detection.format else { return nil }
+        let ext = sourceURL.pathExtension.lowercased()
+        switch (source.id, targetFormatID) {
+        case ("pdf", "docx"):
+            return ConversionEngineID.libreOffice
+        case ("docx", "pdf"), ("docx", "odt"):
+            return ConversionEngineID.libreOffice
+        case ("pdf", "pdfa"), ("pdf", "eps"), ("pdf", "ps"):
+            return ConversionEngineID.ghostscript
+        case ("markdown", "docx"):
+            return ConversionEngineID.pandoc
+        case ("markdown", "html"):
+            return ConversionEngineID.pandoc
+        default:
+            break
+        }
+        if source.category == .image, targetFormatID == "text" {
+            return ConversionEngineID.tesseract
+        }
+        if ext == "md" || ext == "markdown", targetFormatID == "docx" {
+            return ConversionEngineID.pandoc
+        }
+        return nil
+    }
+
+    /// Message telling the user what to install when a required engine is
+    /// missing. Nil when the route does not need an engine or the engine works.
+    public static func missingEngineMessage(
+        sourceURL: URL,
+        targetFormatID: String,
+        engineAvailable: (String) -> Bool
+    ) -> String? {
+        guard let engineID = engineRequirement(sourceURL: sourceURL, targetFormatID: targetFormatID),
+              !engineAvailable(engineID) else { return nil }
+        // Built-in Markdown to HTML still works without Pandoc.
+        if engineID == ConversionEngineID.pandoc, targetFormatID == "html" {
+            let ext = sourceURL.pathExtension.lowercased()
+            if ext == "md" || ext == "markdown" || ext == "mdx" || ext == "rmd" { return nil }
+        }
+        return ConversionEngineGuidance.missingMessage(engineID: engineID)
+    }
+
     /// Target formats the helper can produce from the file at `url`.
-    public static func supportedTargets(forSourceAt url: URL) -> [FileFormat] {
+    /// Engine-backed targets appear only when their engine is available and
+    /// its family is already live. FFmpeg, calibre and subtitle routes stay
+    /// hidden until their slices.
+    public static func supportedTargets(
+        forSourceAt url: URL,
+        engineAvailable: (String) -> Bool = { _ in false }
+    ) -> [FileFormat] {
         let detection = FormatDetector.detect(fileURL: url)
         guard !detection.isFolder, let source = detection.format else { return [] }
         let sourceExt = url.pathExtension.lowercased()
@@ -115,12 +188,28 @@ public enum ConversionSupport {
 
         if source.category == .image {
             ids = imageFormatIDs + ["pdf"]
+            if engineAvailable(ConversionEngineID.tesseract) {
+                ids.append("text")
+            }
         } else if source.category == .pdf {
             ids = pdfImageFormatIDs
+            if engineAvailable(ConversionEngineID.libreOffice) {
+                ids.append("docx")
+            }
+            if engineAvailable(ConversionEngineID.ghostscript) {
+                ids.append(contentsOf: ["pdfa", "eps", "ps"])
+            }
         } else if source.category == .code, textSourceFormatIDs.contains(source.id) {
             ids = textFormatIDs
+            if source.id == "markdown", engineAvailable(ConversionEngineID.pandoc) {
+                ids.append("docx")
+            }
         } else if source.category == .document, isHWPX(url) {
             ids = textFormatIDs
+        } else if source.category == .document, source.id == "docx" {
+            if engineAvailable(ConversionEngineID.libreOffice) {
+                ids = ["pdf", "odt"]
+            }
         }
 
         return ids.compactMap { id in
@@ -132,11 +221,15 @@ public enum ConversionSupport {
     }
 
     /// The route for one conversion, or `nil` when this slice cannot do it.
-    public static func route(sourceURL: URL, targetFormatID: String) -> ConversionRoute? {
+    public static func route(
+        sourceURL: URL,
+        targetFormatID: String,
+        engineAvailable: (String) -> Bool = { _ in false }
+    ) -> ConversionRoute? {
         let detection = FormatDetector.detect(fileURL: sourceURL)
         guard !detection.isFolder, let source = detection.format else { return nil }
         guard let target = FileFormatCatalogue.format(forID: targetFormatID) else { return nil }
-        guard supportedTargets(forSourceAt: sourceURL).contains(target) else { return nil }
+        guard supportedTargets(forSourceAt: sourceURL, engineAvailable: engineAvailable).contains(target) else { return nil }
 
         if source.category == .image, target.category == .image {
             return ConversionRoute(kind: .imageIO, sourceFormat: source, targetFormat: target)
@@ -144,11 +237,29 @@ public enum ConversionSupport {
         if source.category == .image, target.category == .pdf {
             return ConversionRoute(kind: .imageToPDF, sourceFormat: source, targetFormat: target)
         }
+        if source.category == .image, target.id == "text" {
+            return ConversionRoute(kind: .tesseract, sourceFormat: source, targetFormat: target)
+        }
         if source.category == .pdf, target.category == .image {
             return ConversionRoute(kind: .pdfToImage, sourceFormat: source, targetFormat: target)
         }
+        if source.category == .pdf, target.id == "docx" {
+            return ConversionRoute(kind: .libreOffice, sourceFormat: source, targetFormat: target)
+        }
+        if source.category == .pdf, ["pdfa", "eps", "ps"].contains(target.id) {
+            return ConversionRoute(kind: .ghostscript, sourceFormat: source, targetFormat: target)
+        }
+        if source.category == .document, source.id == "docx", ["pdf", "odt"].contains(target.id) {
+            return ConversionRoute(kind: .libreOffice, sourceFormat: source, targetFormat: target)
+        }
         if source.category == .code, target.category == .code {
+            if source.id == "markdown", target.id == "html", engineAvailable(ConversionEngineID.pandoc) {
+                return ConversionRoute(kind: .pandoc, sourceFormat: source, targetFormat: target)
+            }
             return ConversionRoute(kind: .textCodec, sourceFormat: source, targetFormat: target)
+        }
+        if source.id == "markdown", target.id == "docx" {
+            return ConversionRoute(kind: .pandoc, sourceFormat: source, targetFormat: target)
         }
         if source.category == .document, isHWPX(sourceURL), target.category == .code {
             return ConversionRoute(kind: .hwpxToText, sourceFormat: source, targetFormat: target)
@@ -196,10 +307,11 @@ public enum ConversionMenuBuilder {
     public static func plan(
         for sources: [URL],
         presets: [ConversionPreset] = [],
+        engineAvailable: (String) -> Bool = { _ in false },
         isSwitchOn: (String) -> Bool
     ) -> ConversionMenuPlan? {
         guard isSwitchOn("enabled"), isSwitchOn("entry.contextMenu") else { return nil }
-        return makePlan(for: sources, presets: presets, isSwitchOn: isSwitchOn)
+        return makePlan(for: sources, presets: presets, engineAvailable: engineAvailable, isSwitchOn: isSwitchOn)
     }
 
     /// Plan for the Option-drag donut. It depends on the master switch and
@@ -207,15 +319,17 @@ public enum ConversionMenuBuilder {
     public static func donutPlan(
         for sources: [URL],
         presets: [ConversionPreset] = [],
+        engineAvailable: (String) -> Bool = { _ in false },
         isSwitchOn: (String) -> Bool
     ) -> ConversionMenuPlan? {
         guard isSwitchOn("enabled") else { return nil }
-        return makePlan(for: sources, presets: presets, isSwitchOn: isSwitchOn)
+        return makePlan(for: sources, presets: presets, engineAvailable: engineAvailable, isSwitchOn: isSwitchOn)
     }
 
     private static func makePlan(
         for sources: [URL],
         presets: [ConversionPreset],
+        engineAvailable: (String) -> Bool,
         isSwitchOn: (String) -> Bool
     ) -> ConversionMenuPlan {
         let files = sources.filter { url in
@@ -237,7 +351,7 @@ public enum ConversionMenuBuilder {
                 perSource.append([])
                 continue
             }
-            let options = ConversionSupport.supportedTargets(forSourceAt: url).compactMap { format -> ConversionTargetOption? in
+            let options = ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: engineAvailable).compactMap { format -> ConversionTargetOption? in
                 let targetFamily = ConversionSupport.familyKey(forTarget: format)
                 if let targetFamily, !isSwitchOn(targetFamily) { return nil }
                 return ConversionTargetOption(formatID: format.id, title: format.name, familyKey: targetFamily)
