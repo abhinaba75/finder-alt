@@ -1,6 +1,6 @@
 # Aster
 
-A native macOS file browser built with AppKit and Foundation. Aster is a Finder alternative with two independent panes, a source-list sidebar, real Mac paths, drag and drop, sorting, four view modes, Quick Look previews, tags, Get Info, Compress and safe transfers.
+A native macOS file browser built with AppKit and Foundation. Aster is a Finder alternative with two independent panes, a source-list sidebar, real Mac paths, drag and drop, sorting, four view modes, Quick Look previews, tags, Get Info, Compress, safe transfers and volume eject.
 
 Aster uses Apple frameworks only. There is no Electron or web view.
 
@@ -34,11 +34,11 @@ swift test
 
 ### arm64 DMG and releases
 
-The `Build macOS DMG` GitHub Actions workflow runs on `macos-15` (Apple Silicon), runs the tests, builds the arm64 app and DMG, mounts the DMG and verifies `Aster.app`, the `Applications` shortcut, the arm64 architecture and the code signature. It uploads `Aster-<version>-arm64.dmg` and its `.sha256` checksum as artifacts. A version tag such as `v0.3.0` also publishes a GitHub release when it matches `CFBundleShortVersionString`:
+The `Build macOS DMG` GitHub Actions workflow runs on `macos-15` (Apple Silicon), runs the tests, builds the arm64 app and DMG, mounts the DMG and verifies `Aster.app`, the `Applications` shortcut, the arm64 architecture and the code signature. It uploads `Aster-<version>-arm64.dmg` and its `.sha256` checksum as artifacts. A version tag such as `v0.4.0` also publishes a GitHub release when it matches `CFBundleShortVersionString`:
 
-https://github.com/abhinaba75/finder-alt/releases/tag/v0.3.0
+https://github.com/abhinaba75/finder-alt/releases/tag/v0.4.0
 
-After building, the workflow launches the built app with its built-in `--ui-audit <directory>` automation mode. The running app resizes its real window, renders the window frame and its view hierarchy offscreen into PNG screenshots (the hosted runner does not grant screen capture permission, and offscreen rendering also covers 1280 and 1600 point windows on its 1024 point display), checks every visible frame against its superview and the window, and drives the pane, sidebar, workspace and transfer code through a drag/drop matrix on real files. The step fails on any frame or label overflow, failed matrix row, missing screenshot, Auto Layout constraint conflict or collection layout warning logged by the app. Screenshots, logs and `ui-audit-report.json` are uploaded as the `Aster-ui-audit` artifact.
+After building, the workflow launches the built app with its built-in `--ui-audit <directory>` automation mode. The running app resizes its real window, renders the window frame and its view hierarchy offscreen into PNG screenshots (the hosted runner does not grant screen capture permission, and offscreen rendering also covers 1280 and 1600 point windows on its 1024 point display), checks every visible frame against its superview and the window, drives the pane, sidebar, workspace and transfer code through a drag/drop matrix on real files, measures scripted UI interactions and their main-thread block times with signposts, and mounts a real DMG to test eject. The step fails on any frame or label overflow, failed matrix row, missing screenshot, failed performance check, failed eject check, Auto Layout constraint conflict or collection layout warning logged by the app. Screenshots, logs, `performance-report.json` and `ui-audit-report.json` are uploaded as the `Aster-ui-audit` artifact.
 
 To run the same audit from a terminal on a Mac:
 
@@ -80,13 +80,15 @@ Without these secrets the workflow builds an ad-hoc signed DMG. The release titl
 - **Native previews and info.** Quick Look with `Space` or `⌘Y`; a right-hand preview pane using `QLPreviewView` with file metadata (`⌥⌘P`); Get Info (`⌘I`) with icon, kind, total size including asynchronous folder size, dates, path, tags, permissions and free space.
 - **File actions.** Inline rename in list, icon, column and gallery views; New Folder (auto-selects the new folder and starts rename); Duplicate; Move to Trash via `FileManager.trashItem`; Delete Immediately with confirmation; Copy, Cut, Paste and Move Items Here; Copy Path; Compress (`zip`/`ditto`); Open With (apps from `NSWorkspace` and an `NSOpenPanel` chooser); Reveal in Finder; Select All.
 - **Undo.** Edit ▸ Undo reverses New Folder, Rename, Duplicate, Move to Trash, Compress and completed transfers. Undo for a copy moves the new copies to the Trash; undo for a move moves the items back.
+- **Smooth navigation and large folders.** Folder reads, metadata gathering and sorting run off the main thread; the current folder stays visible while the next one loads; list and icon updates apply incremental insert/remove diffs; icons and thumbnails use memory and disk caches; the icon view is built lazily; column view reuses ancestor columns; gallery uses a virtualised filmstrip; selection updates use index maps instead of rescanning every item. The built app records first-frame, main-thread block and frame times with `OSSignposter` and ships the numbers in [`docs/performance-audit.md`](docs/performance-audit.md).
+- **Eject volumes.** Mounted DMGs, ejectable drives and removable volumes have an eject button in the sidebar row (on hover and selection), an eject button in the pane header when a pane is inside the volume, an Eject item in the sidebar and pane context menus, a File menu command and `⌘E`. The unmount runs off the main thread, shows a spinner, keeps the row until the system confirms the unmount, refreshes the sidebar and moves panes out of the volume. Failures show a clear message and keep the volume listed.
 - **Live refresh.** Each pane watches its folder with a `DispatchSource` file-system object and reloads after changes from other apps, with a short debounce. Volumes and sidebar mount state also update on mount and unmount notifications.
 - **Transfers.** Copy and move run through a queue with byte progress, a Transfers window (Window ▸ Transfers), Stop, Retry, Clear and Show in Finder. Copies are staged and published only after a complete write. Optional byte-for-byte verification is in Settings.
 - **Cache controls.** Settings → Storage shows disk cache usage, offers a disk cache limit (Off, 128, 256, 512 or 1024 MiB) and clears cached thumbnails. Clearing or turning off the cache never touches user files, transfers, favorites or settings.
 
-## Layout and drag/drop audit
+## Layout, performance and drag/drop audit
 
-The v0.3.0 audit is in [`docs/ui-audit.md`](docs/ui-audit.md). It lists every window, toolbar item, pane, header, status bar, sidebar row, view mode, menu and drag/drop path before the fixes, with the layout and drag/drop gaps found.
+The v0.4.0 smoothness, interaction and eject audit is in [`docs/performance-audit.md`](docs/performance-audit.md). It has before and after numbers for every measured interaction from the real macOS 15 runner, the cause and fix for each stall, the UI bugs found, the eject test result and the 34-row interaction matrix. The v0.3.0 layout audit is in [`docs/ui-audit.md`](docs/ui-audit.md).
 
 Layout fixes:
 
@@ -113,7 +115,7 @@ Drag/drop matrix proved by `--ui-audit` on the macOS 15 runner (real files in a 
 | External `.fileURL` and `NSFilenamesPboardType` pasteboards | Yes | Yes | Yes | Yes |
 | Progress status with Cancel | Yes | Yes | Yes | Yes |
 
-Screenshots rendered by the runner cover 900, 1280 and 1600 point widths at 660 points high in list and grid views with long paths, long file names and the sidebar at 320 points, a compact 390 × 480 window, and before/during/after drag in list and grid views. The 14 PNG files from the passing audit run are in [`docs/screenshots/v0.3.0`](docs/screenshots/v0.3.0). They are offscreen renders of the window frame view cache, not screen captures.
+Screenshots rendered by the runner cover 900, 1280 and 1600 point widths at 660 points high in list and grid views with long paths, long file names and the sidebar at 320 points, a compact 390 × 480 window, and before/during/after drag in list and grid views. The 14 PNG files from the passing v0.4.0 audit run are in [`docs/screenshots/v0.4.0`](docs/screenshots/v0.4.0). They are offscreen renders of the window frame view cache, not screen captures.
 
 ## Keyboard shortcuts
 
@@ -144,6 +146,7 @@ Screenshots rendered by the runner cover 900, 1280 and 1600 point widths at 660 
 | Show/Hide Sidebar | `⌥⌘S` |
 | Show/Hide Preview Pane | `⌥⌘P` |
 | Home / Documents / Downloads / Applications | `⇧⌘H` / `⇧⌘O` / `⌥⌘L` / `⇧⌘A` |
+| Eject Volume | `⌘E` |
 
 ## Safety rules in the code
 
@@ -169,10 +172,13 @@ Screenshots rendered by the runner cover 900, 1280 and 1600 point widths at 660 
 
 - `Sources/AsterCore` – platform-neutral core: file model and sorting, local file system, path input resolver and breadcrumbs, per-folder sort memory, navigation history, drop planner, volume listing, filename search, coordinated file reads, transfer engine and disk cache. Unit tested.
 - `Sources/Aster` – macOS app: AppKit window, toolbar and path bar, sidebar, panes, list/icon/column/gallery views, preview pane, menus, settings, Get Info, View Options and transfers UI.
-- `Sources/Aster/Automation/UIAuditRunner.swift` – in-app `--ui-audit` runner used by CI for window layout checks, screenshots and the drag/drop matrix.
-- `Tests/AsterCoreTests` – XCTest coverage for the core, including layout maths and drop validation rules.
-- `docs/ui-audit.md` – system design and UI audit: inventory, layout risks and drag/drop gaps before the v0.3.0 fixes, plus the post-fix verification results.
-- `docs/screenshots/v0.3.0` – the 14 audit screenshots rendered by the passing macOS 15 workflow run.
+- `Sources/Aster/Automation/UIAuditRunner.swift` – in-app `--ui-audit` runner used by CI for window layout checks, screenshots, drag/drop matrix, performance interactions and the mounted DMG eject test.
+- `Sources/Aster/Support/PerformanceProbe.swift` – `OSSignposter` phase timing, run-loop stall measurements and frame-time series used by the audit.
+- `Tests/AsterCoreTests` – XCTest coverage for the core, including layout maths, drop validation, incremental list diff, cost-limited cache and volume eject state machine tests.
+- `docs/ui-audit.md` – v0.3.0 system design and UI audit: inventory, layout risks and drag/drop gaps before the fixes, plus the post-fix verification results.
+- `docs/performance-audit.md` – v0.4.0 smoothness audit: before/after performance numbers, stall causes and fixes, UI bugs, eject test and the interaction matrix.
+- `docs/screenshots/v0.4.0` – the 14 audit screenshots rendered by the passing macOS 15 workflow run.
+- `docs/screenshots/v0.3.0` – the 14 screenshots from the v0.3.0 layout audit.
 - `Packaging/Info.plist` and `Packaging/AppIcon.icns` – app bundle metadata and icon.
 - `scripts/build-app.sh` – release app bundle builder.
 - `scripts/build-dmg.sh` – release arm64 DMG builder with optional signing and notarization.
@@ -181,4 +187,4 @@ Screenshots rendered by the runner cover 900, 1280 and 1600 point widths at 660 
 
 ## Status
 
-The core has 57 unit tests covering file listing and sorting, path resolution (including rejection of Windows drive paths), breadcrumbs, drop planning and drop validation messages, per-folder sort memory, history, transfers, cache, search and layout maths. The macOS workflow runs the tests (the two cross-volume transfer tests skip on a single-volume runner), builds and verifies the arm64 DMG, and runs the in-app UI audit on the real built app. The passing audit run recorded 0 layout or drag issues, 0 Auto Layout constraint conflicts, 0 collection layout warnings, all 33 drag matrix rows, all 14 screenshots and a minimum window width of 390 points. A synthetic drag matrix cannot replace a physical mouse, so dragging out to other applications, real spring-loaded mouse timing, permission edge cases, physical hot-plug drives and sleep/wake still need hand testing on a Mac. Quick Look, menus and keyboard shortcuts are unchanged from v0.2.0 and still need a hand pass.
+The core has 71 unit tests covering file listing and sorting, path resolution (including rejection of Windows drive paths), breadcrumbs, drop planning and drop validation messages, per-folder sort memory, history, transfers, cache, search, layout maths, incremental list diffs, cost-limited caches and the volume eject state machine. The macOS workflow runs the tests (the two cross-volume transfer tests skip on a single-volume runner), builds and verifies the arm64 DMG, and runs the in-app UI audit on the real built app. The passing v0.4.0 audit run recorded 0 layout or drag issues, 0 Auto Layout constraint conflicts, 0 collection layout warnings, all 34 drag/eject matrix rows, all 25 checks, all 14 screenshots, a minimum window width of 390 points, and passing first-frame, main-thread block, scroll and resize checks; the mounted DMG test ejected the volume and removed its sidebar row. A synthetic drag matrix cannot replace a physical mouse, so dragging out to other applications, real spring-loaded mouse timing, permission edge cases, physical hot-plug drives, failing eject, sleep/wake and tab creation/closing still need hand testing on a Mac. Quick Look, menus and keyboard shortcuts still need a hand pass.
