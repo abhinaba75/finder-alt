@@ -66,6 +66,7 @@ enum MainMenuBuilder {
 
         menu.addItem(item("Open", #selector(WorkspaceWindowController.openSelection(_:)), key: "o"))
         menu.addItem(item("Quick Look", #selector(WorkspaceWindowController.quickLookSelection(_:)), key: "y"))
+        menu.addItem(item("Eject", #selector(WorkspaceWindowController.ejectVolume(_:)), key: "e"))
         menu.addItem(.separator())
 
         menu.addItem(item("Rename", #selector(WorkspaceWindowController.renameSelection(_:)), key: ""))

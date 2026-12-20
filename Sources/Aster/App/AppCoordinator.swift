@@ -17,6 +17,7 @@ final class AppCoordinator {
         let recents = RecentsStore(defaults: defaults)
         let undo = UndoService()
         let clipboard = ClipboardState()
+        let volumes = VolumeCenter()
         self.context = AppContext(
             settings: settings,
             favorites: favorites,
@@ -24,7 +25,8 @@ final class AppCoordinator {
             thumbnails: thumbnails,
             recents: recents,
             undo: undo,
-            clipboard: clipboard
+            clipboard: clipboard,
+            volumes: volumes
         )
         transfers.windowProvider = { [weak self] in self?.sheetWindow() }
         transfers.onJobFinished = { [weak self] job in

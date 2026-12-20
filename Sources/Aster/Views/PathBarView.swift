@@ -126,6 +126,9 @@ final class PathBarView: NSView, NSTextFieldDelegate {
 
     /// Updates the shown folder and rebuilds clickable breadcrumb segments.
     func update(url: URL, breadcrumbs: [PathSegment]) {
+        if currentURL == url, lastBreadcrumbs == breadcrumbs, !isEditingAddress, !crumbStack.arrangedSubviews.isEmpty {
+            return
+        }
         currentURL = url
         lastBreadcrumbs = breadcrumbs
         guard !isEditingAddress else { return }
@@ -340,10 +343,27 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         rebuildBreadcrumbs()
     }
 
+    private static let volumeNameLock = NSLock()
+    private static var volumeNameCache: [String: String] = [:]
+
     static func volumeName(for url: URL) -> String {
-        if let values = try? url.resourceValues(forKeys: [.volumeNameKey]), let name = values.volumeName, !name.isEmpty {
-            return name
+        let key = url.standardizedFileURL.path
+        volumeNameLock.lock()
+        if let cached = volumeNameCache[key] {
+            volumeNameLock.unlock()
+            return cached
         }
-        return "Macintosh HD"
+        volumeNameLock.unlock()
+        let resolved: String
+        if let values = try? url.resourceValues(forKeys: [.volumeNameKey]), let name = values.volumeName, !name.isEmpty {
+            resolved = name
+        } else {
+            resolved = "Macintosh HD"
+        }
+        volumeNameLock.lock()
+        if volumeNameCache.count > 64 { volumeNameCache.removeAll(keepingCapacity: true) }
+        volumeNameCache[key] = resolved
+        volumeNameLock.unlock()
+        return resolved
     }
 }

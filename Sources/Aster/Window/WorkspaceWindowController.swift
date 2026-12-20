@@ -41,6 +41,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var viewOptionsController: ViewOptionsWindowController?
     private var activePaneCancellables = Set<AnyCancellable>()
     private var cancellables = Set<AnyCancellable>()
+    private var chromeScheduled = false
+    private var lastChromeTitle = ""
+    private var lastViewMode: PaneViewMode?
+    private var lastSortMenuKey = ""
 
     init(initialURL: URL, coordinator: AppCoordinator) {
         self.context = coordinator.context
@@ -87,13 +91,30 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         setupToolbar()
         window.toolbarStyle = .unified
         bindActivePane()
-        context.undo.$canUndo
+        context.volumes.$lastEjectFailure
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { self?.syncChrome() }
+            .sink { [weak self] failure in
+                guard let self, let failure else { return }
+                self.presentEjectFailure(failure)
             }
             .store(in: &cancellables)
         syncChrome()
+    }
+
+    private func presentEjectFailure(_ failure: VolumeEjectFailure) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Could Not Eject “\(failure.volumeName)”"
+        alert.informativeText = failure.message
+        alert.addButton(withTitle: "OK")
+        if let window {
+            alert.beginSheetModal(for: window) { [weak self] _ in
+                self?.context.volumes.dismissEjectFailure()
+            }
+        } else {
+            alert.runModal()
+            context.volumes.dismissEjectFailure()
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -213,11 +234,59 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private func bindActivePane() {
         activePaneCancellables.removeAll()
         let model = activePane.model
-        model.objectWillChange
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { self?.syncChrome() }
-            }
+        // Only chrome-relevant changes trigger a window chrome pass. Selection
+        // and item changes no longer rebuild the path bar or sort menu.
+        model.$currentURL
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.scheduleChromeSync() } }
             .store(in: &activePaneCancellables)
+        model.$virtualTitle
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.scheduleChromeSync() } }
+            .store(in: &activePaneCancellables)
+        model.$canGoBack
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.scheduleChromeSync() } }
+            .store(in: &activePaneCancellables)
+        model.$canGoForward
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.scheduleChromeSync() } }
+            .store(in: &activePaneCancellables)
+        model.$viewMode
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.scheduleChromeSync() } }
+            .store(in: &activePaneCancellables)
+        model.$sortOrder
+            .map { "\($0.field.rawValue)|\($0.ascending)|\($0.foldersFirst)" }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.scheduleChromeSync() } }
+            .store(in: &activePaneCancellables)
+        model.$filterText
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.scheduleChromeSync() } }
+            .store(in: &activePaneCancellables)
+        model.$searchScope
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.scheduleChromeSync() } }
+            .store(in: &activePaneCancellables)
+    }
+
+    private func scheduleChromeSync() {
+        guard !chromeScheduled else { return }
+        chromeScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.chromeScheduled = false
+            self.syncChrome()
+        }
     }
 
     private func syncChrome() {
@@ -225,31 +294,56 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         let phase = PerformanceProbe.shared.beginPhase("WindowChrome", detail: "sync window")
         defer { PerformanceProbe.shared.endPhase(phase) }
         let model = workspace.activePane.model
-        window.title = model.displayName
-        window.representedURL = model.isVirtual ? nil : model.currentURL
-        window.subtitle = model.isVirtual ? "Saved Search" : ""
+        let title = model.displayName
+        if lastChromeTitle != title || window.title != title {
+            lastChromeTitle = title
+            window.title = title
+        }
+        let represented: URL? = model.isVirtual ? nil : model.currentURL
+        if window.representedURL != represented {
+            window.representedURL = represented
+        }
+        let subtitle = model.isVirtual ? "Saved Search" : ""
+        if window.subtitle != subtitle {
+            window.subtitle = subtitle
+        }
 
-        backItem?.isEnabled = model.canGoBack
-        forwardItem?.isEnabled = model.canGoForward
+        if backItem?.isEnabled != model.canGoBack {
+            backItem?.isEnabled = model.canGoBack
+        }
+        if forwardItem?.isEnabled != model.canGoForward {
+            forwardItem?.isEnabled = model.canGoForward
+        }
 
-        updateViewModeToolbarItem(model.viewMode)
-        sortItem?.menu = makeSortMenu(order: model.sortOrder)
+        if lastViewMode != model.viewMode {
+            lastViewMode = model.viewMode
+            updateViewModeToolbarItem(model.viewMode)
+        }
+        let sortKey = "\(model.sortOrder.field.rawValue)|\(model.sortOrder.ascending)|\(model.sortOrder.foldersFirst)"
+        if lastSortMenuKey != sortKey {
+            lastSortMenuKey = sortKey
+            sortItem?.menu = makeSortMenu(order: model.sortOrder)
+        }
 
         if let field = searchItem?.searchField {
             if field.stringValue != model.filterText {
                 field.stringValue = model.filterText
             }
+            let placeholder: String
             if model.isVirtual, let virtual = model.virtualTitle {
-                field.placeholderString = "Filter \(virtual)"
+                placeholder = "Filter \(virtual)"
             } else {
                 switch model.searchScope {
                 case .folder:
-                    field.placeholderString = "Filter in \(model.displayName)"
+                    placeholder = "Filter in \(model.displayName)"
                 case .subfolders:
-                    field.placeholderString = "Search \(model.displayName) and Subfolders"
+                    placeholder = "Search \(model.displayName) and Subfolders"
                 case .thisMac:
-                    field.placeholderString = "Search This Mac"
+                    placeholder = "Search This Mac"
                 }
+            }
+            if field.placeholderString != placeholder {
+                field.placeholderString = placeholder
             }
         }
 
@@ -268,7 +362,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             }
         }
 
-        sidebarItem?.toolTip = workspace.isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"
+        let sidebarTip = workspace.isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"
+        if sidebarItem?.toolTip != sidebarTip {
+            sidebarItem?.toolTip = sidebarTip
+        }
     }
 
     private func makeSortMenu(order: FileSortOrder) -> NSMenu {
@@ -768,6 +865,25 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         syncChrome()
     }
 
+    // MARK: Eject
+
+    func performEjectVolume(_ volume: VolumeItem) {
+        workspace.preparePanesForEject(volume)
+        context.volumes.eject(volume)
+    }
+
+    @objc func ejectVolume(_ sender: Any?) {
+        guard let volume = context.volumes.ejectableVolume(containing: activePane.model.currentURL) else {
+            NSSound.beep()
+            return
+        }
+        performEjectVolume(volume)
+    }
+
+    func ejectableVolumeForActivePane() -> VolumeItem? {
+        context.volumes.ejectableVolume(containing: activePane.model.currentURL)
+    }
+
     // MARK: Menu validation
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -808,6 +924,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return selectionCount > 0
         case #selector(newFolder(_:)):
             return !model.isVirtual
+
+        case #selector(ejectVolume(_:)):
+            guard let volume = ejectableVolumeForActivePane() else {
+                menuItem.title = "Eject"
+                return false
+            }
+            let ejecting = context.volumes.isEjecting(volume)
+            menuItem.title = ejecting ? "Ejecting “\(volume.name)”…" : "Eject “\(volume.name)”"
+            return !ejecting
 
         case #selector(viewAsIcons(_:)):
             menuItem.state = model.viewMode == .icons ? .on : .off
