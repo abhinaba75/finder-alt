@@ -34,11 +34,20 @@ swift test
 
 ### arm64 DMG and releases
 
-The `Build macOS DMG` GitHub Actions workflow runs on `macos-15` (Apple Silicon), runs the tests, builds the arm64 app and DMG, mounts the DMG and verifies `Aster.app`, the `Applications` shortcut, the arm64 architecture and the code signature. It uploads `Aster-<version>-arm64.dmg` and its `.sha256` checksum as artifacts. A version tag such as `v0.2.0` also publishes a GitHub release when it matches `CFBundleShortVersionString`:
+The `Build macOS DMG` GitHub Actions workflow runs on `macos-15` (Apple Silicon), runs the tests, builds the arm64 app and DMG, mounts the DMG and verifies `Aster.app`, the `Applications` shortcut, the arm64 architecture and the code signature. It uploads `Aster-<version>-arm64.dmg` and its `.sha256` checksum as artifacts. A version tag such as `v0.3.0` also publishes a GitHub release when it matches `CFBundleShortVersionString`:
 
-https://github.com/abhinaba75/finder-alt/releases
+https://github.com/abhinaba75/finder-alt/releases/tag/v0.3.0
 
-The workflow also launches the built app on the runner and captures a screenshot artifact (`Aster-ci-screenshot`). This is a startup smoke check and does not exercise interactive UI.
+After building, the workflow launches the built app with its built-in `--ui-audit <directory>` automation mode. The running app resizes its real window, renders the window frame and its view hierarchy offscreen into PNG screenshots (the hosted runner does not grant screen capture permission, and offscreen rendering also covers 1280 and 1600 point windows on its 1024 point display), checks every visible frame against its superview and the window, and drives the pane, sidebar, workspace and transfer code through a drag/drop matrix on real files. The step fails on any frame or label overflow, failed matrix row, missing screenshot, Auto Layout constraint conflict or collection layout warning logged by the app. Screenshots, logs and `ui-audit-report.json` are uploaded as the `Aster-ui-audit` artifact.
+
+To run the same audit from a terminal on a Mac:
+
+```sh
+./scripts/build-app.sh
+open -n --stdout /tmp/aster-ui-audit.stdout --stderr /tmp/aster-ui-audit.stderr \
+  dist/Aster.app --args --ui-audit "$PWD/dist/ui-audit"
+cat dist/ui-audit/ui-audit-report.json
+```
 
 Build the DMG locally on an Apple Silicon Mac:
 
@@ -64,9 +73,9 @@ Without these secrets the workflow builds an ad-hoc signed DMG. The release titl
 - **Real Mac paths.** The path bar shows the real Mac path with forward slashes, for example `/Users/you/Downloads`, as clickable breadcrumb segments. Click the bar, click the pencil, or press `⌘L` to edit the full path. Typed paths accept `/Users/...`, `~/Documents`, quoted paths and paths relative to the current folder. Windows drive paths such as `C:\Users\you` are never mapped to fake drives: Aster shows a clear message that Windows drive paths do not exist on this Mac. `Copy Path` copies the real POSIX path. There is no `C:\` toggle or path-style setting.
 - **Native sidebar.** An `NSOutlineView` inside an `NSVisualEffectView` source list with Favorites (Home, Desktop, Documents, Downloads, Applications, AirDrop when present, and Recents), iCloud (when iCloud Drive exists), Locations (Computer, Trash), mounted Volumes and standard Finder Tags with colours. Clicking an item navigates the active pane. The sidebar is collapsible (`⌥⌘S`, toolbar button, or View menu) and remembers its width.
 - **Two independent panes.** Each pane has its own folder, history, view mode, sort order, search scope and selection. The active pane has an accent bar and accent-coloured title. The panes share the remaining space evenly unless you drag the divider.
-- **Drag and drop.** Drag files and folders between panes, into sidebar folders, and into the Trash; drag items out to Finder, Mail, Terminal and other apps; drag files from other apps into a pane. Same-volume drags move, cross-volume drags copy, Option copies and Command moves. Multi-item drags, spring-loaded folders (hover about a second), drop highlight feedback, progress in the status bar and toolbar, and Undo are supported. Transfers use the safe transfer queue with conflict prompts (Keep Both, Skip or Cancel); nothing is silently overwritten.
-- **Sorting and view options.** Sort By is in the toolbar, in each pane's status bar, in View ▸ Sort By and in context menus. Sort fields are Name, Kind, Date Modified, Date Added, Size and Tags, ascending or descending, with Folders on Top. Each folder remembers its sort field and direction. You can save the active sort as the default for new folders and reset folder sort memory in Show View Options (`⌘J`).
-- **Four views.** List (`⌘2`) with Name, Date Modified, Size and Kind columns (Kind hides on narrow panes) and tag dots beside names; Icons (`⌘1`) with Quick Look thumbnails; Columns (`⌘3`) with ancestor columns and the current folder; Gallery (`⌘4`) with a large preview, metadata and a draggable filmstrip.
+- **Drag and drop.** Drag files and folders between panes, onto folder items, into sidebar favorites, and into the Trash; drag items out to Finder, Mail, Terminal and other apps; drag files from other apps into a pane. Same-volume drags move, cross-volume drags copy, Option copies and Command moves. While dragging, the destination pane gets an accent border and tint, the hovered folder row or cell is highlighted, list view draws an insertion line between rows, a floating label shows the count and operation (for example “Move 3 items to Documents” or “Copy 2 items”), and rejected drops show a short reason. Icon/grid drag sessions start from the collection item with the selected file URLs. Multi-item drags, spring-loaded folders (hover about a second), opening a hovered folder, progress with Cancel in the pane status bar, and Undo are supported. Transfers use the safe transfer queue with conflict prompts (Keep Both, Skip or Cancel); nothing is silently overwritten.
+- **Sorting and view options.** Sort By is in the toolbar, in View ▸ Sort By and in context menus. Sort fields are Name, Kind, Date Modified, Date Added, Size and Tags, ascending or descending, with Folders on Top. Each folder remembers its sort field and direction. You can save the active sort as the default for new folders and reset folder sort memory in Show View Options (`⌘J`).
+- **Four views.** List (`⌘2`) with Name, Date Modified, Size and Kind columns (columns hide as the pane narrows) and tag dots beside names; Icons (`⌘1`) with Quick Look thumbnails; Columns (`⌘3`) with ancestor columns and the current folder; Gallery (`⌘4`) with a large preview, metadata and a draggable filmstrip. Gallery metadata collapses on narrow panes.
 - **Search and filters.** The toolbar search field (`⌘F`) filters the current folder. While a query is active, a scope control in the pane header switches between Folder, Subfolders and This Mac. Subfolders uses the core filename search; This Mac and sidebar Tags use Spotlight (`NSMetadataQuery`). Hidden files toggle with `⇧⌘.` or View menu.
 - **Native previews and info.** Quick Look with `Space` or `⌘Y`; a right-hand preview pane using `QLPreviewView` with file metadata (`⌥⌘P`); Get Info (`⌘I`) with icon, kind, total size including asynchronous folder size, dates, path, tags, permissions and free space.
 - **File actions.** Inline rename in list, icon, column and gallery views; New Folder (auto-selects the new folder and starts rename); Duplicate; Move to Trash via `FileManager.trashItem`; Delete Immediately with confirmation; Copy, Cut, Paste and Move Items Here; Copy Path; Compress (`zip`/`ditto`); Open With (apps from `NSWorkspace` and an `NSOpenPanel` chooser); Reveal in Finder; Select All.
@@ -74,6 +83,37 @@ Without these secrets the workflow builds an ad-hoc signed DMG. The release titl
 - **Live refresh.** Each pane watches its folder with a `DispatchSource` file-system object and reloads after changes from other apps, with a short debounce. Volumes and sidebar mount state also update on mount and unmount notifications.
 - **Transfers.** Copy and move run through a queue with byte progress, a Transfers window (Window ▸ Transfers), Stop, Retry, Clear and Show in Finder. Copies are staged and published only after a complete write. Optional byte-for-byte verification is in Settings.
 - **Cache controls.** Settings → Storage shows disk cache usage, offers a disk cache limit (Off, 128, 256, 512 or 1024 MiB) and clears cached thumbnails. Clearing or turning off the cache never touches user files, transfers, favorites or settings.
+
+## Layout and drag/drop audit
+
+The v0.3.0 audit is in [`docs/ui-audit.md`](docs/ui-audit.md). It lists every window, toolbar item, pane, header, status bar, sidebar row, view mode, menu and drag/drop path before the fixes, with the layout and drag/drop gaps found.
+
+Layout fixes:
+
+- Pure layout decisions live in `AsterCore/Services/LayoutMath.swift` and are unit tested: adaptive sidebar width, equal pane balancing, automatic preview collapse below 600 pt of browser width, list column visibility, grid item sizing with inset slack, gallery metadata/filmstrip sizing, compact header visibility and breadcrumb fitting.
+- Toolbar View and Sort are menu toolbar items that collapse into the toolbar overflow menu. The pane status bar no longer duplicates sorting.
+- The path bar uses non-scrolling breadcrumb buttons with ellipsis and a hidden-folder menu; long paths never push the titlebar or toolbar wider. The window minimum size is 390 × 480 points and is checked by the audit.
+- The pane header, scope popup, status bar, sidebar rows, list cells, preview pane, grid cells and gallery metadata use Auto Layout with compression resistance and truncation or wrapping. The audit checks 390, 600, 900, 1280 and 1600 point widths at 480–800 point heights.
+- List rows use the plain table style, list columns only appear when the pane leaves Name enough room (Size from 220 pt, Date Modified from 380 pt, Kind from 480 pt), and Name takes the remaining width.
+- The icon view uses a custom `AdaptiveIconFlowLayout` that computes centered item frames from `LayoutMath` instead of `NSCollectionViewFlowLayout`, so item widths never trip flow-layout validation during transient pane sizes.
+- The gallery filmstrip reserves room for the legacy horizontal scroller and its metadata column collapses on narrow panes. Sidebar width requests are clamped against the browser minimum before they reach the split view, so compact windows do not enter a layout loop.
+- Settings, View Options and Get Info are resizable; Get Info scrolls and wraps long paths.
+
+Drag/drop matrix proved by `--ui-audit` on the macOS 15 runner (real files in a temporary fixture, screenshots before/during/after):
+
+| Source → destination | List | Icons/grid | Columns | Gallery |
+| --- | --- | --- | --- | --- |
+| Source URLs for selected items | Yes | Yes (collection item drag helper) | Yes | Yes |
+| Move single/multiple onto folder item | Yes | Yes | Yes | Yes |
+| Option copy onto folder item | Yes | Yes | Yes | Yes |
+| Reject folder dropped into itself | Yes (no-drop reason) | Yes | Yes | Yes |
+| Spring-load hover into folder | Yes | Yes | Yes | Yes |
+| Drop into open pane / insertion line | Yes (insertion line) | — | — | — |
+| Sidebar favorite, Trash, sidebar source row | Yes | Yes | Yes | Yes |
+| External `.fileURL` and `NSFilenamesPboardType` pasteboards | Yes | Yes | Yes | Yes |
+| Progress status with Cancel | Yes | Yes | Yes | Yes |
+
+Screenshots rendered by the runner cover 900, 1280 and 1600 point widths at 660 points high in list and grid views with long paths, long file names and the sidebar at 320 points, a compact 390 × 480 window, and before/during/after drag in list and grid views. The 14 PNG files from the passing audit run are in [`docs/screenshots/v0.3.0`](docs/screenshots/v0.3.0). They are offscreen renders of the window frame view cache, not screen captures.
 
 ## Keyboard shortcuts
 
@@ -129,13 +169,16 @@ Without these secrets the workflow builds an ad-hoc signed DMG. The release titl
 
 - `Sources/AsterCore` – platform-neutral core: file model and sorting, local file system, path input resolver and breadcrumbs, per-folder sort memory, navigation history, drop planner, volume listing, filename search, coordinated file reads, transfer engine and disk cache. Unit tested.
 - `Sources/Aster` – macOS app: AppKit window, toolbar and path bar, sidebar, panes, list/icon/column/gallery views, preview pane, menus, settings, Get Info, View Options and transfers UI.
-- `Tests/AsterCoreTests` – XCTest coverage for the core.
+- `Sources/Aster/Automation/UIAuditRunner.swift` – in-app `--ui-audit` runner used by CI for window layout checks, screenshots and the drag/drop matrix.
+- `Tests/AsterCoreTests` – XCTest coverage for the core, including layout maths and drop validation rules.
+- `docs/ui-audit.md` – system design and UI audit: inventory, layout risks and drag/drop gaps before the v0.3.0 fixes, plus the post-fix verification results.
+- `docs/screenshots/v0.3.0` – the 14 audit screenshots rendered by the passing macOS 15 workflow run.
 - `Packaging/Info.plist` and `Packaging/AppIcon.icns` – app bundle metadata and icon.
 - `scripts/build-app.sh` – release app bundle builder.
 - `scripts/build-dmg.sh` – release arm64 DMG builder with optional signing and notarization.
-- `.github/workflows/build-macos-dmg.yml` – tests, builds the arm64 DMG, verifies the mounted DMG, attempts a CI screenshot, uploads artifacts and publishes tagged releases.
+- `.github/workflows/build-macos-dmg.yml` – tests, builds the arm64 DMG, verifies the mounted DMG, runs the real UI audit with screenshots, fails on layout constraint conflicts or collection layout warnings, uploads artifacts and publishes tagged releases.
 - `scripts/make-icon.py` – regenerates the icon with the Python standard library.
 
 ## Status
 
-The core has 44 unit tests covering file listing and sorting, path resolution (including rejection of Windows drive paths), breadcrumbs, drop planning, per-folder sort memory, history, transfers, cache and search. The macOS workflow runs the tests (the two cross-volume transfer tests skip on a single-volume runner) and builds the app and DMG. The UI compiles in CI, and the workflow launches the built app and uploads a startup screenshot artifact. Live interactions such as drag and drop, Quick Look, the preview pane, search scopes, menus and keyboard shortcuts have not been hand-tested on a Mac yet.
+The core has 57 unit tests covering file listing and sorting, path resolution (including rejection of Windows drive paths), breadcrumbs, drop planning and drop validation messages, per-folder sort memory, history, transfers, cache, search and layout maths. The macOS workflow runs the tests (the two cross-volume transfer tests skip on a single-volume runner), builds and verifies the arm64 DMG, and runs the in-app UI audit on the real built app. The passing audit run recorded 0 layout or drag issues, 0 Auto Layout constraint conflicts, 0 collection layout warnings, all 33 drag matrix rows, all 14 screenshots and a minimum window width of 390 points. A synthetic drag matrix cannot replace a physical mouse, so dragging out to other applications, real spring-loaded mouse timing, permission edge cases, physical hot-plug drives and sleep/wake still need hand testing on a Mac. Quick Look, menus and keyboard shortcuts are unchanged from v0.2.0 and still need a hand pass.
