@@ -34,7 +34,8 @@ final class PaneModel: ObservableObject {
     @Published var sortOrder: FileSortOrder {
         didSet {
             guard oldValue != sortOrder else { return }
-            if !isApplyingStoredSort, virtualTitle == nil {
+            guard !isApplyingStoredSort else { return }
+            if virtualTitle == nil {
                 sortDidChange(currentURL, sortOrder)
             }
             scheduleDisplayRebuild()
@@ -61,6 +62,11 @@ final class PaneModel: ObservableObject {
 
     private(set) var folderItems: [FileItem] = []
     private(set) var searchItems: [FileItem] = []
+    /// The folder whose items are currently on screen. While another folder is
+    /// loading this still points at the last-known-good folder, so the view can
+    /// stay in place instead of flashing blank.
+    private(set) var loadedFolderURL: URL?
+    private var indexByID: [FileItem.ID: Int] = [:]
     private var history: PaneHistory
     private let sortProvider: (URL) -> FileSortOrder
     private let sortDidChange: (URL, FileSortOrder) -> Void
@@ -100,7 +106,20 @@ final class PaneModel: ObservableObject {
     // MARK: Derived values
 
     var selectedItems: [FileItem] {
-        items.filter { selectedIDs.contains($0.id) }
+        guard !selectedIDs.isEmpty else { return [] }
+        if selectedIDs.count == 1 {
+            guard let id = selectedIDs.first, let index = indexByID[id], items.indices.contains(index) else { return [] }
+            return [items[index]]
+        }
+        let indexes = selectedIDs.compactMap { indexByID[$0] }.filter { items.indices.contains($0) }.sorted()
+        return indexes.map { items[$0] }
+    }
+
+    /// True while the pane still shows the previous folder and the new folder
+    /// has not finished loading yet.
+    var isShowingStaleContent: Bool {
+        virtualTitle == nil && state == .loading && loadedFolderURL != nil
+            && loadedFolderURL?.standardizedFileURL != currentURL.standardizedFileURL
     }
 
     var canGoUp: Bool {
@@ -132,7 +151,7 @@ final class PaneModel: ObservableObject {
         if target == currentURL {
             if virtualTitle != nil {
                 leaveVirtualLocation()
-                startLoad(clearExisting: true)
+                startLoad(clearExisting: false)
             } else {
                 refresh()
             }
@@ -143,7 +162,7 @@ final class PaneModel: ObservableObject {
         updateHistoryFlags()
         prepareForDifferentFolder()
         applyStoredSort(for: target)
-        startLoad(clearExisting: true)
+        startLoad(clearExisting: false)
     }
 
     func goBack() {
@@ -152,7 +171,7 @@ final class PaneModel: ObservableObject {
         updateHistoryFlags()
         prepareForDifferentFolder()
         applyStoredSort(for: target)
-        startLoad(clearExisting: true)
+        startLoad(clearExisting: false)
     }
 
     func goForward() {
@@ -161,7 +180,7 @@ final class PaneModel: ObservableObject {
         updateHistoryFlags()
         prepareForDifferentFolder()
         applyStoredSort(for: target)
-        startLoad(clearExisting: true)
+        startLoad(clearExisting: false)
     }
 
     func goUp() {
@@ -220,10 +239,8 @@ final class PaneModel: ObservableObject {
         suppressFilterChange = true
         filterText = ""
         suppressFilterChange = false
-        folderItems = []
         searchItems = []
-        items = []
-        selectedIDs = []
+        if !selectedIDs.isEmpty { selectedIDs = [] }
     }
 
     // MARK: Virtual folders (Recents, Tags)
@@ -241,19 +258,20 @@ final class PaneModel: ObservableObject {
         searchSummary = nil
         virtualTitle = title
         virtualReload = reload
+        loadedFolderURL = nil
         folderItems = newItems
-        selectedIDs = []
-        state = .loaded
-        scheduleDisplayRebuild()
+        if !selectedIDs.isEmpty { selectedIDs = [] }
+        items = []
+        indexByID = [:]
+        state = .loading
+        scheduleDisplayRebuild(markLoaded: true, loadedURL: nil, selectionAfterApply: [])
     }
 
     func updateVirtualItems(_ newItems: [FileItem]) {
         guard virtualTitle != nil else { return }
         folderItems = newItems
-        state = .loaded
-        let validIDs = Set(newItems.map(\.id))
-        selectedIDs = selectedIDs.intersection(validIDs)
-        scheduleDisplayRebuild()
+        loadedFolderURL = nil
+        scheduleDisplayRebuild(markLoaded: true, loadedURL: nil, selectionAfterApply: nil)
     }
 
     // MARK: Folder loading
@@ -267,7 +285,10 @@ final class PaneModel: ObservableObject {
 
         if clearExisting {
             folderItems = []
+            searchItems = []
             items = []
+            indexByID = [:]
+            loadedFolderURL = nil
             selectedIDs = []
         }
         state = .loading
@@ -297,16 +318,21 @@ final class PaneModel: ObservableObject {
         let phase = PerformanceProbe.shared.beginPhase("FinishLoad", detail: "\(loaded.count) items")
         defer { PerformanceProbe.shared.endPhase(phase) }
         folderItems = loaded
-        state = .loaded
 
-        let validIDs = Set(loaded.map(\.id))
+        // Selection is resolved when the sorted list is applied so the old
+        // folder stays on screen, untouched, until the new one is ready.
+        let nextSelection: Set<FileItem.ID>
         if let pending = pendingSelectionID {
             pendingSelectionID = nil
-            selectedIDs = validIDs.contains(pending) ? [pending] : []
+            nextSelection = [pending]
         } else {
-            selectedIDs = selectedIDs.intersection(validIDs)
+            nextSelection = selectedIDs
         }
-        scheduleDisplayRebuild()
+        scheduleDisplayRebuild(
+            markLoaded: true,
+            loadedURL: currentURL,
+            selectionAfterApply: nextSelection
+        )
         startWatching()
         if resumeSearchAfterLoad {
             resumeSearchAfterLoad = false
@@ -321,6 +347,8 @@ final class PaneModel: ObservableObject {
         folderItems = []
         searchItems = []
         items = []
+        indexByID = [:]
+        loadedFolderURL = nil
         selectedIDs = []
         state = .failed(error.localizedDescription)
     }
@@ -350,7 +378,16 @@ final class PaneModel: ObservableObject {
 
     // MARK: Visible items, sorting and name filtering
 
-    private func scheduleDisplayRebuild() {
+    private struct RebuiltList {
+        let items: [FileItem]
+        let indexByID: [FileItem.ID: Int]
+    }
+
+    private func scheduleDisplayRebuild(
+        markLoaded: Bool = false,
+        loadedURL: URL? = nil,
+        selectionAfterApply: Set<FileItem.ID>? = nil
+    ) {
         rebuildGeneration += 1
         let generation = rebuildGeneration
         rebuildTask?.cancel()
@@ -360,22 +397,36 @@ final class PaneModel: ObservableObject {
         let query = searchQuery
 
         rebuildTask = Task { [weak self] in
-            let rebuilt: [FileItem] = await Task.detached(priority: .userInitiated) {
+            let rebuilt: RebuiltList = await Task.detached(priority: .userInitiated) {
                 let token = PerformanceProbe.shared.beginPhase("SortFilter", detail: "\(source.count) items")
                 defer { PerformanceProbe.shared.endPhase(token) }
                 var list = source
                 if !query.isEmpty {
                     list = LocalFileSystem.filter(list, query: query)
                 }
-                return LocalFileSystem.sort(list, by: order)
+                list = LocalFileSystem.sort(list, by: order)
+                var indexes: [FileItem.ID: Int] = [:]
+                indexes.reserveCapacity(list.count)
+                for (index, item) in list.enumerated() {
+                    indexes[item.id] = index
+                }
+                return RebuiltList(items: list, indexByID: indexes)
             }.value
 
             guard let self, !Task.isCancelled, self.rebuildGeneration == generation else { return }
             let phase = PerformanceProbe.shared.beginPhase("FinishLoad", detail: "apply sorted items")
             defer { PerformanceProbe.shared.endPhase(phase) }
-            let newIDs = Set(rebuilt.map(\.id))
-            self.items = rebuilt
-            self.selectedIDs = self.selectedIDs.intersection(newIDs)
+            self.items = rebuilt.items
+            self.indexByID = rebuilt.indexByID
+            let baseSelection = selectionAfterApply ?? self.selectedIDs
+            let newSelection = baseSelection.filter { rebuilt.indexByID[$0] != nil }
+            if newSelection != self.selectedIDs {
+                self.selectedIDs = newSelection
+            }
+            if markLoaded {
+                self.loadedFolderURL = loadedURL
+                self.state = .loaded
+            }
         }
     }
 
