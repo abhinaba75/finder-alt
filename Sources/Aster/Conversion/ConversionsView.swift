@@ -228,9 +228,17 @@ struct ConversionJobRow: View {
                 .foregroundStyle(statusColor)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 5) {
-                Text("\(job.sourceName) → \(job.targetLabel)")
+                Text(job.displayName)
                     .font(.headline)
                     .lineLimit(1)
+                if job.isBatch {
+                    Text("Merge order: \(job.mergeOrderText)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .accessibilityLabel("Merge order: \(job.mergeOrderText)")
+                }
                 if job.state == .running {
                     ProgressView(value: min(max(job.fraction, 0), 1))
                         .progressViewStyle(.linear)
@@ -243,6 +251,13 @@ struct ConversionJobRow: View {
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(Color.red)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let notice = job.notice {
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(Color.orange)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }

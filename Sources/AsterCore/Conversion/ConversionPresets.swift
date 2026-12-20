@@ -1,5 +1,10 @@
 import Foundation
 
+public extension Notification.Name {
+    static let conversionPresetsChanged = Notification.Name("aster.conversion.presetsChanged")
+    static let conversionHistoryCleared = Notification.Name("aster.conversion.historyCleared")
+}
+
 /// A named conversion shortcut: source family, target format, output rule
 /// and optional quality. Presets appear in the Convert to menu and the donut.
 public struct ConversionPreset: Codable, Equatable, Identifiable, Sendable {

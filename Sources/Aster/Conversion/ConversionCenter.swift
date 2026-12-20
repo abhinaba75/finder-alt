@@ -21,10 +21,18 @@ struct DonutAuditSnapshot: Equatable {
 final class ConversionCenter: ObservableObject {
     @Published private(set) var jobs: [ConversionJob] = []
     @Published private(set) var historyEntries: [ConversionHistoryEntry] = []
+    @Published private(set) var presets: [ConversionPreset] = []
     let settings: ConversionSettingsStore
     let options: ConversionPreferences
     let history: ConversionHistoryStore
     let onboarding: ConversionOnboardingController
+    let ruleStore: ConversionRuleStore
+    let presetStore: ConversionPresetStore
+    let prompts = ConversionPromptController()
+    /// Tests and audit can replace this to simulate a Trash failure.
+    var trashOriginalHandler: ((URL) throws -> Void) = { url in
+        _ = try LocalFileSystem.moveToTrash(at: url)
+    }
     let donut = DonutController()
     private let client: ConversionClient
     private let queue: ConversionQueue
@@ -61,6 +69,10 @@ final class ConversionCenter: ObservableObject {
         self.history = history
         self.onboarding = ConversionOnboardingController(preferences: options)
         self.historyEntries = history.entries
+        self.ruleStore = ConversionRuleStore(defaults: defaults)
+        let presetStore = ConversionPresetStore(defaults: defaults)
+        self.presetStore = presetStore
+        self.presets = presetStore.presets
         let client = ConversionClient(helperURL: helperURL)
         self.client = client
         let queue = ConversionQueue(transport: client, maxConcurrentJobs: 2)
@@ -95,6 +107,24 @@ final class ConversionCenter: ObservableObject {
                 self?.historySettingChanged()
             }
         }
+        NotificationCenter.default.addObserver(
+            forName: .conversionPresetsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.reloadPresets()
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: .conversionHistoryCleared,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.reloadHistory()
+            }
+        }
     }
 
     private func historySettingChanged() {
@@ -124,9 +154,61 @@ final class ConversionCenter: ObservableObject {
     /// Plan for the File menu, toolbar and shortcut entry. It depends on the
     /// master switch and family switches, not on the context menu switch.
     func actionPlan(for sources: [URL]) -> ConversionMenuPlan? {
-        ConversionMenuBuilder.donutPlan(for: sources) { [settings] key in
+        ConversionMenuBuilder.donutPlan(for: sources, presets: presetStore.presets) { [settings] key in
             settings.isOn(key: key)
         }
+    }
+
+    // MARK: Output rules and presets
+
+    /// Rule after applying the output switches. A switch that is off keeps
+    /// the safe default for its field.
+    func effectiveRule(preset: ConversionPreset? = nil) -> ConversionOutputRule {
+        var rule = preset?.outputRule ?? ruleStore.rule
+        if !settings.isOn(key: "output.location") {
+            rule.locationKind = .sameFolder
+            rule.chosenFolderPath = ""
+        }
+        if !settings.isOn(key: "output.naming") {
+            rule.namePattern = ConversionOutputRule.defaultNamePattern
+        }
+        if !settings.isOn(key: "output.collision") {
+            rule.collisionPolicy = .addNumber
+        }
+        if !settings.isOn(key: "output.originalHandling") {
+            rule.originalHandling = .keep
+        }
+        if !settings.isOn(key: "tools.mergeOrder") {
+            rule.mergeOrder = .name
+        }
+        return rule
+    }
+
+    func reloadPresets() {
+        presets = presetStore.presets
+    }
+
+    @discardableResult
+    func savePreset(_ preset: ConversionPreset) -> [String] {
+        let errors = presetStore.save(preset)
+        reloadPresets()
+        return errors
+    }
+
+    func deletePreset(id: String) {
+        presetStore.remove(id: id)
+        reloadPresets()
+    }
+
+    func resetPresets() {
+        presetStore.resetToDefaults()
+        reloadPresets()
+    }
+
+    /// Runs a named preset for the given files.
+    func applyPreset(id: String, sources: [URL], openWindow: Bool = true) -> [ConversionJob] {
+        guard let preset = presetStore.preset(id: id) else { return [] }
+        return enqueue(sources: sources, targetFormatID: preset.targetFormatID, presetID: id, openWindow: openWindow)
     }
 
     func cancelAllJobs() {
@@ -199,7 +281,7 @@ final class ConversionCenter: ObservableObject {
     /// The Convert to submenu plan for a selection, or nil when the entry
     /// point is turned off.
     func menuPlan(for sources: [URL]) -> ConversionMenuPlan? {
-        ConversionMenuBuilder.plan(for: sources) { [settings] key in
+        ConversionMenuBuilder.plan(for: sources, presets: presetStore.presets) { [settings] key in
             settings.isOn(key: key)
         }
     }
@@ -208,7 +290,7 @@ final class ConversionCenter: ObservableObject {
     /// drag gesture switch is off, or when no target fits.
     func donutPlan(for sources: [URL]) -> ConversionMenuPlan? {
         guard settings.isOn(key: "entry.dragGesture") else { return nil }
-        return ConversionMenuBuilder.donutPlan(for: sources) { [settings] key in
+        return ConversionMenuBuilder.donutPlan(for: sources, presets: presetStore.presets) { [settings] key in
             settings.isOn(key: key)
         }
     }
@@ -219,21 +301,110 @@ final class ConversionCenter: ObservableObject {
     /// Refuses to run when the master switch or a family switch is off. The
     /// Conversions window opens only when `openWindow` is true.
     @discardableResult
-    func enqueue(sources: [URL], targetFormatID: String, openWindow: Bool = true) -> [ConversionJob] {
+    func enqueue(
+        sources: [URL],
+        targetFormatID: String,
+        presetID: String? = nil,
+        openWindow: Bool = true,
+        manualOrder: [URL]? = nil
+    ) -> [ConversionJob] {
         guard settings.isOn(key: "enabled"),
               let target = FileFormatCatalogue.format(forID: targetFormatID) else { return [] }
-        if let targetFamily = ConversionSupport.familyKey(forTarget: target),
-           !settings.isOn(key: targetFamily) {
+        var preset: ConversionPreset?
+        if let presetID {
+            guard settings.isOn(key: "presets.custom"),
+                  let found = presetStore.preset(id: presetID),
+                  found.isValid,
+                  found.targetFormatID == targetFormatID else { return [] }
+            preset = found
+        }
+        var rule = effectiveRule(preset: preset)
+        if let preset, !preset.matches(sources: sources, isSwitchOn: { [settings] key in
+            settings.isOn(key: key)
+        }) {
             return []
         }
-        var added: [ConversionJob] = []
-        for source in sources {
-            guard let sourceFamily = ConversionSupport.familyKey(forSourceAt: source),
-                  settings.isOn(key: sourceFamily),
-                  ConversionSupport.route(sourceURL: source, targetFormatID: targetFormatID) != nil else {
-                continue
+        if rule.locationKind == .chosenFolder, rule.chosenFolderURL == nil {
+            guard case .folder(let folder)? = prompts.request(.chooseFolder) else { return [] }
+            rule.chosenFolderPath = folder.path
+            var saved = ruleStore.rule
+            saved.chosenFolderPath = folder.path
+            ruleStore.rule = saved
+        }
+        if rule.originalHandling.removesOriginal, !ruleStore.trashOriginalConfirmed {
+            guard case .confirm(true)? = prompts.request(.confirmTrashOriginals(sources.map(\.lastPathComponent))) else {
+                return []
             }
-            added.append(queue.enqueue(source: source, target: target))
+            ruleStore.confirmTrashOriginal()
+        }
+
+        let join = ConversionBatchJoin.canJoin(sources: sources, targetFormatID: targetFormatID) { [settings] key in
+            settings.isOn(key: key)
+        }
+        let eligible: [URL]
+        if join {
+            eligible = sources
+        } else {
+            eligible = sources.filter { source in
+                guard let sourceFamily = ConversionSupport.familyKey(forSourceAt: source),
+                      settings.isOn(key: sourceFamily),
+                      let targetFamily = ConversionSupport.familyKey(forTarget: target),
+                      settings.isOn(key: targetFamily) else { return false }
+                return ConversionSupport.route(sourceURL: source, targetFormatID: targetFormatID) != nil
+            }
+        }
+        guard !eligible.isEmpty else { return [] }
+
+        var manual = manualOrder
+        if join, rule.mergeOrder == .manual, manual == nil {
+            guard case .order(let ordered)? = prompts.request(.mergeOrder(eligible)) else { return [] }
+            manual = ordered
+        }
+
+        var planned = ConversionOutputPlanner.plan(
+            sources: eligible,
+            targetFormatID: targetFormatID,
+            rule: rule,
+            manualOrder: manual,
+            presetName: preset?.name
+        )
+        guard !planned.isEmpty else { return [] }
+
+        if !ruleStore.overwriteConfirmed, planned.contains(where: { $0.conflict == .overwrite }) {
+            let names = planned.compactMap { $0.conflict == .overwrite ? $0.conflictURL?.lastPathComponent : nil }
+            guard case .confirm(true)? = prompts.request(.confirmOverwrite(names)) else { return [] }
+            ruleStore.confirmOverwrite()
+        }
+
+        var reserved = Set(planned.compactMap { $0.outputURL?.standardizedFileURL.path })
+        var finalPlans: [ConversionPlannedJob] = []
+        for var item in planned {
+            if item.conflict == .ask {
+                guard case .collision(let decision)? = prompts.request(.collision(fileName: item.conflictURL?.lastPathComponent ?? "")),
+                      decision != .ask else { return [] }
+                item = ConversionOutputPlanner.resolve(item, decision: decision, reserved: reserved)
+                if let output = item.outputURL {
+                    reserved.insert(output.standardizedFileURL.path)
+                }
+            } else if item.conflict == .overwrite {
+                item = ConversionOutputPlanner.resolve(item, decision: .overwrite, reserved: reserved)
+            }
+            if item.skippedReason == nil, item.outputURL != nil {
+                finalPlans.append(item)
+            }
+        }
+        guard !finalPlans.isEmpty else { return [] }
+
+        let added: [ConversionJob] = finalPlans.compactMap { plan in
+            let options = ConversionEnqueueOptions(
+                outputURL: plan.outputURL,
+                overwrite: rule.collisionPolicy == .overwrite,
+                quality: rule.quality,
+                mergeSources: plan.isJoin ? plan.sources : [],
+                mergeOrder: plan.isJoin ? rule.mergeOrder : nil,
+                trashOriginal: rule.originalHandling.removesOriginal && !plan.isJoin ? trashOriginalHandler : nil
+            )
+            return queue.enqueue(sources: plan.sources, target: target, options: options)
         }
         guard !added.isEmpty else { return [] }
         jobs = queue.jobs
@@ -604,9 +775,23 @@ final class ConversionCenter: ObservableObject {
     // MARK: Commit and progress face
 
     private func commitDonut(sources: [URL], formatID: String) {
-        let targetName = ConversionSupport.shortLabel(forFormatID: formatID)
         let progressRingOn = settings.isOn(key: "ui.progressRing")
-        let added = enqueue(sources: sources, targetFormatID: formatID, openWindow: !progressRingOn)
+        let presetID: String?
+        let targetName: String
+        if formatID.hasPrefix("preset:") {
+            let id = String(formatID.dropFirst("preset:".count))
+            presetID = id
+            targetName = presetStore.preset(id: id)?.name ?? "Preset"
+        } else {
+            presetID = nil
+            targetName = ConversionSupport.shortLabel(forFormatID: formatID)
+        }
+        let added: [ConversionJob]
+        if let presetID {
+            added = applyPreset(id: presetID, sources: sources, openWindow: !progressRingOn)
+        } else {
+            added = enqueue(sources: sources, targetFormatID: formatID, openWindow: !progressRingOn)
+        }
         guard progressRingOn, !added.isEmpty else {
             donut.hide()
             return

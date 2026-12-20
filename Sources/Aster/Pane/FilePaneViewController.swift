@@ -2223,11 +2223,23 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             placeholder.isEnabled = false
             submenu.addItem(placeholder)
         } else {
-            for target in plan.targets {
+            for target in plan.targets where target.presetID == nil {
                 let targetItem = NSMenuItem(title: target.title, action: #selector(convertToAction(_:)), keyEquivalent: "")
                 targetItem.target = self
                 targetItem.representedObject = target.formatID
                 submenu.addItem(targetItem)
+            }
+            let presets = plan.targets.filter { $0.presetID != nil }
+            if !presets.isEmpty {
+                if !submenu.items.isEmpty {
+                    submenu.addItem(.separator())
+                }
+                for target in presets {
+                    let presetItem = NSMenuItem(title: target.title, action: #selector(applyPresetAction(_:)), keyEquivalent: "")
+                    presetItem.target = self
+                    presetItem.representedObject = target.presetID
+                    submenu.addItem(presetItem)
+                }
             }
         }
         return submenu
@@ -2298,6 +2310,13 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         let sources = convertMenuSources.isEmpty ? model.selectedItems.map(\.url) : convertMenuSources
         convertMenuSources = []
         context.conversion.enqueue(sources: sources, targetFormatID: formatID)
+    }
+
+    @objc private func applyPresetAction(_ sender: NSMenuItem) {
+        guard let presetID = sender.representedObject as? String else { return }
+        let sources = convertMenuSources.isEmpty ? model.selectedItems.map(\.url) : convertMenuSources
+        convertMenuSources = []
+        context.conversion.applyPreset(id: presetID, sources: sources)
     }
     @objc private func newFolderAction(_ sender: Any?) { newFolder() }
     @objc private func ejectVolumeFromMenuAction(_ sender: NSMenuItem) {
