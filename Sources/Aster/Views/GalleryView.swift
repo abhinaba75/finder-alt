@@ -22,7 +22,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
     private let thumbnails: ThumbnailService
     private let previewContainer = NSView()
     private let previewImageView = NSImageView()
-    private let infoStack = NSStackView()
+    private let infoContainer = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let kindLabel = NSTextField(labelWithString: "")
     private let sizeLabel = NSTextField(labelWithString: "")
@@ -34,20 +34,11 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
     private let filmstripCollection = NSCollectionView()
     private let filmstripLayout = GalleryFilmstripLayout()
 
-    private var infoWidthConstraint: NSLayoutConstraint!
-    private var imageTrailingToInfo: NSLayoutConstraint!
-    private var imageTrailingToContainer: NSLayoutConstraint!
-    private var filmstripHeightConstraint: NSLayoutConstraint!
-    private var lastLayoutSize = NSSize.zero
-
     private var items: [FileItem] = []
     private var indexByID: [FileItem.ID: Int] = [:]
     private var indexNeedsRebuild = false
     private var selectedIDs: Set<FileItem.ID> = []
     private var lastConfiguredURL: URL?
-    private var filmstripReloadScheduled = false
-    private var hasPendingFilmstripReload = false
-    private var pendingFolderScrollReset = false
     private var previewTask: Task<Void, Never>?
     private var previewGeneration = 0
 
@@ -96,13 +87,11 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         wantsLayer = true
         layer?.masksToBounds = true
 
-        previewContainer.translatesAutoresizingMaskIntoConstraints = false
         previewContainer.wantsLayer = true
         previewContainer.layer?.cornerRadius = 10
         previewContainer.layer?.masksToBounds = true
         previewContainer.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6).cgColor
 
-        previewImageView.translatesAutoresizingMaskIntoConstraints = false
         previewImageView.imageScaling = .scaleProportionallyUpOrDown
         previewImageView.imageAlignment = .alignCenter
         previewImageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -133,20 +122,14 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         pathLabel.cell?.usesSingleLineMode = false
         pathLabel.cell?.wraps = true
 
-        infoStack.orientation = .vertical
-        infoStack.alignment = .leading
-        infoStack.spacing = 4
-        infoStack.translatesAutoresizingMaskIntoConstraints = false
-        [nameLabel, kindLabel, sizeLabel, modifiedLabel, tagsLabel, pathLabel].forEach {
-            infoStack.addArrangedSubview($0)
-            $0.widthAnchor.constraint(lessThanOrEqualTo: infoStack.widthAnchor).isActive = true
+        for label in [nameLabel, kindLabel, sizeLabel, modifiedLabel, tagsLabel, pathLabel] {
+            infoContainer.addSubview(label)
         }
 
         previewContainer.addSubview(previewImageView)
-        previewContainer.addSubview(infoStack)
+        previewContainer.addSubview(infoContainer)
         addSubview(previewContainer)
 
-        filmstripScroll.translatesAutoresizingMaskIntoConstraints = false
         filmstripScroll.hasHorizontalScroller = true
         filmstripScroll.hasVerticalScroller = false
         filmstripScroll.autohidesScrollers = true
@@ -165,73 +148,70 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         filmstripScroll.documentView = filmstripCollection
         addSubview(filmstripScroll)
 
-        infoWidthConstraint = infoStack.widthAnchor.constraint(equalToConstant: 190)
-        imageTrailingToInfo = previewImageView.trailingAnchor.constraint(equalTo: infoStack.leadingAnchor, constant: -10)
-        imageTrailingToContainer = previewImageView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor, constant: -12)
-        filmstripHeightConstraint = filmstripScroll.heightAnchor.constraint(equalToConstant: 127)
-        let imageMinimumWidth = previewImageView.widthAnchor.constraint(greaterThanOrEqualToConstant: 60)
-        imageMinimumWidth.priority = .defaultHigh
-        let infoCenterY = infoStack.centerYAnchor.constraint(equalTo: previewContainer.centerYAnchor)
-        infoCenterY.priority = NSLayoutConstraint.Priority(750)
-        let infoTop = infoStack.topAnchor.constraint(greaterThanOrEqualTo: previewContainer.topAnchor, constant: 6)
-        infoTop.priority = NSLayoutConstraint.Priority(999)
-        let infoBottom = infoStack.bottomAnchor.constraint(lessThanOrEqualTo: previewContainer.bottomAnchor, constant: -6)
-        infoBottom.priority = NSLayoutConstraint.Priority(999)
-
-        NSLayoutConstraint.activate([
-            previewContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            previewContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            previewContainer.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            previewContainer.bottomAnchor.constraint(equalTo: filmstripScroll.topAnchor, constant: -8),
-
-            previewImageView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor, constant: 12),
-            previewImageView.topAnchor.constraint(equalTo: previewContainer.topAnchor, constant: 8),
-            previewImageView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -8),
-            infoWidthConstraint,
-            infoStack.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor, constant: -12),
-            infoCenterY,
-            infoTop,
-            infoBottom,
-            imageMinimumWidth,
-            imageTrailingToInfo,
-
-            filmstripScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            filmstripScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            filmstripScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            filmstripHeightConstraint
-        ])
-
         updatePreview()
     }
 
     override func layout() {
         super.layout()
-        guard !isHiddenOrHasHiddenAncestor, bounds.width > 0 else { return }
-        if abs(bounds.width - lastLayoutSize.width) > 0.5 || abs(bounds.height - lastLayoutSize.height) > 0.5 {
-            applyResponsiveLayout()
-        }
-        updateFilmstripFrame()
-    }
-
-    private func applyResponsiveLayout() {
-        guard infoWidthConstraint != nil else { return }
+        guard !isHiddenOrHasHiddenAncestor, bounds.width > 0, bounds.height > 0 else { return }
         let layout = LayoutMath.galleryLayout(width: Double(bounds.width), height: Double(bounds.height))
         let showMetadata = layout.showsMetadata
-        if showMetadata {
-            imageTrailingToContainer.isActive = false
-            imageTrailingToInfo.isActive = true
-        } else {
-            imageTrailingToInfo.isActive = false
-            imageTrailingToContainer.isActive = true
-        }
-        infoStack.isHidden = !showMetadata
-        infoWidthConstraint.constant = CGFloat(layout.metadataWidth)
+        let infoWidth = CGFloat(layout.metadataWidth)
         // The scroll view height includes room for a legacy horizontal
         // scroller (15 pt), so the clip view still gives the tiles their full
         // content height when the system shows scroll bars permanently.
-        filmstripHeightConstraint.constant = CGFloat(layout.filmstripHeight) + 15
-        lastLayoutSize = bounds.size
-        needsLayout = true
+        let filmstripHeight = min(bounds.height, CGFloat(layout.filmstripHeight) + 15)
+        filmstripScroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: filmstripHeight)
+        let previewY = min(bounds.height, filmstripHeight + 8)
+        let previewHeight = max(0, bounds.height - 10 - previewY)
+        previewContainer.frame = NSRect(x: 10, y: previewY, width: max(0, bounds.width - 20), height: previewHeight)
+        layoutPreviewContents(showsMetadata: showMetadata, infoWidth: infoWidth)
+        updateFilmstripFrame()
+    }
+
+    /// Preview image and metadata are positioned with plain frames so opening
+    /// the gallery never starts an Auto Layout pass for the whole pane.
+    private func layoutPreviewContents(showsMetadata: Bool, infoWidth: CGFloat) {
+        let containerSize = previewContainer.bounds.size
+        let width = containerSize.width
+        let height = containerSize.height
+        infoContainer.isHidden = !showsMetadata
+        var imageLeft: CGFloat = 12
+        var imageRight = width - 12
+
+        if showsMetadata {
+            let infoX = width - 12 - infoWidth
+            infoContainer.frame = NSRect(x: max(0, infoX), y: 0, width: infoWidth, height: height)
+            let labels = [nameLabel, kindLabel, sizeLabel, modifiedLabel, tagsLabel, pathLabel]
+            let spacing: CGFloat = 4
+            var heights: [CGFloat] = labels.map { label in
+                let measured = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: infoWidth, height: 1000)).height ?? 0
+                let lineHeight = ceil((label.font?.pointSize ?? 12) * 1.35)
+                let maximumLines = (label === nameLabel || label === pathLabel) ? 2 : 1
+                return max(2, min(ceil(measured), lineHeight * CGFloat(maximumLines) + 2))
+            }
+            let total = heights.reduce(0, +) + spacing * CGFloat(max(0, labels.count - 1))
+            let available = max(0, height - 12)
+            if total > available, total > 0 {
+                let scale = available / total
+                heights = heights.map { $0 * scale }
+            }
+            let scaledTotal = heights.reduce(0, +) + spacing * CGFloat(max(0, labels.count - 1))
+            var top = min(height - 6, max(6 + scaledTotal, (height + scaledTotal) / 2))
+            for (index, label) in labels.enumerated() {
+                let labelHeight = heights[index]
+                let y = top - labelHeight
+                label.frame = NSRect(x: 0, y: y, width: infoWidth, height: labelHeight)
+                top = y - spacing
+            }
+            imageRight = infoX - 10
+        }
+        previewImageView.frame = NSRect(
+            x: imageLeft,
+            y: 8,
+            width: max(0, imageRight - imageLeft),
+            height: max(0, height - 16)
+        )
     }
 
     private func updateFilmstripFrame() {
@@ -271,41 +251,17 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         PerformanceProbe.shared.endPhase(indexPhase)
         lastConfiguredURL = currentURL
         if listChanged {
-            // Building the filmstrip tiles is the expensive part of the first
-            // gallery switch. Let the gallery shell and preview paint first,
-            // then reload the filmstrip on the next run loop turn.
-            hasPendingFilmstripReload = true
-            if folderChanged { pendingFolderScrollReset = true }
-            scheduleFilmstripReload()
-        } else {
-            applySelectionToTiles()
+            let reloadPhase = PerformanceProbe.shared.beginPhase("GalleryReload", detail: "\(items.count) items")
+            filmstripCollection.reloadData()
+            updateFilmstripFrame()
+            PerformanceProbe.shared.endPhase(reloadPhase)
         }
-        updatePreview()
-    }
-
-    private func scheduleFilmstripReload() {
-        guard !filmstripReloadScheduled else { return }
-        filmstripReloadScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.filmstripReloadScheduled = false
-            self.performScheduledFilmstripReload()
-        }
-    }
-
-    private func performScheduledFilmstripReload() {
-        guard hasPendingFilmstripReload, !isHiddenOrHasHiddenAncestor else { return }
-        hasPendingFilmstripReload = false
-        let reloadPhase = PerformanceProbe.shared.beginPhase("GalleryReload", detail: "\(items.count) items")
-        defer { PerformanceProbe.shared.endPhase(reloadPhase) }
-        filmstripCollection.reloadData()
-        updateFilmstripFrame()
-        if pendingFolderScrollReset {
-            pendingFolderScrollReset = false
+        if folderChanged {
             filmstripScroll.contentView.scroll(to: .zero)
             filmstripScroll.reflectScrolledClipView(filmstripScroll.contentView)
         }
         applySelectionToTiles()
+        updatePreview()
     }
 
     private func ensureIndex() {
@@ -330,8 +286,6 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
     /// Releases filmstrip state while another view mode is showing. This keeps
     /// a hidden 10,000 item collection from participating in window layout.
     func clearHiddenState() {
-        hasPendingFilmstripReload = false
-        pendingFolderScrollReset = false
         guard !items.isEmpty else { return }
         previewTask?.cancel()
         previewTask = nil
