@@ -558,9 +558,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 isSelectedRow: isSelectedRow
             )
             if let volume {
-                cell.onEject = { [weak self, weak volume] in
-                    guard let self, let volume else { return }
-                    self.onEjectVolume?(volume)
+                cell.onEject = { [weak self] in
+                    self?.onEjectVolume?(volume)
                 }
                 if cachedImage == nil {
                     loadVolumeIcon(for: url.standardizedFileURL.path)
