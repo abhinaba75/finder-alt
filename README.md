@@ -106,4 +106,4 @@ Without these secrets, the DMG contains an ad-hoc signed app. macOS Gatekeeper m
 
 ## Status
 
-This is the first local-alpha slice. The core logic is compiled and its 37 unit tests pass. The AppKit/SwiftUI app target requires macOS, so it has not yet been compiled or run in this Linux build environment, including the Windows-style path bar UI. Build it on a Mac with `./scripts/build-app.sh` and expect rough edges in the UI.
+This is the first local-alpha slice. The core logic and its 37 unit tests pass on Linux and in the macOS GitHub Actions workflow. That workflow compiles the AppKit/SwiftUI app in release mode on an Apple Silicon runner, builds the arm64 DMG and publishes tagged releases. The app has not been opened and tested by hand yet, including the Windows-style path bar UI; treat the UI as alpha and expect rough edges.
