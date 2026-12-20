@@ -42,7 +42,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var activePaneCancellables = Set<AnyCancellable>()
     private var cancellables = Set<AnyCancellable>()
     private var chromeScheduled = false
-    private var detailsScheduled = false
     private var decorationScheduled = false
     private var lastChromeTitle = ""
     private var lastViewMode: PaneViewMode?
@@ -314,11 +313,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             window.title = title
         }
         PerformanceProbe.shared.endPhase(titlePhase)
+        let decorationCheckPhase = PerformanceProbe.shared.beginPhase("ChromeDecorationCheck", detail: "represented url and subtitle")
         let represented: URL? = model.isVirtual ? nil : model.currentURL
         let subtitle = model.isVirtual ? "Saved Search" : ""
         if window.representedURL != represented || window.subtitle != subtitle {
             scheduleWindowDecoration()
         }
+        PerformanceProbe.shared.endPhase(decorationCheckPhase)
 
         let historyPhase = PerformanceProbe.shared.beginPhase("ChromeHistory", detail: "back forward")
         if backItem?.isEnabled != model.canGoBack {
@@ -343,24 +344,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             PerformanceProbe.shared.endPhase(sortPhase)
         }
 
-        scheduleChromeDetails()
-    }
-
-    /// Path bar labels, search placeholder and sidebar tooltip do not need to
-    /// finish inside the navigation turn. Updating them on the next turn keeps
-    /// the folder switch frame short while the path settles immediately after.
-    private func scheduleChromeDetails() {
-        guard !detailsScheduled else { return }
-        detailsScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.detailsScheduled = false
-            self.applyChromeDetails()
-        }
-    }
-
-    private func applyChromeDetails() {
-        let model = workspace.activePane.model
         let searchPhase = PerformanceProbe.shared.beginPhase("ChromeSearch", detail: "search field")
         if let field = searchItem?.searchField {
             if field.stringValue != model.filterText {
@@ -402,10 +385,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             PerformanceProbe.shared.endPhase(pathPhase)
         }
 
+        let tipPhase = PerformanceProbe.shared.beginPhase("ChromeSidebarTip", detail: "sidebar tooltip")
         let sidebarTip = workspace.isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"
         if sidebarItem?.toolTip != sidebarTip {
             sidebarItem?.toolTip = sidebarTip
         }
+        PerformanceProbe.shared.endPhase(tipPhase)
     }
 
     /// The proxy icon and subtitle are cosmetic. Updating them forces AppKit
