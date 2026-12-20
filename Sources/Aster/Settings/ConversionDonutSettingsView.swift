@@ -24,7 +24,7 @@ struct ConversionDonutSettingsSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(profile.name)
-                                .font(.system(size: 13, weight: preferences.isProfileActive(profile.id) ? .semibold : .regular)
+                                .font(.system(size: 13, weight: preferences.isProfileActive(profile.id) ? .semibold : .regular))
                             if preferences.isProfileActive(profile.id) {
                                 Text("Active")
                                     .font(.system(size: 10, weight: .semibold))
