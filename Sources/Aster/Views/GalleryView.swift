@@ -45,6 +45,9 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
     private var indexNeedsRebuild = false
     private var selectedIDs: Set<FileItem.ID> = []
     private var lastConfiguredURL: URL?
+    private var filmstripReloadScheduled = false
+    private var hasPendingFilmstripReload = false
+    private var pendingFolderScrollReset = false
     private var previewTask: Task<Void, Never>?
     private var previewGeneration = 0
 
@@ -268,17 +271,41 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         PerformanceProbe.shared.endPhase(indexPhase)
         lastConfiguredURL = currentURL
         if listChanged {
-            let reloadPhase = PerformanceProbe.shared.beginPhase("GalleryReload", detail: "\(items.count) items")
-            filmstripCollection.reloadData()
-            updateFilmstripFrame()
-            PerformanceProbe.shared.endPhase(reloadPhase)
+            // Building the filmstrip tiles is the expensive part of the first
+            // gallery switch. Let the gallery shell and preview paint first,
+            // then reload the filmstrip on the next run loop turn.
+            hasPendingFilmstripReload = true
+            if folderChanged { pendingFolderScrollReset = true }
+            scheduleFilmstripReload()
+        } else {
+            applySelectionToTiles()
         }
-        if folderChanged {
+        updatePreview()
+    }
+
+    private func scheduleFilmstripReload() {
+        guard !filmstripReloadScheduled else { return }
+        filmstripReloadScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.filmstripReloadScheduled = false
+            self.performScheduledFilmstripReload()
+        }
+    }
+
+    private func performScheduledFilmstripReload() {
+        guard hasPendingFilmstripReload, !isHiddenOrHasHiddenAncestor else { return }
+        hasPendingFilmstripReload = false
+        let reloadPhase = PerformanceProbe.shared.beginPhase("GalleryReload", detail: "\(items.count) items")
+        defer { PerformanceProbe.shared.endPhase(reloadPhase) }
+        filmstripCollection.reloadData()
+        updateFilmstripFrame()
+        if pendingFolderScrollReset {
+            pendingFolderScrollReset = false
             filmstripScroll.contentView.scroll(to: .zero)
             filmstripScroll.reflectScrolledClipView(filmstripScroll.contentView)
         }
         applySelectionToTiles()
-        updatePreview()
     }
 
     private func ensureIndex() {
@@ -303,6 +330,8 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
     /// Releases filmstrip state while another view mode is showing. This keeps
     /// a hidden 10,000 item collection from participating in window layout.
     func clearHiddenState() {
+        hasPendingFilmstripReload = false
+        pendingFolderScrollReset = false
         guard !items.isEmpty else { return }
         previewTask?.cancel()
         previewTask = nil
