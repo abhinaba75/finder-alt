@@ -49,7 +49,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     init(initialURL: URL, coordinator: AppCoordinator) {
         self.context = coordinator.context
         self.coordinator = coordinator
-        self.workspace = WorkspaceViewController(initialURL: initialURL, context: coordinator.context)
+        self.workspace = PerformanceProbe.shared.measure("TabWorkspaceInit") {
+            WorkspaceViewController(initialURL: initialURL, context: coordinator.context)
+        }
 
         let window = AsterWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1240, height: 680),
@@ -68,14 +70,18 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         super.init(window: window)
 
         window.delegate = self
-        window.contentViewController = workspace
+        PerformanceProbe.shared.measure("TabContentLoad") {
+            window.contentViewController = workspace
+        }
         window.nextResponder = self
         self.nextResponder = NSApplication.shared
         window.center()
         fitWindowToScreen(window)
         _ = window.setFrameAutosaveName("Aster.MainWindow.v2")
 
-        installPathBar()
+        PerformanceProbe.shared.measure("TabPathBar") {
+            installPathBar()
+        }
 
         workspace.onActivePaneChanged = { [weak self] in
             self?.bindActivePane()
@@ -88,9 +94,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             self?.syncChrome()
         }
 
-        setupToolbar()
-        window.toolbarStyle = .unified
-        bindActivePane()
+        PerformanceProbe.shared.measure("TabToolbar") {
+            setupToolbar()
+            window.toolbarStyle = .unified
+        }
+        PerformanceProbe.shared.measure("TabBind") {
+            bindActivePane()
+        }
         context.volumes.$lastEjectFailure
             .receive(on: RunLoop.main)
             .sink { [weak self] failure in

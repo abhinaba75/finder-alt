@@ -1554,9 +1554,15 @@ final class UIAuditRunner {
             let start = CFAbsoluteTimeGetCurrent()
             var frame = window.frame
             frame.size.width = width
+            let setToken = probe.beginPhase("ResizeSetFrame", detail: "\(Int(width))")
             window.setFrame(frame, display: false, animate: false)
+            probe.endPhase(setToken)
+            let layoutToken = probe.beginPhase("ResizeLayout", detail: "\(Int(width))")
             window.layoutIfNeeded()
+            probe.endPhase(layoutToken)
+            let displayToken = probe.beginPhase("ResizeDisplay", detail: "\(Int(width))")
             window.displayIfNeeded()
+            probe.endPhase(displayToken)
             let ms = max(0, (CFAbsoluteTimeGetCurrent() - start) * 1000)
             probe.endPhase(token)
             resizeFrames.append(ms)
@@ -1675,6 +1681,17 @@ final class UIAuditRunner {
         }
         for phase in phases.prefix(12) {
             report.notes.append(String(format: "PERF phase %@ count=%d max=%.1fms avg=%.1fms", phase.name, phase.count, phase.maxMs, phase.totalMs / Double(max(1, phase.count))))
+        }
+        let detailPhaseNames = [
+            "TabCreate", "TabAddWindow", "TabActivate", "TabWorkspaceInit",
+            "TabContentLoad", "TabPathBar", "TabToolbar", "TabBind",
+            "PaneBuild", "PaneIconViewBuild", "GalleryReload", "GalleryIndex",
+            "ResizeSetFrame", "ResizeLayout", "ResizeDisplay", "SidebarReload"
+        ]
+        for name in detailPhaseNames {
+            if let phase = phases.first(where: { $0.name == name }) {
+                report.notes.append(String(format: "PERF detail %@ count=%d max=%.1fms avg=%.1fms", name, phase.count, phase.maxMs, phase.totalMs / Double(max(1, phase.count))))
+            }
         }
 
         // Leave the panes on a normal folder before the fixture is removed.

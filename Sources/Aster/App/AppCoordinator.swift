@@ -117,18 +117,24 @@ final class AppCoordinator {
     @discardableResult
     func openWindow(at url: URL, asTabOf parent: WorkspaceWindowController? = nil) -> WorkspaceWindowController {
         let folder = folderURL(for: url)
-        let controller = WorkspaceWindowController(initialURL: folder, coordinator: self)
+        let controller = PerformanceProbe.shared.measure("TabCreate", detail: folder.lastPathComponent) {
+            WorkspaceWindowController(initialURL: folder, coordinator: self)
+        }
         windowControllers.append(controller)
 
-        if let parentWindow = parent?.window, let newWindow = controller.window, parentWindow !== newWindow {
-            // Add as a tab before ordering front so no separate window flashes.
-            parentWindow.addTabbedWindow(newWindow, ordered: .above)
-            newWindow.makeKeyAndOrderFront(nil)
-        } else {
-            controller.showWindow(nil)
-            controller.window?.makeKeyAndOrderFront(nil)
+        PerformanceProbe.shared.measure("TabAddWindow") {
+            if let parentWindow = parent?.window, let newWindow = controller.window, parentWindow !== newWindow {
+                // Add as a tab before ordering front so no separate window flashes.
+                parentWindow.addTabbedWindow(newWindow, ordered: .above)
+                newWindow.makeKeyAndOrderFront(nil)
+            } else {
+                controller.showWindow(nil)
+                controller.window?.makeKeyAndOrderFront(nil)
+            }
         }
-        NSApp.activate()
+        PerformanceProbe.shared.measure("TabActivate") {
+            NSApp.activate()
+        }
         return controller
     }
 

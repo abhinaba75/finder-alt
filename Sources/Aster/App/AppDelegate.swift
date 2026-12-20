@@ -25,9 +25,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let index = CommandLine.arguments.firstIndex(of: "--ui-audit"), let coordinator {
             let next = CommandLine.arguments.indices.contains(index + 1) ? CommandLine.arguments[index + 1] : nil
             let directory = next ?? NSTemporaryDirectory() + "/aster-ui-audit"
+            let auditDirectory = URL(fileURLWithPath: directory, isDirectory: true)
+            NSSetUncaughtExceptionHandler { exception in
+                let text = "\(exception.name.rawValue): \(exception.reason ?? "")\n\(exception.callStackSymbols.joined(separator: "\n"))\n"
+                NSLog("AsterUIAudit exception: %@", text)
+                try? text.write(
+                    to: auditDirectory.appendingPathComponent("audit-exception.log"),
+                    atomically: true,
+                    encoding: .utf8
+                )
+            }
             let runner = UIAuditRunner(
                 coordinator: coordinator,
-                outputDirectory: URL(fileURLWithPath: directory, isDirectory: true)
+                outputDirectory: auditDirectory
             )
             auditRunner = runner
             Task { @MainActor in
