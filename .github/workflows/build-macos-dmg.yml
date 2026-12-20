@@ -1,0 +1,106 @@
+name: Build macOS DMG
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-dmg-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-arm64-dmg:
+    name: Build arm64 DMG
+    runs-on: macos-15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show build tools
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          swift --version
+
+      - name: Run core tests
+        run: swift test
+
+      - name: Import optional Developer ID certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+        run: |
+          if [[ -z "${MACOS_CERTIFICATE:-}" ]]; then
+            echo "No MACOS_CERTIFICATE secret set. Building with ad-hoc signing."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/aster-signing.keychain-db"
+          KEYCHAIN_PASSWORD="${MACOS_KEYCHAIN_PASSWORD:-aster-ci-keychain}"
+          CERTIFICATE="$RUNNER_TEMP/aster-certificate.p12"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$CERTIFICATE"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERTIFICATE" -k "$KEYCHAIN" \
+            -P "${MACOS_CERTIFICATE_PASSWORD:-}" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          EXISTING_KEYCHAINS=()
+          while IFS= read -r line; do
+            EXISTING_KEYCHAINS+=("$(printf '%s' "$line" | tr -d '"')")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN" "${EXISTING_KEYCHAINS[@]}"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" \
+            | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -n 1)"
+          if [[ -z "$IDENTITY" ]]; then
+            echo "error: no Developer ID Application identity found in MACOS_CERTIFICATE." >&2
+            exit 1
+          fi
+          echo "CODE_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          rm -f "$CERTIFICATE"
+
+      - name: Build app and DMG
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+        run: ./scripts/build-dmg.sh
+
+      - name: Check app and DMG
+        run: |
+          lipo -archs dist/Aster.app/Contents/MacOS/Aster
+          codesign --verify --strict --verbose=2 dist/Aster.app
+          codesign -dv --verbose=2 dist/Aster.app 2>&1 | grep -E 'Identifier|TeamIdentifier|Signature' || true
+          hdiutil verify dist/Aster-*-arm64.dmg
+          ls -lh dist
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aster-macos-arm64-dmg
+          path: |
+            dist/Aster-*-arm64.dmg
+            dist/Aster-*-arm64.dmg.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Aster-*-arm64.dmg dist/Aster-*-arm64.dmg.sha256 --clobber
+          else
+            gh release create "$TAG" dist/Aster-*-arm64.dmg dist/Aster-*-arm64.dmg.sha256 \
+              --title "Aster $TAG" \
+              --generate-notes
+          fi

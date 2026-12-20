@@ -1,0 +1,32 @@
+// swift-tools-version: 6.0
+
+import PackageDescription
+
+var products: [Product] = [
+    .library(name: "AsterCore", targets: ["AsterCore"])
+]
+
+var targets: [Target] = [
+    .target(name: "AsterCore"),
+    .testTarget(name: "AsterCoreTests", dependencies: ["AsterCore"])
+]
+
+#if os(macOS)
+products.append(.executable(name: "Aster", targets: ["AsterApp"]))
+targets.append(
+    .executableTarget(
+        name: "AsterApp",
+        dependencies: ["AsterCore"],
+        path: "Sources/Aster",
+        swiftSettings: [.swiftLanguageMode(.v5)]
+    )
+)
+#endif
+
+let package = Package(
+    name: "Aster",
+    defaultLocalization: "en",
+    platforms: [.macOS(.v15)],
+    products: products,
+    targets: targets
+)

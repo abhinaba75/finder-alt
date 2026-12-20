@@ -1,0 +1,86 @@
+import AppKit
+import Foundation
+import AsterCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var coordinator: AppCoordinator?
+    private var waitingToTerminate = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Explicit tabs only: ⌘N opens a separate window, ⌘T and the tab-bar
+        // plus button add tabs through addTabbedWindow(_:ordered:).
+        NSWindow.allowsAutomaticWindowTabbing = false
+        let coordinator = AppCoordinator()
+        self.coordinator = coordinator
+        _ = NSApp.setActivationPolicy(.regular)
+        NSApp.mainMenu = MainMenuBuilder.build(appDelegate: self)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        coordinator?.showInitialWindow()
+        NSApp.activate()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // Utility panels (Settings, Transfers) can keep hasVisibleWindows true
+        // after the last browser window closes. Reopen a browser window then.
+        if !flag || coordinator?.windowControllers.isEmpty == true {
+            coordinator?.showInitialWindow()
+        }
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
+    }
+
+    func application(_ application: NSApplication, openFiles filenames: [String]) {
+        let urls = filenames.map { URL(fileURLWithPath: $0) }
+        coordinator?.handleOpenFiles(urls)
+        application.reply(toOpenOrPrint: .success)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let coordinator else { return .terminateNow }
+        if waitingToTerminate || !coordinator.context.transfers.hasActiveJobs {
+            return .terminateNow
+        }
+
+        let active = coordinator.context.transfers.activeJobCount
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = active == 1 ? "A Transfer Is Still Running" : "\(active) Transfers Are Still Running"
+        alert.informativeText = "Stop active transfers and quit? Files already copied stay in place. Unfinished temporary files are removed and each source is kept."
+        alert.addButton(withTitle: "Stop Transfers and Quit")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            return .terminateCancel
+        }
+
+        waitingToTerminate = true
+        Task { @MainActor in
+            await coordinator.context.transfers.cancelAllAndWait()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    // MARK: Menu actions
+
+    @objc func newWindow(_ sender: Any?) {
+        coordinator?.openNewWindow()
+    }
+
+    @objc func newTab(_ sender: Any?) {
+        coordinator?.openNewTab()
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        coordinator?.showSettings()
+    }
+}

@@ -1,0 +1,52 @@
+#!/bin/bash
+# Builds dist/Aster.app from the Swift package.
+# Run on macOS 15 or later with Xcode 16 (or a Swift 6 toolchain) installed.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+    echo "error: Aster.app must be built on macOS. This machine is $(uname -s)." >&2
+    exit 1
+fi
+
+CONFIGURATION="${CONFIGURATION:-release}"
+PRODUCT="Aster"
+DIST_DIR="$ROOT/dist"
+APP_BUNDLE="$DIST_DIR/$PRODUCT.app"
+CONTENTS="$APP_BUNDLE/Contents"
+
+echo "Building $PRODUCT ($CONFIGURATION)..."
+swift build -c "$CONFIGURATION" --product "$PRODUCT"
+BIN_DIR="$(swift build -c "$CONFIGURATION" --show-bin-path)"
+BIN="$BIN_DIR/$PRODUCT"
+if [[ ! -x "$BIN" ]]; then
+    echo "error: built executable not found at $BIN" >&2
+    exit 1
+fi
+
+rm -rf "$APP_BUNDLE"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
+cp "$BIN" "$CONTENTS/MacOS/$PRODUCT"
+cp "$ROOT/Packaging/Info.plist" "$CONTENTS/Info.plist"
+printf 'APPL????' > "$CONTENTS/PkgInfo"
+
+if [[ -f "$ROOT/Packaging/AppIcon.icns" ]]; then
+    cp "$ROOT/Packaging/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+fi
+
+# Ad-hoc signing lets the app run on the Mac that built it. For distribution,
+# set CODE_SIGN_IDENTITY to a Developer ID Application identity. Notarization
+# and stapling are separate steps and are not automated here.
+IDENTITY="${CODE_SIGN_IDENTITY:--}"
+if [[ "$IDENTITY" == "-" ]]; then
+    echo "Signing ad-hoc..."
+    codesign --force --sign - "$APP_BUNDLE"
+else
+    echo "Signing with $IDENTITY..."
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP_BUNDLE"
+fi
+
+codesign --verify --strict "$APP_BUNDLE"
+echo "Built $APP_BUNDLE"
