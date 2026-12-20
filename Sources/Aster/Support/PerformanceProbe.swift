@@ -14,6 +14,8 @@ struct PerformanceInteractionSample: Codable {
     let framesOver16ms: Int?
     let framesOver50ms: Int?
     let detail: String
+    /// Total milliseconds spent in each internal phase during this interaction.
+    let phaseTotalsMs: [String: Double]?
 }
 
 /// Aggregated timing for one internal phase. Phases run on the main thread or
@@ -55,6 +57,7 @@ final class PerformanceProbe: @unchecked Sendable {
         var firstFrameAt: CFAbsoluteTime?
         var busyStart: CFAbsoluteTime?
         var maxBlockedMs: Double = 0
+        var phaseBaseline: [String: (count: Int, totalMs: Double)] = [:]
     }
 
     @MainActor private var activeInteraction: ActiveInteraction?
@@ -133,6 +136,9 @@ final class PerformanceProbe: @unchecked Sendable {
         let now = CFAbsoluteTimeGetCurrent()
         let id = signposter.makeSignpostID()
         let state = beginSignpost(named: "Interaction", id: id, detail: "\(name) \(detail)")
+        phaseLock.lock()
+        let baseline = phaseAccumulators.mapValues { (count: $0.count, totalMs: $0.totalMs) }
+        phaseLock.unlock()
         activeInteraction = ActiveInteraction(
             name: name,
             detail: detail,
@@ -141,7 +147,8 @@ final class PerformanceProbe: @unchecked Sendable {
             intervalState: state,
             firstFrameAt: nil,
             busyStart: now,
-            maxBlockedMs: 0
+            maxBlockedMs: 0,
+            phaseBaseline: baseline
         )
     }
 
@@ -161,6 +168,17 @@ final class PerformanceProbe: @unchecked Sendable {
         let firstFrameAt = window.firstFrameAt ?? now
         let firstFrameMs = max(0, (firstFrameAt - window.start) * 1000)
         let totalMs = max(0, (now - window.start) * 1000)
+        phaseLock.lock()
+        let currentPhases = phaseAccumulators
+        phaseLock.unlock()
+        var phaseTotals: [String: Double] = [:]
+        for (name, value) in currentPhases {
+            let baseline = window.phaseBaseline[name] ?? (count: 0, totalMs: 0)
+            if value.count > baseline.count {
+                let delta = max(0, value.totalMs - baseline.totalMs)
+                if delta >= 0.1 { phaseTotals[name] = Self.rounded(delta) }
+            }
+        }
         let sample = PerformanceInteractionSample(
             name: window.name,
             firstFrameMs: Self.rounded(firstFrameMs),
@@ -171,7 +189,8 @@ final class PerformanceProbe: @unchecked Sendable {
             frameMaxMs: nil,
             framesOver16ms: nil,
             framesOver50ms: nil,
-            detail: window.detail
+            detail: window.detail,
+            phaseTotalsMs: phaseTotals.isEmpty ? nil : phaseTotals
         )
         recordedInteractions.append(sample)
         log(sample)
@@ -198,7 +217,8 @@ final class PerformanceProbe: @unchecked Sendable {
             frameMaxMs: Self.rounded(maxFrame),
             framesOver16ms: over16,
             framesOver50ms: over50,
-            detail: "\(detail) steps=\(frameDurationsMs.count)".trimmingCharacters(in: .whitespaces)
+            detail: "\(detail) steps=\(frameDurationsMs.count)".trimmingCharacters(in: .whitespaces),
+            phaseTotalsMs: nil
         )
         recordedInteractions.append(sample)
         log(sample)
