@@ -76,7 +76,6 @@ final class DonutRingView: NSView {
 
     private func drawActions() {
         let center = self.center
-        let outer = CGFloat(geometry.outerRadius)
         let hasGroups = slots.contains(where: \.isGroup)
 
         // Backdrop disc under the ring.

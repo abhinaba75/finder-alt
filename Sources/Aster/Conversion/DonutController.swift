@@ -318,7 +318,7 @@ final class DonutController {
         ringView.setAccessibilityLabel(label)
         guard announce, label != lastAccessibilityAnnouncement else { return }
         lastAccessibilityAnnouncement = label
-        announce(label)
+        self.announce(label)
     }
 
     func announce(_ text: String) {
