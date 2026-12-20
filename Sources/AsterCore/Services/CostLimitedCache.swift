@@ -35,11 +35,11 @@ public final class CostLimitedCache<Value>: @unchecked Sendable {
         defer { lock.unlock() }
         guard costLimit > 0, countLimit > 0, cost <= costLimit else { return }
         if let existing = entries[key] {
-            removeLocked(key, cost: existing.cost)
+            removeLocked(key)
         }
         while !entries.isEmpty && (totalCostLocked + cost > costLimit || entries.count >= countLimit) {
             guard let oldest = entries.min(by: { $0.value.order < $1.value.order })?.key else { break }
-            removeLocked(oldest, cost: entries[oldest]?.cost ?? 0)
+            removeLocked(oldest)
         }
         clock &+= 1
         entries[key] = Entry(value: value, cost: max(0, cost), order: clock)
@@ -67,7 +67,7 @@ public final class CostLimitedCache<Value>: @unchecked Sendable {
         entries.values.reduce(0) { $0 + $1.cost }
     }
 
-    private func removeLocked(_ key: String, cost: Int) {
+    private func removeLocked(_ key: String) {
         entries.removeValue(forKey: key)
     }
 }

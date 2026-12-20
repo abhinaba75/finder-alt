@@ -13,7 +13,7 @@ final class ThumbnailService: ObservableObject {
     @Published private(set) var isClearing = false
 
     private let settings: AppSettings
-    private let memoryCache = NSCache<NSString, NSImage>()
+    private let memoryCache = CostLimitedCache<NSImage>(costLimit: 32 * 1_048_576, countLimit: 400)
     private let diskCache: DiskCache
     private var cancellables = Set<AnyCancellable>()
 
@@ -21,8 +21,6 @@ final class ThumbnailService: ObservableObject {
         self.settings = settings
         let base = cacheDirectory ?? Self.defaultCacheDirectory()
         self.diskCache = DiskCache(directory: base, limitBytes: Int64(settings.cacheLimitMiB) * 1_048_576)
-        memoryCache.totalCostLimit = 32 * 1_048_576
-        memoryCache.countLimit = 400
 
         settings.$cacheLimitMiB
             .dropFirst()
@@ -59,20 +57,21 @@ final class ThumbnailService: ObservableObject {
 
         let scale = NSScreen.main?.backingScaleFactor ?? 2
         let key = cacheKey(for: item, size: size, scale: scale)
-        let memoryKey = key as NSString
-        if let cached = memoryCache.object(forKey: memoryKey) { return cached }
+        if let cached = memoryCache.value(forKey: key) { return cached }
 
         if settings.cacheLimitMiB > 0,
            let data = await diskCache.data(forKey: key),
            let image = NSImage(data: data) {
-            memoryCache.setObject(image, forKey: memoryKey, cost: Int(size.width * size.height * 4))
+            let cost = max(1, Int(size.width * size.height * 4))
+            memoryCache.insert(image, forKey: key, cost: cost)
             return image
         }
 
         guard let image = await generateThumbnail(url: item.url, size: size, scale: scale) else {
             return nil
         }
-        memoryCache.setObject(image, forKey: memoryKey, cost: Int(size.width * size.height * 4))
+        let cost = max(1, Int(size.width * size.height * 4))
+        memoryCache.insert(image, forKey: key, cost: cost)
 
         if settings.cacheLimitMiB > 0, let png = Self.pngData(from: image) {
             await diskCache.store(png, forKey: key)
@@ -84,7 +83,7 @@ final class ThumbnailService: ObservableObject {
     func clearCache() async -> Int64 {
         isClearing = true
         defer { isClearing = false }
-        memoryCache.removeAllObjects()
+        memoryCache.removeAll()
         let removed = await diskCache.removeAll()
         await refreshUsage()
         return removed
@@ -97,7 +96,7 @@ final class ThumbnailService: ObservableObject {
     private func applyCacheLimit(_ limitMiB: Int) async {
         let bytes = Int64(limitMiB) * 1_048_576
         if bytes == 0 {
-            memoryCache.removeAllObjects()
+            memoryCache.removeAll()
         }
         await diskCache.setLimit(bytes)
         await refreshUsage()

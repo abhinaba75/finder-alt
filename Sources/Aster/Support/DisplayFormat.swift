@@ -1,5 +1,6 @@
 import AppKit
 import AsterCore
+import UniformTypeIdentifiers
 
 enum DisplayFormat {
     private static let byteFormatter: ByteCountFormatter = {
@@ -72,16 +73,39 @@ enum DisplayFormat {
 
 @MainActor
 enum SystemSymbol {
+    /// Plain files share artwork per extension; folders, packages and links
+    /// keep their own artwork per path. The cache avoids asking LaunchServices
+    /// for the same icon on every cell and every reload.
+    private static let iconCache = CostLimitedCache<NSImage>(costLimit: 24 * 1_048_576, countLimit: 300)
+
     static func image(_ name: String, accessibilityDescription: String? = nil, pointSize: CGFloat = 14, weight: NSFont.Weight = .regular) -> NSImage? {
         let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
         return NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription)?.withSymbolConfiguration(configuration)
     }
 
     static func icon(for item: FileItem, size: CGFloat) -> NSImage {
-        PerformanceProbe.shared.measure("IconLookup", detail: item.url.pathExtension) {
-            let source = NSWorkspace.shared.icon(forFile: item.url.path)
+        let dimension = Int(size.rounded())
+        let key: String
+        if item.isDirectory || item.isPackage || item.isSymbolicLink {
+            key = "path:\(item.url.path)@\(dimension)"
+        } else {
+            let ext = item.url.pathExtension.lowercased()
+            key = "type:\(ext.isEmpty ? "document" : ext)@\(dimension)"
+        }
+        if let cached = iconCache.value(forKey: key) { return cached }
+        return PerformanceProbe.shared.measure("IconLookup", detail: item.url.pathExtension) {
+            let source: NSImage
+            if item.isDirectory || item.isPackage || item.isSymbolicLink {
+                source = NSWorkspace.shared.icon(forFile: item.url.path)
+            } else {
+                let ext = item.url.pathExtension
+                let type = ext.isEmpty ? UTType.data : (UTType(filenameExtension: ext) ?? .data)
+                source = NSWorkspace.shared.icon(for: type)
+            }
             let image = (source.copy() as? NSImage) ?? source
             image.size = NSSize(width: size, height: size)
+            let cost = max(1, dimension * dimension * 4)
+            iconCache.insert(image, forKey: key, cost: cost)
             return image
         }
     }

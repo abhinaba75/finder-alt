@@ -38,6 +38,7 @@ public enum LocalFileSystem {
     #if canImport(Darwin)
     private static let resourceKeys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isHiddenKey,
+        .isReadableKey, .isWritableKey,
         .fileSizeKey, .contentModificationDateKey, .creationDateKey,
         .addedToDirectoryDateKey, .tagNamesKey
     ]
@@ -83,10 +84,13 @@ public enum LocalFileSystem {
     public static func makeItem(at url: URL) -> FileItem {
         let standardized = url.standardizedFileURL
         let values = try? standardized.resourceValues(forKeys: Set(resourceKeys))
-        let attributes = try? FileManager.default.attributesOfItem(atPath: standardized.path)
-
-        let isLink = values?.isSymbolicLink ?? (attributes?[.type] as? FileAttributeType == .typeSymbolicLink)
-        let isDirectory = values?.isDirectory ?? (attributes?[.type] as? FileAttributeType == .typeDirectory)
+        // The resource values already carry type, dates, size and permissions
+        // on Darwin. Only fall back to a second stat when they are missing
+        // (for example on platforms with a smaller URL resource key set).
+        let needsAttributes = values == nil || (!(values?.isDirectory ?? false) && values?.fileSize == nil)
+        let attributes = needsAttributes ? (try? FileManager.default.attributesOfItem(atPath: standardized.path)) : nil
+        let resolvedIsLink = values?.isSymbolicLink ?? (attributes?[.type] as? FileAttributeType == .typeSymbolicLink) ?? false
+        let resolvedIsDirectory = values?.isDirectory ?? (attributes?[.type] as? FileAttributeType == .typeDirectory) ?? false
         let isPackage: Bool = {
             #if canImport(Darwin)
             return values?.isPackage ?? false
@@ -111,8 +115,8 @@ public enum LocalFileSystem {
             return creationDate
             #endif
         }()
-        let isReadable = FileManager.default.isReadableFile(atPath: standardized.path)
-        let isWritable = FileManager.default.isWritableFile(atPath: standardized.path)
+        let isReadable = values?.isReadable ?? FileManager.default.isReadableFile(atPath: standardized.path)
+        let isWritable = values?.isWritable ?? FileManager.default.isWritableFile(atPath: standardized.path)
         let tags: [String] = {
             #if canImport(Darwin)
             return values?.tagNames ?? []
@@ -125,9 +129,9 @@ public enum LocalFileSystem {
         return FileItem(
             url: standardized,
             name: name,
-            isDirectory: isDirectory,
+            isDirectory: resolvedIsDirectory,
             isPackage: isPackage,
-            isSymbolicLink: isLink,
+            isSymbolicLink: resolvedIsLink,
             isHidden: isHidden,
             isReadable: isReadable,
             isWritable: isWritable,
@@ -135,7 +139,7 @@ public enum LocalFileSystem {
             modificationDate: modificationDate,
             creationDate: creationDate,
             dateAdded: dateAdded,
-            kind: kindDescription(url: standardized, isDirectory: isDirectory, isPackage: isPackage, isSymbolicLink: isLink),
+            kind: kindDescription(url: standardized, isDirectory: resolvedIsDirectory, isPackage: isPackage, isSymbolicLink: resolvedIsLink),
             tags: tags
         )
     }
@@ -146,20 +150,42 @@ public enum LocalFileSystem {
         return url.path == "/" ? "/" : url.path
     }
 
+    private final class KindCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: String] = [:]
+        func value(for key: String, make: () -> String) -> String {
+            lock.lock()
+            if let cached = values[key] {
+                lock.unlock()
+                return cached
+            }
+            lock.unlock()
+            let made = make()
+            lock.lock()
+            if values.count > 512 { values.removeAll(keepingCapacity: true) }
+            values[key] = made
+            lock.unlock()
+            return made
+        }
+    }
+
+    private static let kindCache = KindCache()
+
     private static func kindDescription(url: URL, isDirectory: Bool, isPackage: Bool, isSymbolicLink: Bool) -> String {
         if isSymbolicLink { return "Symbolic Link" }
         if isPackage { return "Package" }
         if isDirectory { return "Folder" }
-        #if canImport(UniformTypeIdentifiers)
         let ext = url.pathExtension
-        if !ext.isEmpty, let type = UTType(filenameExtension: ext) {
-            return type.localizedDescription ?? "\(ext.uppercased()) file"
+        guard !ext.isEmpty else { return "Document" }
+        let key = ext.lowercased()
+        return kindCache.value(for: key) {
+            #if canImport(UniformTypeIdentifiers)
+            if let type = UTType(filenameExtension: ext) {
+                return type.localizedDescription ?? "\(ext.uppercased()) file"
+            }
+            #endif
+            return "\(ext.uppercased()) file"
         }
-        return "Document"
-        #else
-        let ext = url.pathExtension
-        return ext.isEmpty ? "Document" : "\(ext.uppercased()) file"
-        #endif
     }
 
     // MARK: Sorting and filtering
