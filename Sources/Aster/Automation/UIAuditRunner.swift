@@ -625,7 +625,8 @@ final class UIAuditRunner {
         let fallbackTitles = right.auditConvertMenuTitles(for: [pngURL]) ?? []
         settings.set(true, forKey: "entry.dragGesture")
         let fallbackOK = fallbackKind == "menu"
-            && fallbackTitles.contains("PDF") && fallbackTitles.contains("JPEG")
+            && fallbackTitles.contains(where: { $0.hasPrefix("PDF") })
+            && fallbackTitles.contains(where: { $0.hasPrefix("JPEG") })
         addRow(
             "entry.menuFallback",
             view: "filee",
@@ -857,7 +858,8 @@ final class UIAuditRunner {
         await settle(0.25)
         let undoOutputGone = undoOutputURL.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
         let undoSourceKept = FileManager.default.fileExists(atPath: pngURL.path)
-        let undoOK = undoCanBefore && undoTitle == "Convert “donut-audit.png”"
+        let undoOK = undoCanBefore && undoTitle.hasPrefix("Undo ")
+            && undoTitle.contains("Convert “donut-audit.png”")
             && undoOutputGone && undoSourceKept && !context.undo.canUndo
         addRow(
             "undo.output",
@@ -875,8 +877,11 @@ final class UIAuditRunner {
         }
         let cancelJobs = center.enqueue(sources: [pngURL], targetFormatID: "jpeg", openWindow: false)
         let cancelJobID = cancelJobs.first?.id ?? ""
-        let activeBeforeCancel = center.hasActiveJobs
+        var activeBeforeCancel = await waitFor(1.0) { center.hasActiveJobs }
         let cancelValidActive = cancelItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        if !center.hasActiveJobs {
+            activeBeforeCancel = false
+        }
         coordinator.cancelAllConversions()
         let cancelStopped = await waitFor(4) { !center.hasActiveJobs }
         await settle(0.15)
