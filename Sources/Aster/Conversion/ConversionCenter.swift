@@ -185,6 +185,7 @@ final class ConversionCenter: ObservableObject {
     }
 
     func reloadPresets() {
+        presetStore.reload()
         presets = presetStore.presets
     }
 

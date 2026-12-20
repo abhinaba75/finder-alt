@@ -138,6 +138,12 @@ public final class ConversionPresetStore {
 
     public var presets: [ConversionPreset] { storage }
 
+    /// Reloads from UserDefaults after another store wrote presets, such as
+    /// settings import.
+    public func reload() {
+        storage = Self.load(defaults: defaults)
+    }
+
     /// Adds a preset after validation. Returns validation errors when refused.
     @discardableResult
     public func add(_ preset: ConversionPreset) -> [String] {

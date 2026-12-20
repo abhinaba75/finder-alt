@@ -414,7 +414,7 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
-        center.auditMoveDonutCursor(angle: 150, radiusFraction: 0.7, timestamp: base + 0.05)
+        center.auditMoveDonutCursor(angle: 90, radiusFraction: 0.7, timestamp: base + 0.05)
         let pdfHighlight = center.donutAuditSnapshot.highlighted
         center.auditMoveDonutCursor(angle: 0, radiusFraction: 0.7, timestamp: base + 1.0)
         center.auditMoveDonutCursor(angle: 0, radiusFraction: 0.7, timestamp: base + 1.2)
@@ -428,7 +428,7 @@ final class UIAuditRunner {
             "donut.highlight.follow",
             view: "donut",
             action: "Move cursor angle and dwell on the Images group",
-            expected: "PDF at 150 degrees, Images group at 0 degrees after dwell, HEIC in the sub-ring",
+            expected: "PDF slot at 90 degrees, Images group at 0 degrees after dwell, HEIC in the sub-ring",
             observed: "pdf=\(pdfHighlight) group=\(groupHighlight) member=\(memberHighlight)",
             passed: highlightOK,
             proof: "conversion-audit"
@@ -1417,6 +1417,8 @@ final class UIAuditRunner {
             if case .confirmTrashOriginals = request { return .confirm(false) }
             return .canceled
         }
+        let alphaExisting = slice5Dir.appendingPathComponent("alpha.jpg")
+        try? Data("existing".utf8).write(to: alphaExisting, options: .atomic)
         settings.set(false, forKey: "output.collision")
         let collisionOffJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
         let collisionOffOK = collisionOffJob?.outputURL.lastPathComponent == "alpha (2).jpg"

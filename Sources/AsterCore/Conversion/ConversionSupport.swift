@@ -253,12 +253,20 @@ public enum ConversionMenuBuilder {
             common = common.filter { allowed.contains($0.formatID) }
         }
 
-        // Batch joins: add Join targets that the selection can become one file.
+        // Batch joins: rename an existing target or add a Join target so the
+        // menu and donut show that the selection becomes one file.
         if files.count > 1 {
-            let existing = Set(common.map(\.formatID))
-            for join in ConversionBatchJoin.joinTargets(for: files, isSwitchOn: isSwitchOn)
-                where !existing.contains(join.formatID) {
-                common.append(join)
+            for join in ConversionBatchJoin.joinTargets(for: files, isSwitchOn: isSwitchOn) {
+                if let index = common.firstIndex(where: { $0.presetID == nil && $0.formatID == join.formatID }) {
+                    let existing = common[index]
+                    common[index] = ConversionTargetOption(
+                        formatID: existing.formatID,
+                        title: join.title,
+                        familyKey: existing.familyKey
+                    )
+                } else if !common.contains(where: { $0.title == join.title }) {
+                    common.append(join)
+                }
             }
         }
 

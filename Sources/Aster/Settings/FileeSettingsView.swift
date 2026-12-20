@@ -267,6 +267,7 @@ final class FileePreferences: ObservableObject {
         outputRule = rules.rule
         overwriteConfirmed = rules.overwriteConfirmed
         trashOriginalConfirmed = rules.trashOriginalConfirmed
+        presets.reload()
         presetList = presets.presets
         presetErrors = []
     }
