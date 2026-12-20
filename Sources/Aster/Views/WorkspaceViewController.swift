@@ -167,13 +167,25 @@ final class BrowserSplitViewController: NSSplitViewController {
 
         let usable = max(0, total - previewWidth - dividers)
         let half = floor(usable / 2)
+        let leftWidth = arranged[0].frame.width
+        let previewFrameWidth = previewVisible ? previewPane.view.frame.width : 0
+        let needsLeft = abs(leftWidth - half) > 0.5
+        let needsPreview = previewVisible && abs(previewFrameWidth - previewWidth) > 0.5
+        guard needsLeft || needsPreview else {
+            lastLayoutWidth = total
+            return
+        }
 
         isBalancing = true
         balanceGeneration += 1
         let generation = balanceGeneration
-        splitView.setPosition(half, ofDividerAt: 0)
-        if previewVisible {
-            splitView.setPosition(total - previewWidth - splitView.dividerThickness, ofDividerAt: 1)
+        if needsLeft {
+            splitView.setPosition(half, ofDividerAt: 0)
+        }
+        if needsPreview || needsLeft {
+            if previewVisible {
+                splitView.setPosition(total - previewWidth - splitView.dividerThickness, ofDividerAt: 1)
+            }
         }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.balanceGeneration == generation else { return }
@@ -238,7 +250,11 @@ final class WorkspaceViewController: NSSplitViewController {
         let rightModel = makeModel(initialURL)
         self.leftPane = FilePaneViewController(model: leftModel, context: context, title: "Left Pane")
         self.rightPane = FilePaneViewController(model: rightModel, context: context, title: "Right Pane")
-        self.sidebarController = SidebarViewController(favorites: context.favorites, dragFeedback: context.dragFeedback)
+        self.sidebarController = SidebarViewController(
+            favorites: context.favorites,
+            dragFeedback: context.dragFeedback,
+            volumeCenter: context.volumes
+        )
         self.previewController = PreviewPaneViewController()
         self.browserController = BrowserSplitViewController(left: leftPane, right: rightPane, preview: previewController)
         self.activePane = leftPane
@@ -278,6 +294,7 @@ final class WorkspaceViewController: NSSplitViewController {
         wirePanes()
         wireSidebar()
         bindSettings()
+        bindVolumes()
         observeFileSystemChanges()
         observeSplitResize()
 
@@ -369,6 +386,9 @@ final class WorkspaceViewController: NSSplitViewController {
                 self.onActiveLocationChanged?()
                 pane.focusFileViewAfterNavigation()
             }
+            pane.onRequestEjectVolume = { [weak self] volume in
+                self?.requestEject(volume)
+            }
         }
     }
 
@@ -381,6 +401,9 @@ final class WorkspaceViewController: NSSplitViewController {
         }
         sidebarController.onShowTag = { [weak self] tag in
             self?.showTag(tag)
+        }
+        sidebarController.onEjectVolume = { [weak self] volume in
+            self?.requestEject(volume)
         }
         sidebarController.onValidateDrop = { [weak self] urls, destination, modifier, toTrash in
             self?.activePane.dropDecision(urls: urls, destination: destination, modifier: modifier, toTrash: toTrash)
@@ -436,6 +459,77 @@ final class WorkspaceViewController: NSSplitViewController {
                 }
             }
             .store(in: &cancellables)
+    }
+
+    private func bindVolumes() {
+        context.volumes.$volumes
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.leftPane.refreshVolumeControls()
+                    self.rightPane.refreshVolumeControls()
+                }
+            }
+            .store(in: &cancellables)
+        context.volumes.$ejectingIDs
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.leftPane.refreshVolumeControls()
+                    self.rightPane.refreshVolumeControls()
+                }
+            }
+            .store(in: &cancellables)
+        context.volumes.$lastEjectedVolume
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] volume in
+                DispatchQueue.main.async {
+                    guard let self, let volume else { return }
+                    self.navigatePanesOut(of: volume)
+                    self.context.volumes.acknowledgeEjectedVolume()
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func requestEject(_ volume: VolumeItem) {
+        if let controller = view.window?.windowController as? WorkspaceWindowController {
+            controller.performEjectVolume(volume)
+        } else {
+            preparePanesForEject(volume)
+            context.volumes.eject(volume)
+        }
+    }
+
+    private func isURL(_ url: URL, inside volume: VolumeItem) -> Bool {
+        let path = url.standardizedFileURL.path
+        let root = volume.url.standardizedFileURL.path
+        return path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+    }
+
+    /// Moves panes showing a folder inside the volume to the home folder before
+    /// unmounting so no open folder watcher or preview keeps the disk busy.
+    func preparePanesForEject(_ volume: VolumeItem) {
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        for pane in [leftPane, rightPane] where pane.model.virtualTitle == nil {
+            if isURL(pane.model.currentURL, inside: volume) {
+                pane.model.navigate(to: home)
+                pane.focusFileViewAfterNavigation()
+            }
+        }
+    }
+
+    private func navigatePanesOut(of volume: VolumeItem) {
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        for pane in [leftPane, rightPane] where pane.model.virtualTitle == nil {
+            if isURL(pane.model.currentURL, inside: volume) {
+                pane.model.navigate(to: home)
+                pane.focusFileViewAfterNavigation()
+            }
+        }
     }
 
     private func observeFileSystemChanges() {

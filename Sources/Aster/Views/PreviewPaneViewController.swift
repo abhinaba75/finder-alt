@@ -21,6 +21,8 @@ final class PreviewPaneViewController: NSViewController {
     private var quickLookView: QLPreviewView?
     private var currentPreviewURL: URL?
     private var currentItems: [FileItem] = []
+    private var previewTask: Task<Void, Never>?
+    private var previewGeneration = 0
     private let isAuditMode = CommandLine.arguments.contains("--ui-audit")
 
     override func loadView() {
@@ -153,6 +155,10 @@ final class PreviewPaneViewController: NSViewController {
         let phase = PerformanceProbe.shared.beginPhase("PreviewUpdate", detail: "\(selection.count) selected")
         defer { PerformanceProbe.shared.endPhase(phase) }
         currentItems = selection
+        previewGeneration += 1
+        let generation = previewGeneration
+        previewTask?.cancel()
+        previewTask = nil
         if selection.isEmpty {
             closePreviewIfNeeded()
             placeholderView.isHidden = false
@@ -199,18 +205,39 @@ final class PreviewPaneViewController: NSViewController {
         placeholderLabel.stringValue = item.name
 
         let previewIsVisible = view.window != nil && !view.isHiddenOrHasHiddenAncestor
-        if !isAuditMode, !item.isDirectory, previewIsVisible, let qlView = makeQuickLookView() {
-            placeholderView.isHidden = true
-            qlView.isHidden = false
-            if currentPreviewURL != item.url {
-                currentPreviewURL = item.url
-                qlView.previewItem = item.url as NSURL
+        if !isAuditMode, !item.isDirectory, previewIsVisible {
+            // Keep the cached icon on screen for the first frame; create or
+            // update QLPreviewView after the selection paint settles.
+            if currentPreviewURL == item.url, quickLookView != nil {
+                placeholderView.isHidden = true
+                quickLookView?.isHidden = false
+                return
+            }
+            closePreviewIfNeeded()
+            placeholderView.isHidden = false
+            placeholderLabel.stringValue = item.name
+            previewTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 70_000_000)
+                guard let self, !Task.isCancelled, self.previewGeneration == generation else { return }
+                self.startQuickLookIfPossible(for: item, generation: generation)
             }
         } else {
             closePreviewIfNeeded()
             placeholderView.isHidden = false
             placeholderLabel.stringValue = item.isDirectory ? "Folder" : item.name
         }
+    }
+
+    private func startQuickLookIfPossible(for item: FileItem, generation: Int) {
+        guard !isAuditMode, !item.isDirectory, previewGeneration == generation,
+              currentItems.count == 1, currentItems.first?.url == item.url,
+              view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
+        closePreviewIfNeeded()
+        guard let qlView = makeQuickLookView() else { return }
+        placeholderView.isHidden = true
+        qlView.isHidden = false
+        currentPreviewURL = item.url
+        qlView.previewItem = item.url as NSURL
     }
 
     /// Creates the Quick Look view on demand. A closed QLPreviewView can be
@@ -238,6 +265,8 @@ final class PreviewPaneViewController: NSViewController {
     /// QLPreviewView only tolerates close() after it has an active preview
     /// item. Closing an untouched view trips a Quick Look assertion.
     private func closePreviewIfNeeded() {
+        previewTask?.cancel()
+        previewTask = nil
         if let qlView = quickLookView {
             if currentPreviewURL != nil {
                 qlView.close()
