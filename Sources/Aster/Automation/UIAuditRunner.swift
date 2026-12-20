@@ -1003,6 +1003,8 @@ final class UIAuditRunner {
                 return .order(sources)
             case .confirmTrashOriginals:
                 return .confirm(false)
+            case .engineUnavailable:
+                return .canceled
             }
         }
         center.prompts.resetRequests()
