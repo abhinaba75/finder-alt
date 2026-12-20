@@ -4,21 +4,42 @@ import AsterCore
 
 /// Publishes the Filee switches and conversion options from UserDefaults to SwiftUI.
 final class FileePreferences: ObservableObject {
+    private let defaults: UserDefaults
     private let store: ConversionSettingsStore
     private let options: ConversionPreferences
+    private let rules: ConversionRuleStore
+    private let presets: ConversionPresetStore
     @Published private(set) var values: [String: Bool]
     @Published private(set) var gestureModifier: ConversionGestureModifier
     @Published private(set) var shortcut: ConversionShortcut
     @Published private(set) var shortcutConflict: String?
+    @Published private(set) var outputRule: ConversionOutputRule
+    @Published private(set) var overwriteConfirmed: Bool
+    @Published private(set) var trashOriginalConfirmed: Bool
+    @Published private(set) var presetList: [ConversionPreset]
+    @Published private(set) var presetErrors: [String] = []
+    @Published private(set) var dataMessage: String?
+
+    /// Audit and tests can replace the confirmation alert.
+    var confirmationHandler: ((String, String, String) -> Bool)?
 
     init(defaults: UserDefaults = .standard) {
         let store = ConversionSettingsStore(defaults: defaults)
         let options = ConversionPreferences(defaults: defaults)
+        let rules = ConversionRuleStore(defaults: defaults)
+        let presets = ConversionPresetStore(defaults: defaults)
+        self.defaults = defaults
         self.store = store
         self.options = options
+        self.rules = rules
+        self.presets = presets
         self.values = store.allValues
         self.gestureModifier = options.gestureModifier
         self.shortcut = options.resolvedShortcut
+        self.outputRule = rules.rule
+        self.overwriteConfirmed = rules.overwriteConfirmed
+        self.trashOriginalConfirmed = rules.trashOriginalConfirmed
+        self.presetList = presets.presets
     }
 
     func isOn(_ toggle: ConversionToggle) -> Bool {
@@ -82,10 +103,172 @@ final class FileePreferences: ObservableObject {
     func resetToDefaults() {
         store.resetToDefaults()
         options.resetToDefaults()
+        rules.resetToDefaults()
         values = store.allValues
         gestureModifier = options.gestureModifier
         shortcut = options.resolvedShortcut
         shortcutConflict = nil
+        outputRule = rules.rule
+        overwriteConfirmed = rules.overwriteConfirmed
+        trashOriginalConfirmed = rules.trashOriginalConfirmed
+        presetErrors = []
+        dataMessage = nil
+    }
+
+    // MARK: Output rule
+
+    private func updateRule(_ change: (inout ConversionOutputRule) -> Void) {
+        var rule = rules.rule
+        change(&rule)
+        rules.rule = rule
+        outputRule = rule
+    }
+
+    func setLocationKind(_ kind: ConversionOutputLocationKind) {
+        updateRule { $0.locationKind = kind }
+    }
+
+    func applyChosenFolder(_ url: URL) {
+        updateRule {
+            $0.locationKind = .chosenFolder
+            $0.chosenFolderPath = url.path
+        }
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Choose where converted files will be written."
+        if panel.runModal() == .OK, let url = panel.url {
+            applyChosenFolder(url)
+        }
+    }
+
+    func setRunFolderName(_ name: String) {
+        updateRule { $0.runFolderName = name }
+    }
+
+    func setNamePattern(_ pattern: String) {
+        updateRule { $0.namePattern = pattern }
+    }
+
+    func setMergeOrder(_ order: ConversionMergeOrder) {
+        updateRule { $0.mergeOrder = order }
+    }
+
+    private func confirm(title: String, informative: String, confirmTitle: String) -> Bool {
+        if let handler = confirmationHandler {
+            return handler(title, informative, confirmTitle)
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = informative
+        alert.addButton(withTitle: confirmTitle)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Changes the collision policy. Overwrite asks for confirmation the first
+    /// time; a cancelled confirmation keeps the old policy.
+    @discardableResult
+    func setCollisionPolicy(_ policy: ConversionCollisionPolicy) -> Bool {
+        if policy == .overwrite, !rules.overwriteConfirmed {
+            let confirmed = confirm(
+                title: "Overwrite Existing Files?",
+                informative: "The output may replace an existing file with the same name. The source file is never overwritten.",
+                confirmTitle: "Use Overwrite"
+            )
+            guard confirmed else {
+                objectWillChange.send()
+                return false
+            }
+            rules.confirmOverwrite()
+            overwriteConfirmed = true
+        }
+        updateRule { $0.collisionPolicy = policy }
+        return true
+    }
+
+    /// Changes what happens to originals. Trash handling asks for confirmation
+    /// the first time; a cancelled confirmation keeps the old handling.
+    @discardableResult
+    func setOriginalHandling(_ handling: ConversionOriginalHandling) -> Bool {
+        if handling.removesOriginal, !rules.trashOriginalConfirmed {
+            let confirmed = confirm(
+                title: "Move Originals to Trash?",
+                informative: "The original file will move to the Trash after the new file is written. Aster never deletes files permanently.",
+                confirmTitle: "Allow Trash"
+            )
+            guard confirmed else {
+                objectWillChange.send()
+                return false
+            }
+            rules.confirmTrashOriginal()
+            trashOriginalConfirmed = true
+        }
+        updateRule { $0.originalHandling = handling }
+        return true
+    }
+
+    // MARK: Presets, data and archive
+
+    @discardableResult
+    func savePreset(_ preset: ConversionPreset) -> [String] {
+        let errors = presets.save(preset)
+        presetErrors = errors
+        if errors.isEmpty {
+            presetList = presets.presets
+            NotificationCenter.default.post(name: .conversionPresetsChanged, object: nil)
+        }
+        return errors
+    }
+
+    func deletePreset(id: String) {
+        presets.remove(id: id)
+        presetList = presets.presets
+        NotificationCenter.default.post(name: .conversionPresetsChanged, object: nil)
+    }
+
+    func resetPresets() {
+        presets.resetToDefaults()
+        presetList = presets.presets
+        presetErrors = []
+        dataMessage = "Presets reset to the built-in defaults."
+        NotificationCenter.default.post(name: .conversionPresetsChanged, object: nil)
+    }
+
+    func clearHistory() {
+        ConversionHistoryStore().clear()
+        dataMessage = "Conversion history cleared."
+        NotificationCenter.default.post(name: .conversionHistoryCleared, object: nil)
+    }
+
+    func exportSettingsData() throws -> Data {
+        try ConversionSettingsArchive.exportData(defaults: defaults)
+    }
+
+    func importSettingsData(_ data: Data) throws {
+        _ = try ConversionSettingsArchive.importData(data, defaults: defaults)
+        reloadAll()
+        dataMessage = "Settings imported."
+        NotificationCenter.default.post(name: .conversionPresetsChanged, object: nil)
+    }
+
+    private func reloadAll() {
+        values = store.allValues
+        gestureModifier = options.gestureModifier
+        shortcut = options.resolvedShortcut
+        shortcutConflict = nil
+        outputRule = rules.rule
+        overwriteConfirmed = rules.overwriteConfirmed
+        trashOriginalConfirmed = rules.trashOriginalConfirmed
+        presetList = presets.presets
+        presetErrors = []
     }
 }
 
@@ -113,6 +296,9 @@ struct FileeSettingsView: View {
             .padding(.vertical, 10)
             Divider()
             List {
+                ConversionRuleSettingsSections(preferences: preferences)
+                ConversionPresetSettingsSection(preferences: preferences)
+                ConversionDataSettingsSection(preferences: preferences)
                 Section("Drag gesture and shortcut") {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
