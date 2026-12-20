@@ -560,6 +560,19 @@ final class GalleryFilmstripLayout: NSCollectionViewLayout {
 
     override func prepare() {
         super.prepare()
+        // A reload can leave the document view at the clip width. Grow it to
+        // the full filmstrip width before item frames are calculated so no
+        // tile ever sits past the collection view's trailing edge.
+        if let collectionView {
+            let count = collectionView.numberOfItems(inSection: 0)
+            let minimum = collectionView.enclosingScrollView?.contentView.bounds.width ?? collectionView.bounds.width
+            let needed = contentWidth(forCount: count, minimumWidth: minimum)
+            if abs(collectionView.frame.width - needed) > 0.5 {
+                var frame = collectionView.frame
+                frame.size.width = needed
+                collectionView.frame = frame
+            }
+        }
         refreshGeometry()
     }
 
@@ -686,14 +699,9 @@ private final class GalleryTileItem: NSCollectionViewItem {
     func configure(with tile: GalleryTileView) {
         tileView?.removeFromSuperview()
         tileView = tile
-        tile.translatesAutoresizingMaskIntoConstraints = false
+        tile.frame = view.bounds
+        tile.autoresizingMask = [.width, .height]
         view.addSubview(tile)
-        NSLayoutConstraint.activate([
-            tile.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tile.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tile.topAnchor.constraint(equalTo: view.topAnchor),
-            tile.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        ])
     }
 
     override func prepareForReuse() {
@@ -751,6 +759,11 @@ final class GalleryTileView: NSView, NSDraggingSource {
     }
 
     override var isFlipped: Bool { true }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+    }
 
     override func layout() {
         super.layout()
