@@ -31,7 +31,6 @@ jobs:
       - name: Run core tests
         run: |
           swift build --product AsterConvert
-          swift build --product aster
           swift test
 
       - name: Import optional Developer ID certificate

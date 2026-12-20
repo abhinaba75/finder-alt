@@ -21,9 +21,13 @@ HELPER_PRODUCT="AsterConvert"
 echo "Building $PRODUCT ($CONFIGURATION)..."
 swift build -c "$CONFIGURATION" --product "$PRODUCT"
 swift build -c "$CONFIGURATION" --product "$HELPER_PRODUCT"
+# Build the CLI in its own scratch path: on a case-insensitive volume the
+# "aster" product would otherwise share the output path of the "Aster" app.
 CLI_PRODUCT="aster"
-swift build -c "$CONFIGURATION" --product "$CLI_PRODUCT"
+CLI_SCRATCH="$ROOT/.build/cli"
+swift build -c "$CONFIGURATION" --product "$CLI_PRODUCT" --scratch-path "$CLI_SCRATCH"
 BIN_DIR="$(swift build -c "$CONFIGURATION" --show-bin-path)"
+CLI_BIN_DIR="$(swift build -c "$CONFIGURATION" --scratch-path "$CLI_SCRATCH" --show-bin-path)"
 BIN="$BIN_DIR/$PRODUCT"
 if [[ ! -x "$BIN" ]]; then
     echo "error: built executable not found at $BIN" >&2
@@ -34,7 +38,7 @@ if [[ ! -x "$HELPER_BIN" ]]; then
     echo "error: built helper not found at $HELPER_BIN" >&2
     exit 1
 fi
-CLI_BIN="$BIN_DIR/$CLI_PRODUCT"
+CLI_BIN="$CLI_BIN_DIR/$CLI_PRODUCT"
 if [[ ! -x "$CLI_BIN" ]]; then
     echo "error: built CLI not found at $CLI_BIN" >&2
     exit 1
