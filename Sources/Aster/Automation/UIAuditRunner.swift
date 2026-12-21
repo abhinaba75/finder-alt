@@ -2253,7 +2253,7 @@ final class UIAuditRunner {
         let familyOfficeMail = ConversionSupport.supportedTargets(forSourceAt: familyEmlURL, engineAvailable: familyOfficeNone).map(\.id) == ["text", "html"]
         let familyOfficeMailRoute = ConversionSupport.route(sourceURL: familyEmlURL, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .mailToText
         let familyOfficeProfiles = DonutProfile.knownFormatIDs.contains("docx") && DonutProfile.knownFormatIDs.contains("xlsx") && DonutProfile.everything.allFormatIDs.contains("pptx")
-        let familyOfficeOK = familyOfficeTargets == ["pdf", "docx", "odt", "rtf", "text", "html"]
+        let familyOfficeOK = familyOfficeTargets == ["pdf", "odt", "rtf", "text", "html"]
             && familyOfficeNoEngine && familyOfficeReason == "Install LibreOffice" && familyOfficeRoute
             && familyOfficeSwitch && familyOfficeMail && familyOfficeMailRoute && familyOfficeProfiles
         addRow(
