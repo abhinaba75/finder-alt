@@ -118,6 +118,101 @@ final class SubtitleOCRTests: XCTestCase {
     }
 }
 
+final class GeoSpecialFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9b-geo-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testGeoJSONKMLAndGPXConvertBuiltIn() {
+        for (name, targets) in [
+            ("places.geojson", ["kml", "gpx"]),
+            ("places.kml", ["geojson", "gpx"]),
+            ("track.gpx", ["geojson", "kml"])
+        ] {
+            let url = file(name)
+            XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: noEngines).map(\.id), targets, name)
+            for target in targets {
+                XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: target, engineAvailable: noEngines)?.kind, .geoCodec, name)
+                XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: target, engineAvailable: noEngines)?.engineID, nil, name)
+            }
+            XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: url), "family.geo", name)
+            XCTAssertTrue(ConversionSupport.availability(forSourceAt: url, engineAvailable: noEngines).allSatisfy { $0.reason == nil }, name)
+        }
+        let geojson = file("places.geojson")
+        let off = ConversionSupport.availability(forSourceAt: geojson, engineAvailable: noEngines) { $0 != "family.geo" }
+        XCTAssertTrue(off.allSatisfy { $0.reason == "Family switch is off" })
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [geojson], engineAvailable: noEngines) { $0 != "family.geo" }?.targets, [])
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: file("places.topojson")), "family.geo")
+    }
+
+    func testGeospatialAndSpecialInputsGiveExactReasons() {
+        for name in ["map.shp", "map.gpkg", "map.hgt", "map.las"] {
+            let url = file(name)
+            XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: allEngines).isEmpty, name)
+            let availability = ConversionSupport.availability(forSourceAt: url, engineAvailable: allEngines)
+            XCTAssertEqual(availability.map(\.targetFormatID), ["geojson", "kml", "gpx", "svg", "png"], name)
+            XCTAssertTrue(availability.allSatisfy { $0.reason == "No geospatial conversion tool is installed" }, name)
+            XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: url), "family.geo", name)
+        }
+        for (name, targets, reason) in [
+            ("signed.p7m", ["text", "html"], "No P7M decoding tool is installed"),
+            ("photo.livp", ["png", "jpeg"], "No Live Photo conversion tool is installed"),
+            ("photo.insp", ["png", "jpeg"], "No Live Photo conversion tool is installed"),
+            ("tex.dds", ["png", "jpeg"], "No texture conversion tool is installed"),
+            ("tex.ktx2", ["png", "jpeg"], "No texture conversion tool is installed"),
+            ("anim.ani", ["png", "jpeg"], "No animated image conversion tool is installed"),
+            ("anim.mng", ["png", "jpeg"], "No animated image conversion tool is installed"),
+            ("tool.exe", ["png", "jpeg"], "No icon extraction tool is installed"),
+            ("tool.dll", ["png", "jpeg"], "No icon extraction tool is installed"),
+            ("scan.fits", ["png", "tiff", "text"], "No scientific image conversion tool is installed"),
+            ("scan.dcm", ["png", "jpeg", "text"], "No medical image conversion tool is installed"),
+            ("copy.bak", ["text"], "No backup conversion tool is installed")
+        ] {
+            let url = file(name)
+            XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: allEngines).isEmpty, name)
+            let availability = ConversionSupport.availability(forSourceAt: url, engineAvailable: allEngines)
+            XCTAssertEqual(availability.map(\.targetFormatID), targets, name)
+            XCTAssertTrue(availability.allSatisfy { $0.reason == reason }, "\(name): \(availability)")
+        }
+        let fits = file("scan.fits")
+        let imageOff = ConversionSupport.availability(forSourceAt: fits, engineAvailable: allEngines) { $0 != "family.images" }
+        XCTAssertTrue(imageOff.allSatisfy { $0.reason == "Family switch is off" })
+        let p7m = file("signed.p7m")
+        let textOff = ConversionSupport.availability(forSourceAt: p7m, engineAvailable: allEngines) { $0 != "family.text" }
+        XCTAssertEqual(textOff.first { $0.targetFormatID == "text" }?.reason, "Family switch is off")
+        let cal = file("drawing.cal")
+        let calAvailability = ConversionSupport.availability(forSourceAt: cal, engineAvailable: allEngines)
+        XCTAssertEqual(calAvailability.map(\.targetFormatID), ["pdf", "svg", "png"])
+        XCTAssertTrue(calAvailability.allSatisfy { $0.reason == "No CAD conversion tool is installed" })
+    }
+
+    func testWordBackupHLSAndProfiles() {
+        let wbk = file("copy.wbk")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: wbk, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: wbk, engineAvailable: allEngines).map(\.id), ["docx", "pdf", "text"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: wbk, targetFormatID: "docx", engineAvailable: allEngines)?.kind, .libreOffice)
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: wbk), "family.documents")
+        XCTAssertTrue(ConversionSupport.availability(forSourceAt: wbk, engineAvailable: noEngines).allSatisfy { $0.reason == "Install LibreOffice" })
+
+        let hls = file("stream.m3u8")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: hls, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: hls, targetFormatID: "mp4", engineAvailable: allEngines)?.kind, .ffmpeg)
+        XCTAssertEqual(ConversionSupport.availability(forSourceAt: hls, engineAvailable: noEngines).first { $0.targetFormatID == "mp4" }?.reason, "Install FFmpeg")
+
+        XCTAssertTrue(Set(["geojson", "kml", "gpx"]).isSubset(of: DonutProfile.knownFormatIDs))
+        XCTAssertTrue(Set(["geojson", "kml", "gpx"]).isSubset(of: DonutProfile.media.allFormatIDs))
+        XCTAssertTrue(Set(["geojson", "kml", "gpx"]).isSubset(of: DonutProfile.everything.allFormatIDs))
+        XCTAssertTrue(Set(["p7m", "word-backup", "live-photo", "texture", "animated-image", "cal", "fits", "dicom", "hls", "executable", "system"]).isSubset(of: DonutProfile.knownFormatIDs))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+            XCTAssertLessThanOrEqual(profile.slots.count, DonutProfile.maxSlots)
+        }
+    }
+}
+
 final class Model3DFamilyTests: XCTestCase {
     private func file(_ name: String) -> URL {
         URL(fileURLWithPath: "/tmp/aster-9b-model-\(UUID().uuidString)/\(name)")

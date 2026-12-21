@@ -2629,6 +2629,68 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familyGeoJSONURL = engineAuditDir.appendingPathComponent("family/places.geojson")
+        let familyGeoKMLURL = engineAuditDir.appendingPathComponent("family/places.kml")
+        let familyGeoGPXURL = engineAuditDir.appendingPathComponent("family/track.gpx")
+        let familyGeoShapeURL = engineAuditDir.appendingPathComponent("family/map.shp")
+        let familyGeoJSONTargets = ConversionSupport.supportedTargets(forSourceAt: familyGeoJSONURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyGeoKMLTargets = ConversionSupport.supportedTargets(forSourceAt: familyGeoKMLURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyGeoGPXTargets = ConversionSupport.supportedTargets(forSourceAt: familyGeoGPXURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyGeoRoute = ConversionSupport.route(sourceURL: familyGeoJSONURL, targetFormatID: "kml", engineAvailable: familyOfficeNone)?.kind == .geoCodec
+            && ConversionSupport.route(sourceURL: familyGeoKMLURL, targetFormatID: "geojson", engineAvailable: familyOfficeNone)?.kind == .geoCodec
+            && ConversionSupport.route(sourceURL: familyGeoGPXURL, targetFormatID: "kml", engineAvailable: familyOfficeNone)?.kind == .geoCodec
+        let familyGeoSwitch = ConversionSupport.availability(forSourceAt: familyGeoJSONURL, engineAvailable: familyOfficeNone) { $0 != "family.geo" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyGeoProfiles = Set(["geojson", "kml", "gpx"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["geojson", "kml", "gpx"]).isSubset(of: DonutProfile.media.allFormatIDs)
+            && Set(["geojson", "kml", "gpx"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+        let familyGeoDisabled = ConversionSupport.supportedTargets(forSourceAt: familyGeoShapeURL, engineAvailable: { _ in true }).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyGeoShapeURL, engineAvailable: { _ in true })
+            .allSatisfy { $0.reason == "No geospatial conversion tool is installed" }
+        let familySpecialP7MURL = engineAuditDir.appendingPathComponent("family/signed.p7m")
+        let familySpecialLIVPURL = engineAuditDir.appendingPathComponent("family/photo.livp")
+        let familySpecialDDSURL = engineAuditDir.appendingPathComponent("family/tex.dds")
+        let familySpecialANIURL = engineAuditDir.appendingPathComponent("family/anim.ani")
+        let familySpecialEXEURL = engineAuditDir.appendingPathComponent("family/tool.exe")
+        let familySpecialFITSURL = engineAuditDir.appendingPathComponent("family/scan.fits")
+        let familySpecialDICOMURL = engineAuditDir.appendingPathComponent("family/scan.dcm")
+        let familySpecialBAKURL = engineAuditDir.appendingPathComponent("family/copy.bak")
+        let familySpecialWBKURL = engineAuditDir.appendingPathComponent("family/copy.wbk")
+        let familySpecialHLSURL = engineAuditDir.appendingPathComponent("family/stream.m3u8")
+        func specialReason(_ url: URL, _ reason: String) -> Bool {
+            ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: { _ in true }).isEmpty
+                && ConversionSupport.availability(forSourceAt: url, engineAvailable: { _ in true }).allSatisfy { $0.reason == reason }
+        }
+        let familySpecialReasons = specialReason(familySpecialP7MURL, "No P7M decoding tool is installed")
+            && specialReason(familySpecialLIVPURL, "No Live Photo conversion tool is installed")
+            && specialReason(familySpecialDDSURL, "No texture conversion tool is installed")
+            && specialReason(familySpecialANIURL, "No animated image conversion tool is installed")
+            && specialReason(familySpecialEXEURL, "No icon extraction tool is installed")
+            && specialReason(familySpecialFITSURL, "No scientific image conversion tool is installed")
+            && specialReason(familySpecialDICOMURL, "No medical image conversion tool is installed")
+            && specialReason(familySpecialBAKURL, "No backup conversion tool is installed")
+        let familySpecialWBK = ConversionSupport.supportedTargets(forSourceAt: familySpecialWBKURL, engineAvailable: { _ in true }).map(\.id) == ["docx", "pdf", "text"]
+            && ConversionSupport.availability(forSourceAt: familySpecialWBKURL, engineAvailable: familyOfficeNone).allSatisfy { $0.reason == "Install LibreOffice" }
+        let familySpecialHLS = ConversionSupport.availability(forSourceAt: familySpecialHLSURL, engineAvailable: familyOfficeNone)
+            .first { $0.targetFormatID == "mp4" }?.reason == "Install FFmpeg"
+        let familySpecialSwitch = ConversionSupport.availability(forSourceAt: familySpecialFITSURL, engineAvailable: { _ in true }) { $0 != "family.images" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familySpecialProfiles = Set(["p7m", "word-backup", "live-photo", "texture", "animated-image", "cal", "fits", "dicom", "hls", "executable", "system"]).isSubset(of: DonutProfile.knownFormatIDs)
+        let familyGeoSpecialOK = familyGeoJSONTargets == ["kml", "gpx"]
+            && familyGeoKMLTargets == ["geojson", "gpx"]
+            && familyGeoGPXTargets == ["geojson", "kml"]
+            && familyGeoRoute && familyGeoSwitch && familyGeoProfiles && familyGeoDisabled
+            && familySpecialReasons && familySpecialWBK && familySpecialHLS && familySpecialSwitch && familySpecialProfiles
+        addRow(
+            "family.geo.special.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for GeoJSON, KML, GPX, geospatial files, special inputs, HLS and Word backup routes with switches and profiles",
+            expected: "GeoJSON, KML and GPX convert built in with family.geo switch; shapefile, GeoPackage and rasters show No geospatial conversion tool is installed; P7M, Live Photo, textures, animated images, EXE icons, FITS, DICOM and BAK show exact reasons; WBK uses LibreOffice with Install LibreOffice; HLS uses FFmpeg with Install FFmpeg; profiles include geo and special formats",
+            observed: "geojson=\(familyGeoJSONTargets) kml=\(familyGeoKMLTargets) gpx=\(familyGeoGPXTargets) route=\(familyGeoRoute) switch=\(familyGeoSwitch) profiles=\(familyGeoProfiles) disabled=\(familyGeoDisabled) special=\(familySpecialReasons) wbk=\(familySpecialWBK) hls=\(familySpecialHLS) specialSwitch=\(familySpecialSwitch) specialProfiles=\(familySpecialProfiles)",
+            passed: familyGeoSpecialOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

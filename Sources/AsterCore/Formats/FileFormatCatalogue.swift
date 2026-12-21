@@ -221,6 +221,7 @@ public enum FileFormatCatalogue {
         FileFormat(id: "dwg", name: "AutoCAD drawing", category: .cad, extensions: ["dwg", "dxf", "dgn"], viewer: nil),
         FileFormat(id: "gerber", name: "Gerber PCB file", category: .cad, extensions: ["gbr", "ger", "gtl", "gbl", "gts", "gto", "gko", "drl"], viewer: nil),
         FileFormat(id: "gcode", name: "G-code", category: .cad, extensions: ["gcode", "nc"], viewer: nil),
+        FileFormat(id: "cal", name: "CALS raster drawing", category: .cad, extensions: ["cal"], viewer: nil),
 
         // MARK: 3D
         FileFormat(id: "gltf", name: "glTF model", category: .threeD, extensions: ["glb", "gltf"], viewer: nil),
@@ -300,6 +301,11 @@ public enum FileFormatCatalogue {
         FileFormat(id: "database", name: "Database", category: .other, extensions: ["db", "sqlite", "sqlite3", "mdb", "accdb", "kdbx"], viewer: nil),
         FileFormat(id: "data", name: "Binary data", category: .other, extensions: ["dat", "torrent"], viewer: nil),
         FileFormat(id: "system", name: "System file", category: .other, extensions: ["sys", "drv", "reg", "bak", "tmp", "old"], viewer: nil),
+        FileFormat(id: "p7m", name: "Signed MIME message", category: .other, extensions: ["p7m"], viewer: nil),
+        FileFormat(id: "word-backup", name: "Word backup", category: .document, extensions: ["wbk"], viewer: nil),
+        FileFormat(id: "live-photo", name: "Live Photo package", category: .other, extensions: ["livp", "insp"], viewer: nil),
+        FileFormat(id: "texture", name: "Texture image", category: .other, extensions: ["dds", "ktx", "ktx2", "pvr", "astc"], viewer: nil),
+        FileFormat(id: "animated-image", name: "Animated image", category: .other, extensions: ["ani", "mng"], viewer: nil),
         FileFormat(id: "shortcut", name: "Shortcut or alias", category: .other, extensions: ["lnk", "url", "webloc", "desktop"], viewer: nil),
         FileFormat(id: "calendar", name: "Calendar or contact", category: .other, extensions: ["ics", "vcf", "vcard"], viewer: nil),
         FileFormat(id: "playlist", name: "Playlist", category: .other, extensions: ["m3u", "pls", "xspf"], viewer: nil),

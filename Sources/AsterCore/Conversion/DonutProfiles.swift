@@ -164,7 +164,8 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
         "mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "flac", "ogg", "aac", "aiff", "wma",
         "srt", "vtt", "ass",
         "zip", "7z", "tar", "iso", "gma", "svg", "eps", "ps", "pdfa",
-        "ttf", "otf", "woff", "woff2", "obj", "stl", "ply", "usd", "gltf"
+        "ttf", "otf", "woff", "woff2", "obj", "stl", "ply", "usd", "gltf",
+        "geojson", "kml", "gpx", "p7m", "word-backup", "live-photo", "texture", "animated-image", "cal", "fits", "dicom", "hls", "executable", "system"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -401,6 +402,16 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "usd"),
                     DonutProfileMember(formatID: "gltf")
                 ]
+            ),
+            .group(
+                id: "group.geo",
+                label: "Geospatial",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "geojson"),
+                    DonutProfileMember(formatID: "kml"),
+                    DonutProfileMember(formatID: "gpx")
+                ]
             )
         ]
     )
@@ -530,6 +541,16 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "ply"),
                     DonutProfileMember(formatID: "usd"),
                     DonutProfileMember(formatID: "gltf")
+                ]
+            ),
+            .group(
+                id: "group.geo",
+                label: "Geospatial",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "geojson"),
+                    DonutProfileMember(formatID: "kml"),
+                    DonutProfileMember(formatID: "gpx")
                 ]
             )
         ]

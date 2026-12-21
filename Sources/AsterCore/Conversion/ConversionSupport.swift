@@ -31,6 +31,7 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case fontCodec
     case modelPreview
     case modelConvert
+    case geoCodec
 }
 
 /// A supported conversion from one source file to one target format.
@@ -330,7 +331,7 @@ public enum ConversionSupport {
             for target in ["pdf", "pdfa", "png", "jpeg", "eps", "ps"] {
                 planned.append(PlannedTarget(formatID: target, kind: .ghostscript, engineID: ConversionEngineID.ghostscript))
             }
-        } else if source.category == .cad, id == "dwg" || ["dwg", "dxf", "dgn"].contains(ext) {
+        } else if source.category == .cad, id == "dwg" || id == "cal" || ["dwg", "dxf", "dgn", "cal"].contains(ext) {
             for target in ["pdf", "svg", "png"] {
                 planned.append(PlannedTarget(formatID: target, kind: .cadDrawing, disabledReason: "No CAD conversion tool is installed"))
             }
@@ -363,6 +364,48 @@ public enum ConversionSupport {
                     planned.append(PlannedTarget(formatID: target, kind: .fontCodec, disabledReason: "No font conversion tool is installed"))
                 }
             }
+        } else if id == "fits" || ext == "fits" {
+            for target in ["png", "tiff", "text"] {
+                planned.append(PlannedTarget(formatID: target, kind: .modelPreview, disabledReason: "No scientific image conversion tool is installed"))
+            }
+        } else if id == "dicom" || ext == "dcm" || ext == "dicom" {
+            for target in ["png", "jpeg", "text"] {
+                planned.append(PlannedTarget(formatID: target, kind: .modelPreview, disabledReason: "No medical image conversion tool is installed"))
+            }
+        } else if id == "geojson" || id == "kml" || id == "gpx" || ["geojson", "topojson", "kml", "kmz", "gpx", "fit", "rtz"].contains(ext) {
+            for target in ["geojson", "kml", "gpx"] {
+                planned.append(PlannedTarget(formatID: target, kind: .geoCodec, engineID: nil))
+            }
+        } else if source.category == .geospatial {
+            for target in ["geojson", "kml", "gpx", "svg", "png"] {
+                planned.append(PlannedTarget(formatID: target, kind: .geoCodec, disabledReason: "No geospatial conversion tool is installed"))
+            }
+        } else if id == "p7m" || ext == "p7m" {
+            for target in ["text", "html"] {
+                planned.append(PlannedTarget(formatID: target, kind: .geoCodec, disabledReason: "No P7M decoding tool is installed"))
+            }
+        } else if id == "live-photo" || ["livp", "insp"].contains(ext) {
+            for target in ["png", "jpeg"] {
+                planned.append(PlannedTarget(formatID: target, kind: .modelPreview, disabledReason: "No Live Photo conversion tool is installed"))
+            }
+        } else if id == "texture" || ["dds", "ktx", "ktx2", "pvr", "astc"].contains(ext) {
+            for target in ["png", "jpeg"] {
+                planned.append(PlannedTarget(formatID: target, kind: .modelPreview, disabledReason: "No texture conversion tool is installed"))
+            }
+        } else if id == "animated-image" || ["ani", "mng"].contains(ext) {
+            for target in ["png", "jpeg"] {
+                planned.append(PlannedTarget(formatID: target, kind: .modelPreview, disabledReason: "No animated image conversion tool is installed"))
+            }
+        } else if id == "executable" || ["exe", "dll"].contains(ext) {
+            for target in ["png", "jpeg"] {
+                planned.append(PlannedTarget(formatID: target, kind: .modelPreview, disabledReason: "No icon extraction tool is installed"))
+            }
+        } else if id == "word-backup" || ext == "wbk" {
+            for target in ["docx", "pdf", "text"] {
+                planned.append(PlannedTarget(formatID: target, kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+            }
+        } else if ext == "bak" {
+            planned.append(PlannedTarget(formatID: "text", kind: .geoCodec, disabledReason: "No backup conversion tool is installed"))
         } else if source.category == .image {
             planned = imageFormatIDs.map { PlannedTarget(formatID: $0, kind: .imageIO, engineID: nil) }
             planned.append(PlannedTarget(formatID: "pdf", kind: .imageToPDF, engineID: nil))
