@@ -172,7 +172,7 @@ struct SpreadsheetPrintStudioView: View {
 
     private func pagePreview(_ page: SpreadsheetPrintPage) -> some View {
         let size = model.pageSizePoints
-        let aspect = max(0.2, size.x / size.y)
+        let aspect = CGFloat(max(0.2, size.x / size.y))
         return VStack(spacing: 4) {
             Text("Page \(page.pageIndex + 1) of \(model.pageCount)")
                 .font(.caption)

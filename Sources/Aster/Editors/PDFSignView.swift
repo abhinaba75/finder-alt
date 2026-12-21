@@ -70,26 +70,22 @@ struct PDFSignView: View {
                             }
                             GeometryReader { proxy in
                                 let rect = model.placement
-                                let width = proxy.size.width * rect.width
-                                let height = proxy.size.height * rect.height
+                                let width = proxy.size.width * CGFloat(rect.width)
+                                let height = proxy.size.height * CGFloat(rect.height)
+                                let centerX = proxy.size.width * CGFloat(rect.minX + rect.width / 2)
+                                let centerY = proxy.size.height * CGFloat(rect.minY + rect.height / 2)
                                 RoundedRectangle(cornerRadius: 3)
                                     .stroke(Color.accentColor, lineWidth: 2)
                                     .background(Color.accentColor.opacity(0.12))
                                     .frame(width: width, height: height)
-                                    .position(
-                                        x: proxy.size.width * (rect.minX + rect.width / 2),
-                                        y: proxy.size.height * (rect.minY + rect.height / 2)
-                                    )
+                                    .position(x: centerX, y: centerY)
                                     .overlay(
                                         Text(signatureOverlayText)
                                             .font(.system(size: max(8, height * 0.45), weight: .medium, design: .serif))
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.2)
                                             .frame(width: max(20, width - 8), height: max(12, height - 4))
-                                            .position(
-                                                x: proxy.size.width * (rect.minX + rect.width / 2),
-                                                y: proxy.size.height * (rect.minY + rect.height / 2)
-                                            )
+                                            .position(x: centerX, y: centerY)
                                     )
                             }
                             .aspectRatio(previewAspectRatio, contentMode: .fit)

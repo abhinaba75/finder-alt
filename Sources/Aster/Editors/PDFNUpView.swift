@@ -133,7 +133,7 @@ struct PDFNUpView: View {
 
     private func sheetPreview(_ sheet: PDFNUpSheet) -> some View {
         let size = model.sheetPointSize
-        let aspect = max(0.2, size.x / size.y)
+        let aspect = CGFloat(max(0.2, size.x / size.y))
         return VStack(spacing: 4) {
             Text("Sheet \(sheet.sheetIndex + 1) of \(model.sheetCount)")
                 .font(.caption)
@@ -147,7 +147,7 @@ struct PDFNUpView: View {
                         .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
                     ForEach(sheet.slots, id: \.slotIndex) { slot in
                         let rect = slot.rect
-                        let sx = width / size.x
+                        let sx = width / CGFloat(size.x)
                         Rectangle()
                             .fill(slot.pageIndex == nil ? Color.clear : Color.accentColor.opacity(0.08))
                             .overlay(
@@ -156,14 +156,14 @@ struct PDFNUpView: View {
                                     .foregroundStyle(.secondary)
                             )
                             .overlay(Rectangle().stroke(Color.secondary.opacity(0.45), lineWidth: 1))
-                            .frame(width: rect.width * sx, height: rect.height * sx)
-                            .offset(x: rect.x * sx, y: rect.y * sx)
+                            .frame(width: CGFloat(rect.width) * sx, height: CGFloat(rect.height) * sx)
+                            .offset(x: CGFloat(rect.x) * sx, y: CGFloat(rect.y) * sx)
                     }
                     ForEach(Array(sheet.cutLines.enumerated()), id: \.offset) { _, line in
-                        let sx = width / size.x
+                        let sx = width / CGFloat(size.x)
                         Path { path in
-                            path.move(to: CGPoint(x: line.start.x * sx, y: line.start.y * sx))
-                            path.addLine(to: CGPoint(x: line.end.x * sx, y: line.end.y * sx))
+                            path.move(to: CGPoint(x: CGFloat(line.start.x) * sx, y: CGFloat(line.start.y) * sx))
+                            path.addLine(to: CGPoint(x: CGFloat(line.end.x) * sx, y: CGFloat(line.end.y) * sx))
                         }
                         .stroke(Color.red.opacity(0.65), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                     }

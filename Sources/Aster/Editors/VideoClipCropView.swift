@@ -77,10 +77,10 @@ struct VideoClipCropView: View {
                             Rectangle()
                                 .stroke(Color.accentColor, lineWidth: 2)
                                 .background(Color.accentColor.opacity(0.08))
-                                .frame(width: proxy.size.width * rect.width, height: proxy.size.height * rect.height)
+                                .frame(width: proxy.size.width * CGFloat(rect.width), height: proxy.size.height * CGFloat(rect.height))
                                 .position(
-                                    x: proxy.size.width * rect.minX + proxy.size.width * rect.width / 2,
-                                    y: proxy.size.height * rect.minY + proxy.size.height * rect.height / 2
+                                    x: proxy.size.width * CGFloat(rect.minX) + proxy.size.width * CGFloat(rect.width) / 2,
+                                    y: proxy.size.height * CGFloat(rect.minY) + proxy.size.height * CGFloat(rect.height) / 2
                                 )
                         }
                         .allowsHitTesting(false)

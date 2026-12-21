@@ -88,10 +88,10 @@ struct PDFPageEditorView: View {
                                         Rectangle()
                                             .stroke(Color.accentColor, lineWidth: 2)
                                             .background(Color.accentColor.opacity(0.08))
-                                            .frame(width: proxy.size.width * crop.width, height: proxy.size.height * crop.height)
+                                            .frame(width: proxy.size.width * CGFloat(crop.width), height: proxy.size.height * CGFloat(crop.height))
                                             .position(
-                                                x: proxy.size.width * (crop.minX + crop.width / 2),
-                                                y: proxy.size.height * (crop.minY + crop.height / 2)
+                                                x: proxy.size.width * CGFloat(crop.minX + crop.width / 2),
+                                                y: proxy.size.height * CGFloat(crop.minY + crop.height / 2)
                                             )
                                     }
                                 }
