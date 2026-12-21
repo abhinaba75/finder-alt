@@ -1896,7 +1896,8 @@ final class UIAuditRunner {
         let noEngineReady: (String) -> Bool = { _ in false }
         let missingLiber = ConversionSupport.missingEngineMessage(sourceURL: enginePDF, targetFormatID: "docx", engineAvailable: engineReady) ?? ""
         let missingGhost = ConversionSupport.missingEngineMessage(sourceURL: enginePDF, targetFormatID: "eps", engineAvailable: noEngineReady) ?? ""
-        let missingTess = ConversionSupport.missingEngineMessage(sourceURL: pngURL, targetFormatID: "text", engineAvailable: noEngineReady) ?? ""
+        let tessFallback = ConversionSupport.missingEngineMessage(sourceURL: pngURL, targetFormatID: "text", engineAvailable: noEngineReady) == nil
+            && ConversionSupport.route(sourceURL: pngURL, targetFormatID: "text", engineAvailable: noEngineReady)?.kind == .visionOCR
         let hiddenRoute = ConversionSupport.route(sourceURL: enginePDF, targetFormatID: "docx", engineAvailable: engineReady) == nil
         let enginePrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: detectionManager)
         let licenceShown = enginePrefs.requestInstall(id: "libreoffice")
@@ -1909,7 +1910,7 @@ final class UIAuditRunner {
         let detectOnlyMessage = enginePrefs.message(for: "ghostscript") ?? ""
         let missingOK = missingLiber.contains("LibreOffice") && missingLiber.contains("brew install --cask libreoffice")
             && missingGhost.contains("Ghostscript") && missingGhost.contains("brew install ghostscript")
-            && missingTess.contains("Tesseract") && missingTess.contains("brew install tesseract")
+            && tessFallback
             && hiddenRoute && licenceShown && pendingBeforeConfirm == "libreoffice"
             && licenceText.contains("MPL-2.0") && licenceText.contains("LibreOffice")
             && noDownloadYet && !detectOnlyInstall && detectOnlyMessage.contains("Homebrew")
@@ -1917,8 +1918,8 @@ final class UIAuditRunner {
             "engines.missing.messages",
             view: "filee",
             action: "Ask for engine-backed routes while LibreOffice is missing, request a managed install for the licence step, and try an install request for detect-only Ghostscript",
-            expected: "Missing routes name the engine and exact Homebrew command; the route stays hidden; licence shows before install and no download starts; detect-only points to Homebrew or a copy",
-            observed: "libre=\(missingLiber) ghost=\(missingGhost) tess=\(missingTess) hidden=\(hiddenRoute) licence=\(licenceShown)/\(pendingBeforeConfirm ?? "none") noDownload=\(noDownloadYet) detectOnly=\(detectOnlyInstall)/\(detectOnlyMessage)",
+            expected: "Missing routes name the engine and exact Homebrew command; the route stays hidden; image OCR falls back to Vision without a Tesseract message; licence shows before install and no download starts; detect-only points to Homebrew or a copy",
+            observed: "libre=\(missingLiber) ghost=\(missingGhost) visionFallback=\(tessFallback) hidden=\(hiddenRoute) licence=\(licenceShown)/\(pendingBeforeConfirm ?? "none") noDownload=\(noDownloadYet) detectOnly=\(detectOnlyInstall)/\(detectOnlyMessage)",
             passed: missingOK,
             proof: "conversion-audit"
         )
