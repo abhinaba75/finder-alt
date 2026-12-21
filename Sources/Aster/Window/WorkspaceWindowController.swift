@@ -898,6 +898,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         presentEditor(title: "PDF Page Editor", size: NSSize(width: 800, height: 640), view: AnyView(view))
     }
 
+    @objc func pdfNUp(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.pdfNup.toggleKey) else { return }
+        guard let url = activePane.model.selectedItems.map(\.url).first else { return }
+        let view = PDFNUpView(url: url, center: context.conversion)
+        presentEditor(title: "PDF N-up and Print Studio", size: NSSize(width: 800, height: 640), view: AnyView(view))
+    }
+
     private func presentEditor(title: String, size: NSSize, view: AnyView) {
         let controller = EditorPanelController(title: title, size: size, view: view)
         editorControllers.append(controller)
@@ -1138,6 +1145,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.pdfSign.toggleKey)
         case #selector(editPDFPages(_:)):
             return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.pdfPages.toggleKey)
+        case #selector(pdfNUp(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.pdfNup.toggleKey)
 
         case #selector(ejectVolume(_:)):
             guard let volume = ejectableVolumeForActivePane() else {

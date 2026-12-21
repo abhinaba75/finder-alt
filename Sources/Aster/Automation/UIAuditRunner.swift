@@ -2812,6 +2812,45 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // Slice 10 native editors: PDF N-up and Print Studio layout, order, cut marks and switch-off state.
+        let editorNupSource = URL(fileURLWithPath: "/tmp/audit-book.pdf")
+        var editorNupModel = PDFNUpModel(sourceURL: editorNupSource, pageCount: 8)
+        let editorNupLayout = editorNupModel.pagesPerSheet == .four && editorNupModel.sheetCount == 2
+            && editorNupModel.sheet(0)?.slots.map(\.pageIndex) == [0, 1, 2, 3]
+            && abs((editorNupModel.sheet(0)?.slots[0].rect.x ?? 0) - 24) < 0.01
+        let editorNupOrder = editorNupModel.setOrder(.columnMajor)
+            && editorNupModel.sheet(0)?.slots.map(\.pageIndex) == [0, 2, 1, 3]
+            && editorNupModel.setOrder(.rowMajor)
+        let editorNupCut = editorNupModel.setCutMarks(true)
+            && editorNupModel.sheet(0)?.cutLines.count == 2
+            && editorNupModel.setPagesPerSheet(.two) && editorNupModel.sheet(0)?.cutLines.count == 1
+            && editorNupModel.setPagesPerSheet(.four)
+        let editorNupMargin = editorNupModel.setMargin(36) && editorNupModel.margin == 36
+            && editorNupModel.setMargin(36) == false && editorNupModel.setMargin(200) && editorNupModel.margin == 120
+            && editorNupModel.setMargin(24)
+        let editorNupPreview = editorNupModel.preview.sheets.count == 2
+            && editorNupModel.preview.sheets[0].cutLines.count == 2
+            && editorNupModel.previewSummary.contains("8 pages")
+        let editorNupUndo = editorNupModel.undo() && editorNupModel.margin == 120
+        let editorNupNaming = editorNupModel.outputURL.lastPathComponent == "audit-book_nup.pdf"
+            && editorNupModel.outputURL != editorNupSource && editorNupModel.originalUntouched
+        let editorNupOn = PDFNUpModel.readiness(settings: settings, pageCount: 8) == .ready()
+        settings.set(false, forKey: "tools.pdfNup")
+        let editorNupOff = PDFNUpModel.readiness(settings: settings, pageCount: 8).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.pdfNup)
+        settings.set(true, forKey: "tools.pdfNup")
+        let editorNupOK = editorNupLayout && editorNupOrder && editorNupCut && editorNupMargin
+            && editorNupPreview && editorNupUndo && editorNupNaming && editorNupOn && editorNupOff
+        addRow(
+            "editor.pdfNup",
+            view: "filee",
+            action: "Lay out PDF pages per sheet with order, margins and cut marks, inspect the sheet preview and switch tools.pdfNup off",
+            expected: "4-up A4 uses 2 by 2 slots at 24 pt margins, order changes slot mapping, cut marks follow grid boundaries, preview and undo match, output uses _nup, switch off hides the tool and reports Tool switch is off",
+            observed: "layout=\(editorNupLayout) order=\(editorNupOrder) cut=\(editorNupCut) margin=\(editorNupMargin) preview=\(editorNupPreview) undo=\(editorNupUndo) naming=\(editorNupNaming) on=\(editorNupOn) off=\(editorNupOff)",
+            passed: editorNupOK,
+            proof: "conversion-audit"
+        )
+
         let editorVideoOK = editorVideoTrim && editorVideoSquare && editorVideoSound && editorVideoNaming
             && editorVideoUndo && editorVideoOn && editorVideoMissing && editorVideoOff
         addRow(
