@@ -11,6 +11,7 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case ghostscript
     case pandoc
     case tesseract
+    case mailToText
 }
 
 /// A supported conversion from one source file to one target format.
@@ -37,6 +38,39 @@ public struct ConversionRoute: Equatable, Sendable {
     }
 }
 
+/// Why a route is not available right now. The strings are exact and stable
+/// so the chooser, menu and audit can show the same reason everywhere.
+public enum ConversionAvailabilityReason {
+    /// "Install LibreOffice", "Install FFmpeg" and so on.
+    public static func install(engineID: String) -> String {
+        let name = ConversionEngineManifest.descriptor(id: engineID)?.name ?? engineID
+        return "Install \(name)"
+    }
+
+    public static let managedByAI = "Managed by AI features"
+    public static let familySwitchOff = "Family switch is off"
+    public static let laterUpdate = "Available in a later update"
+    public static let notSupported = "Not supported"
+}
+
+/// One route for a source file, either ready now or disabled with a reason.
+public struct ConversionRouteAvailability: Equatable, Sendable {
+    public let targetFormatID: String
+    public let targetName: String
+    public let familyKey: String?
+    /// Nil when the route is ready now.
+    public let reason: String?
+
+    public var isAvailable: Bool { reason == nil }
+
+    public init(targetFormatID: String, targetName: String, familyKey: String?, reason: String?) {
+        self.targetFormatID = targetFormatID
+        self.targetName = targetName
+        self.familyKey = familyKey
+        self.reason = reason
+    }
+}
+
 /// Which conversions the helper can do in this slice, and which Filee family
 /// switch covers each catalogue category.
 public enum ConversionSupport {
@@ -48,6 +82,24 @@ public enum ConversionSupport {
     public static let textFormatIDs = ["text", "markdown", "html"]
     /// Source format ids that the text codec reads and writes.
     public static let textSourceFormatIDs = ["text", "markdown", "html"]
+    /// Office document format ids.
+    public static let officeDocumentFormatIDs = ["doc", "docx", "odt", "rtf"]
+    /// Office spreadsheet format ids.
+    public static let officeSpreadsheetFormatIDs = ["xls", "xlsx", "ods"]
+    /// Office presentation format ids.
+    public static let officeSlidesFormatIDs = ["ppt", "pptx", "odp"]
+    /// Mail sources.
+    public static let mailSourceFormatIDs = ["eml", "msg", "mbox", "pst"]
+    /// Data family format ids.
+    public static let dataFormatIDs = ["json", "yaml", "xml", "plist"]
+    /// Palette format ids.
+    public static let paletteFormatIDs = ["gpl", "ase", "act"]
+    /// Biology text format ids.
+    public static let bioFormatIDs = ["fasta", "fastq", "pdb"]
+    /// Markup format ids handled by Pandoc.
+    public static let markupFormatIDs = ["markdown", "html", "rst", "latex"]
+    /// Source ids in the data family.
+    public static let dataSourceFormatIDs = dataFormatIDs + paletteFormatIDs + bioFormatIDs + ["fcpxml", "csv"]
 
     /// Output extension for a target format id.
     public static func outputExtension(forFormatID id: String) -> String? {
@@ -82,9 +134,28 @@ public enum ConversionSupport {
         }
     }
 
+    /// The family switch that covers a format id. Some formats share a
+    /// category with other families, such as mail archives and data files.
+    public static func familyKey(forFormatID id: String) -> String? {
+        if id == "hwpx" || id == "hwp" { return "family.hwp" }
+        if id == "eml" || id == "mail" { return "family.documents" }
+        if dataFormatIDs.contains(id) || paletteFormatIDs.contains(id) || bioFormatIDs.contains(id) || id == "fcpxml" {
+            return "family.data"
+        }
+        if id == "midi" { return "family.audio" }
+        if id == "subtitle" { return "family.subtitles" }
+        guard let format = FileFormatCatalogue.format(forID: id) else { return nil }
+        return familyKey(for: format.category)
+    }
+
     /// The family switch that covers a target format.
     public static func familyKey(forTarget format: FileFormat) -> String? {
-        familyKey(for: format.category)
+        if let key = familyKey(forFormatID: format.id), format.id == "markdown" || format.id == "html" || format.id == "text" {
+            // text/markup targets stay in the text family.
+            return key
+        }
+        if format.id == "rst" || format.id == "latex" { return "family.text" }
+        return familyKey(for: format.category)
     }
 
     /// The family switch that covers a source file. HWPX files use the HWP
@@ -95,11 +166,24 @@ public enum ConversionSupport {
             return "family.hwp"
         }
         let detection = FormatDetector.detect(fileURL: url)
+        if let format = detection.format {
+            switch format.id {
+            case "mail":
+                return "family.documents"
+            case "csv":
+                return "family.spreadsheets"
+            default:
+                if dataFormatIDs.contains(format.id) || paletteFormatIDs.contains(format.id)
+                    || bioFormatIDs.contains(format.id) || format.id == "fcpxml" {
+                    return "family.data"
+                }
+            }
+        }
         return familyKey(for: detection.category)
     }
 
     /// True when the source is an HWPX file, the only HWP format the helper
-    /// reads in this slice.
+    /// reads without an engine.
     public static func isHWPX(_ url: URL) -> Bool {
         url.pathExtension.lowercased() == "hwpx"
     }
@@ -117,13 +201,147 @@ public enum ConversionSupport {
         case "pdfa": return "PDF/A"
         case "docx": return "DOCX"
         case "odt": return "ODT"
+        case "rtf": return "RTF"
+        case "xlsx": return "XLSX"
+        case "ods": return "ODS"
+        case "pptx": return "PPTX"
+        case "odp": return "ODP"
+        case "csv": return "CSV"
+        case "json": return "JSON"
+        case "yaml": return "YAML"
+        case "xml": return "XML"
+        case "plist": return "PLIST"
+        case "markdown": return "Markdown"
+        case "rst": return "reST"
+        case "latex": return "LaTeX"
         case "eps": return "EPS"
         case "ps": return "PS"
         case "text": return "TXT"
-        case "markdown": return "Markdown"
         case "html": return "HTML"
+        case "hwp": return "HWP"
+        case "hwpx": return "HWPX"
+        case "midi": return "MIDI"
+        case "wav": return "WAV"
         default:
             return FileFormatCatalogue.format(forID: id)?.extensions.first?.uppercased() ?? id.uppercased()
+        }
+    }
+
+    // MARK: - Route planning
+
+    /// One planned target and the engine it needs, when any.
+    private struct PlannedTarget {
+        let formatID: String
+        let kind: ConversionRouteKind
+        let engineID: String?
+    }
+
+    private struct FutureTarget {
+        let formatID: String
+        let reason: String
+    }
+
+    private static func isOfficeDocument(_ id: String, _ ext: String) -> Bool {
+        officeDocumentFormatIDs.contains(id) || ["doc", "docx", "docm", "dotx", "dotm", "odt", "ott", "rtf"].contains(ext)
+    }
+
+    private static func isOfficeSpreadsheet(_ id: String, _ ext: String) -> Bool {
+        officeSpreadsheetFormatIDs.contains(id) || ["xls", "xlsx", "xlsm", "xltx", "xltm", "xlsb", "ods", "ots"].contains(ext)
+    }
+
+    private static func isOfficeSlides(_ id: String, _ ext: String) -> Bool {
+        officeSlidesFormatIDs.contains(id) || ["ppt", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "odp", "otp", "fodp"].contains(ext)
+    }
+
+    private static func isMail(_ id: String, _ ext: String) -> Bool {
+        mailSourceFormatIDs.contains(ext) || id == "eml" || id == "mail"
+    }
+
+    /// All targets for a source under a given engine state. Engine-backed
+    /// targets appear in the plan even when the engine is missing; callers
+    /// filter them for the menu and keep them for availability reasons.
+    private static func planTargets(
+        sourceURL: URL,
+        source: FileFormat,
+        engineAvailable: (String) -> Bool
+    ) -> [PlannedTarget] {
+        let ext = sourceURL.pathExtension.lowercased()
+        let id = source.id
+        var planned: [PlannedTarget] = []
+
+        if source.category == .image {
+            planned = imageFormatIDs.map { PlannedTarget(formatID: $0, kind: .imageIO, engineID: nil) }
+            planned.append(PlannedTarget(formatID: "pdf", kind: .imageToPDF, engineID: nil))
+            planned.append(PlannedTarget(formatID: "text", kind: .tesseract, engineID: ConversionEngineID.tesseract))
+        } else if source.category == .pdf {
+            planned = pdfImageFormatIDs.map { PlannedTarget(formatID: $0, kind: .pdfToImage, engineID: nil) }
+            planned.append(PlannedTarget(formatID: "docx", kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+            for target in ["pdfa", "eps", "ps"] {
+                planned.append(PlannedTarget(formatID: target, kind: .ghostscript, engineID: ConversionEngineID.ghostscript))
+            }
+        } else if isMail(id, ext) {
+            for target in ["text", "html"] {
+                planned.append(PlannedTarget(formatID: target, kind: .mailToText, engineID: nil))
+            }
+        } else if isOfficeDocument(id, ext) {
+            for target in ["pdf", "docx", "odt", "rtf", "text", "html"] {
+                planned.append(PlannedTarget(formatID: target, kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+            }
+        } else if isOfficeSpreadsheet(id, ext) {
+            for target in ["pdf", "xlsx", "ods", "csv", "html"] {
+                planned.append(PlannedTarget(formatID: target, kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+            }
+        } else if isOfficeSlides(id, ext) {
+            for target in ["pdf", "pptx", "odp"] {
+                planned.append(PlannedTarget(formatID: target, kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+            }
+        } else if id == "markdown" {
+            for target in ["text", "html"] {
+                if target == "html", engineAvailable(ConversionEngineID.pandoc) {
+                    planned.append(PlannedTarget(formatID: target, kind: .pandoc, engineID: ConversionEngineID.pandoc))
+                } else {
+                    planned.append(PlannedTarget(formatID: target, kind: .textCodec, engineID: nil))
+                }
+            }
+            for target in ["docx", "odt"] {
+                planned.append(PlannedTarget(formatID: target, kind: .pandoc, engineID: ConversionEngineID.pandoc))
+            }
+        } else if source.category == .code, textSourceFormatIDs.contains(id) {
+            for target in textFormatIDs where target != id {
+                planned.append(PlannedTarget(formatID: target, kind: .textCodec, engineID: nil))
+            }
+            if id == "html" {
+                planned.append(PlannedTarget(formatID: "docx", kind: .pandoc, engineID: ConversionEngineID.pandoc))
+            }
+        } else if isHWPX(sourceURL), source.category == .document {
+            for target in textFormatIDs {
+                planned.append(PlannedTarget(formatID: target, kind: .hwpxToText, engineID: nil))
+            }
+        }
+
+        // Remove targets that match the source format itself.
+        return planned.filter { target in
+            guard let format = FileFormatCatalogue.format(forID: target.formatID) else { return false }
+            if target.formatID == id || format.extensions.contains(ext) { return false }
+            return true
+        }
+    }
+
+    /// Targets that are not enabled in this slice and carry a fixed reason,
+    /// such as AI routes or later families.
+    private static func futureTargets(forSourceAt url: URL) -> [FutureTarget] {
+        let ext = url.pathExtension.lowercased()
+        let detection = FormatDetector.detect(fileURL: url)
+        guard let format = detection.format else { return [] }
+        switch format.category {
+        case .video, .audio:
+            return [
+                FutureTarget(formatID: "text", reason: ConversionAvailabilityReason.managedByAI),
+                FutureTarget(formatID: "subtitle", reason: ConversionAvailabilityReason.managedByAI)
+            ]
+        default:
+            _ = ext
+            return []
         }
     }
 
@@ -132,28 +350,8 @@ public enum ConversionSupport {
     public static func engineRequirement(sourceURL: URL, targetFormatID: String) -> String? {
         let detection = FormatDetector.detect(fileURL: sourceURL)
         guard !detection.isFolder, let source = detection.format else { return nil }
-        let ext = sourceURL.pathExtension.lowercased()
-        switch (source.id, targetFormatID) {
-        case ("pdf", "docx"):
-            return ConversionEngineID.libreOffice
-        case ("docx", "pdf"), ("docx", "odt"):
-            return ConversionEngineID.libreOffice
-        case ("pdf", "pdfa"), ("pdf", "eps"), ("pdf", "ps"):
-            return ConversionEngineID.ghostscript
-        case ("markdown", "docx"):
-            return ConversionEngineID.pandoc
-        case ("markdown", "html"):
-            return ConversionEngineID.pandoc
-        default:
-            break
-        }
-        if source.category == .image, targetFormatID == "text" {
-            return ConversionEngineID.tesseract
-        }
-        if ext == "md" || ext == "markdown", targetFormatID == "docx" {
-            return ConversionEngineID.pandoc
-        }
-        return nil
+        let planned = planTargets(sourceURL: sourceURL, source: source, engineAvailable: { _ in true })
+        return planned.first(where: { $0.formatID == targetFormatID })?.engineID
     }
 
     /// Message telling the user what to install when a required engine is
@@ -173,50 +371,23 @@ public enum ConversionSupport {
         return ConversionEngineGuidance.missingMessage(engineID: engineID)
     }
 
-    /// Target formats the helper can produce from the file at `url`.
-    /// Engine-backed targets appear only when their engine is available and
-    /// its family is already live. FFmpeg, calibre and subtitle routes stay
-    /// hidden until their slices.
+    /// Target formats the helper can produce from the file at `url` right now.
+    /// Engine-backed targets appear only when their engine is available.
     public static func supportedTargets(
         forSourceAt url: URL,
         engineAvailable: (String) -> Bool = { _ in false }
     ) -> [FileFormat] {
         let detection = FormatDetector.detect(fileURL: url)
         guard !detection.isFolder, let source = detection.format else { return [] }
-        let sourceExt = url.pathExtension.lowercased()
-        var ids: [String] = []
-
-        if source.category == .image {
-            ids = imageFormatIDs + ["pdf"]
-            if engineAvailable(ConversionEngineID.tesseract) {
-                ids.append("text")
+        let planned = planTargets(sourceURL: url, source: source, engineAvailable: engineAvailable)
+            .filter { target in
+                guard let engineID = target.engineID else { return true }
+                return engineAvailable(engineID)
             }
-        } else if source.category == .pdf {
-            ids = pdfImageFormatIDs
-            if engineAvailable(ConversionEngineID.libreOffice) {
-                ids.append("docx")
-            }
-            if engineAvailable(ConversionEngineID.ghostscript) {
-                ids.append(contentsOf: ["pdfa", "eps", "ps"])
-            }
-        } else if source.category == .code, textSourceFormatIDs.contains(source.id) {
-            ids = textFormatIDs
-            if source.id == "markdown", engineAvailable(ConversionEngineID.pandoc) {
-                ids.append("docx")
-            }
-        } else if source.category == .document, isHWPX(url) {
-            ids = textFormatIDs
-        } else if source.category == .document, source.id == "docx" {
-            if engineAvailable(ConversionEngineID.libreOffice) {
-                ids = ["pdf", "odt"]
-            }
-        }
-
-        return ids.compactMap { id in
-            guard let target = FileFormatCatalogue.format(forID: id) else { return nil }
-            // Converting to the same format adds nothing.
-            if id == source.id || target.extensions.contains(sourceExt) { return nil }
-            return target
+        var seen: Set<String> = []
+        return planned.compactMap { target in
+            guard seen.insert(target.formatID).inserted else { return nil }
+            return FileFormatCatalogue.format(forID: target.formatID)
         }
     }
 
@@ -229,42 +400,67 @@ public enum ConversionSupport {
         let detection = FormatDetector.detect(fileURL: sourceURL)
         guard !detection.isFolder, let source = detection.format else { return nil }
         guard let target = FileFormatCatalogue.format(forID: targetFormatID) else { return nil }
-        guard supportedTargets(forSourceAt: sourceURL, engineAvailable: engineAvailable).contains(target) else { return nil }
+        let planned = planTargets(sourceURL: sourceURL, source: source, engineAvailable: engineAvailable)
+        guard let match = planned.first(where: { plannedTarget in
+            guard plannedTarget.formatID == targetFormatID else { return false }
+            if let engineID = plannedTarget.engineID { return engineAvailable(engineID) }
+            return true
+        }) else { return nil }
+        return ConversionRoute(kind: match.kind, sourceFormat: source, targetFormat: target)
+    }
 
-        if source.category == .image, target.category == .image {
-            return ConversionRoute(kind: .imageIO, sourceFormat: source, targetFormat: target)
-        }
-        if source.category == .image, target.category == .pdf {
-            return ConversionRoute(kind: .imageToPDF, sourceFormat: source, targetFormat: target)
-        }
-        if source.category == .image, target.id == "text" {
-            return ConversionRoute(kind: .tesseract, sourceFormat: source, targetFormat: target)
-        }
-        if source.category == .pdf, target.category == .image {
-            return ConversionRoute(kind: .pdfToImage, sourceFormat: source, targetFormat: target)
-        }
-        if source.category == .pdf, target.id == "docx" {
-            return ConversionRoute(kind: .libreOffice, sourceFormat: source, targetFormat: target)
-        }
-        if source.category == .pdf, ["pdfa", "eps", "ps"].contains(target.id) {
-            return ConversionRoute(kind: .ghostscript, sourceFormat: source, targetFormat: target)
-        }
-        if source.category == .document, source.id == "docx", ["pdf", "odt"].contains(target.id) {
-            return ConversionRoute(kind: .libreOffice, sourceFormat: source, targetFormat: target)
-        }
-        if source.category == .code, target.category == .code {
-            if source.id == "markdown", target.id == "html", engineAvailable(ConversionEngineID.pandoc) {
-                return ConversionRoute(kind: .pandoc, sourceFormat: source, targetFormat: target)
+    /// Every route for a source, ready or disabled, with an exact reason for
+    /// each disabled route. Respects the family switches.
+    public static func availability(
+        forSourceAt url: URL,
+        engineAvailable: (String) -> Bool = { _ in false },
+        isSwitchOn: (String) -> Bool = { _ in true }
+    ) -> [ConversionRouteAvailability] {
+        let detection = FormatDetector.detect(fileURL: url)
+        guard !detection.isFolder, let source = detection.format else { return [] }
+        let sourceFamily = familyKey(forSourceAt: url)
+        let sourceSwitchOff = sourceFamily.map { !isSwitchOn($0) } ?? false
+        let allEngines = planTargets(sourceURL: url, source: source, engineAvailable: { _ in true })
+        var orderedIDs: [String] = []
+        var engineByTarget: [String: String] = [:]
+        for target in allEngines {
+            if engineByTarget[target.formatID] == nil {
+                orderedIDs.append(target.formatID)
+                if let engineID = target.engineID { engineByTarget[target.formatID] = engineID }
             }
-            return ConversionRoute(kind: .textCodec, sourceFormat: source, targetFormat: target)
         }
-        if source.id == "markdown", target.id == "docx" {
-            return ConversionRoute(kind: .pandoc, sourceFormat: source, targetFormat: target)
+        var result: [ConversionRouteAvailability] = []
+        var seen: Set<String> = []
+        func append(formatID: String, engineID: String?, futureReason: String?) {
+            guard seen.insert(formatID).inserted else { return }
+            guard let format = FileFormatCatalogue.format(forID: formatID) else { return }
+            let targetFamily = familyKey(forTarget: format)
+            let reason: String?
+            if sourceSwitchOff || (targetFamily.map { !isSwitchOn($0) } ?? false) {
+                reason = ConversionAvailabilityReason.familySwitchOff
+            } else if let futureReason {
+                reason = futureReason
+            } else if route(sourceURL: url, targetFormatID: formatID, engineAvailable: engineAvailable) != nil {
+                reason = nil
+            } else if let engineID, !engineAvailable(engineID) {
+                reason = ConversionAvailabilityReason.install(engineID: engineID)
+            } else {
+                reason = ConversionAvailabilityReason.notSupported
+            }
+            result.append(ConversionRouteAvailability(
+                targetFormatID: formatID,
+                targetName: format.name,
+                familyKey: targetFamily,
+                reason: reason
+            ))
         }
-        if source.category == .document, isHWPX(sourceURL), target.category == .code {
-            return ConversionRoute(kind: .hwpxToText, sourceFormat: source, targetFormat: target)
+        for formatID in orderedIDs {
+            append(formatID: formatID, engineID: engineByTarget[formatID], futureReason: nil)
         }
-        return nil
+        for future in futureTargets(forSourceAt: url) {
+            append(formatID: future.formatID, engineID: nil, futureReason: future.reason)
+        }
+        return result
     }
 }
 

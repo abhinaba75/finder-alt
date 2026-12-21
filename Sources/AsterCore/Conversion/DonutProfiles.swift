@@ -156,7 +156,11 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
     public static let maxSlots = DonutBuilder.maxSlots
     public static let maxGroupMembers = DonutBuilder.maxGroupMembers
     /// Formats available in the current build's families.
-    public static let knownFormatIDs: [String] = ["png", "jpeg", "heic", "webp", "tiff", "bmp", "pdf", "text", "markdown", "html"]
+    public static let knownFormatIDs: [String] = [
+        "png", "jpeg", "heic", "webp", "tiff", "bmp", "pdf",
+        "text", "markdown", "html",
+        "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "csv"
+    ]
 
     public static let builtinPhotoID = "builtin.photo"
     public static let builtinDocumentsID = "builtin.documents"
@@ -256,6 +260,28 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "text"),
                     DonutProfileMember(formatID: "html")
                 ]
+            ),
+            .group(
+                id: "group.office",
+                label: "Office",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "docx"),
+                    DonutProfileMember(formatID: "odt"),
+                    DonutProfileMember(formatID: "rtf"),
+                    DonutProfileMember(formatID: "pptx"),
+                    DonutProfileMember(formatID: "odp")
+                ]
+            ),
+            .group(
+                id: "group.sheets",
+                label: "Spreadsheets",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "xlsx"),
+                    DonutProfileMember(formatID: "ods"),
+                    DonutProfileMember(formatID: "csv")
+                ]
             )
         ]
     )
@@ -306,6 +332,28 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "markdown"),
                     DonutProfileMember(formatID: "text"),
                     DonutProfileMember(formatID: "html")
+                ]
+            ),
+            .group(
+                id: "group.office",
+                label: "Office",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "docx"),
+                    DonutProfileMember(formatID: "odt"),
+                    DonutProfileMember(formatID: "rtf"),
+                    DonutProfileMember(formatID: "pptx"),
+                    DonutProfileMember(formatID: "odp")
+                ]
+            ),
+            .group(
+                id: "group.sheets",
+                label: "Spreadsheets",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "xlsx"),
+                    DonutProfileMember(formatID: "ods"),
+                    DonutProfileMember(formatID: "csv")
                 ]
             )
         ]

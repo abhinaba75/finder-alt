@@ -2240,6 +2240,32 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // 41. Family 9a availability: office, email and mail archives.
+        let familyOfficeAll: (String) -> Bool = { _ in true }
+        let familyOfficeNone: (String) -> Bool = { _ in false }
+        let familyDocxURL = engineAuditDir.appendingPathComponent("family/source.docx")
+        let familyEmlURL = engineAuditDir.appendingPathComponent("family/source.eml")
+        let familyOfficeTargets = ConversionSupport.supportedTargets(forSourceAt: familyDocxURL, engineAvailable: familyOfficeAll).map(\.id)
+        let familyOfficeNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyDocxURL, engineAvailable: familyOfficeNone).isEmpty
+        let familyOfficeReason = ConversionSupport.availability(forSourceAt: familyDocxURL, engineAvailable: familyOfficeNone).first(where: { $0.targetFormatID == "pdf" })?.reason ?? "none"
+        let familyOfficeRoute = ConversionSupport.route(sourceURL: familyDocxURL, targetFormatID: "pdf", engineAvailable: familyOfficeAll)?.kind == .libreOffice
+        let familyOfficeSwitch = ConversionSupport.availability(forSourceAt: familyDocxURL, engineAvailable: familyOfficeAll) { key in key != "family.documents" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyOfficeMail = ConversionSupport.supportedTargets(forSourceAt: familyEmlURL, engineAvailable: familyOfficeNone).map(\.id) == ["text", "html"]
+        let familyOfficeMailRoute = ConversionSupport.route(sourceURL: familyEmlURL, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .mailToText
+        let familyOfficeProfiles = DonutProfile.knownFormatIDs.contains("docx") && DonutProfile.knownFormatIDs.contains("xlsx") && DonutProfile.everything.allFormatIDs.contains("pptx")
+        let familyOfficeOK = familyOfficeTargets == ["pdf", "docx", "odt", "rtf", "text", "html"]
+            && familyOfficeNoEngine && familyOfficeReason == "Install LibreOffice" && familyOfficeRoute
+            && familyOfficeSwitch && familyOfficeMail && familyOfficeMailRoute && familyOfficeProfiles
+        addRow(
+            "family.office.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for office, email and mail archive targets with fake engine states, family switches and donut profiles",
+            expected: "LibreOffice office targets appear only when ready and give the reason Install LibreOffice when missing; family switch off blocks every route; EML, MSG, MBOX and PST convert to text and HTML locally; profiles list the formats",
+            observed: "office=\(familyOfficeTargets) none=\(familyOfficeNoEngine) reason=\(familyOfficeReason) route=\(familyOfficeRoute) switch=\(familyOfficeSwitch) mail=\(familyOfficeMail)/\(familyOfficeMailRoute) profiles=\(familyOfficeProfiles)",
+            passed: familyOfficeOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

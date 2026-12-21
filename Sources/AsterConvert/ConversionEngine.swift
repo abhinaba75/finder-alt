@@ -72,6 +72,8 @@ enum ConversionEngine {
                 try TextCodec.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .hwpxToText:
                 try HWPXConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
+            case .mailToText:
+                try MailConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .libreOffice, .ghostscript, .pandoc, .tesseract:
                 try ExternalEngineConverter.convert(
                     route: route,

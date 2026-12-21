@@ -285,7 +285,7 @@ public enum FileFormatCatalogue {
         FileFormat(id: "shortcut", name: "Shortcut or alias", category: .other, extensions: ["lnk", "url", "webloc", "desktop"], viewer: nil),
         FileFormat(id: "calendar", name: "Calendar or contact", category: .other, extensions: ["ics", "vcf", "vcard"], viewer: nil),
         FileFormat(id: "playlist", name: "Playlist", category: .other, extensions: ["m3u", "pls", "xspf"], viewer: nil),
-        FileFormat(id: "mail", name: "Mail archive", category: .other, extensions: ["msg", "mbox"], viewer: nil),
+        FileFormat(id: "mail", name: "Mail archive", category: .other, extensions: ["msg", "mbox", "pst"], viewer: nil),
     ]
 
     private static let index: [String: FileFormat] = {

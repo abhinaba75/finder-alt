@@ -83,8 +83,8 @@ final class DonutCustomizationTests: XCTestCase {
         ])
         XCTAssertTrue(duplicate.validationErrors.contains(where: { $0.contains("Duplicate format slot pdf") }))
 
-        let unknown = DonutProfile(id: "x", name: "Unknown", slots: [.single(formatID: "docx")])
-        XCTAssertTrue(unknown.validationErrors.contains(where: { $0.contains("unknown format docx") }))
+        let unknown = DonutProfile(id: "x", name: "Unknown", slots: [.single(formatID: "notaformat")])
+        XCTAssertTrue(unknown.validationErrors.contains(where: { $0.contains("unknown format notaformat") }))
 
         let badIcon = DonutProfile(id: "x", name: "Icon", slots: [.single(formatID: "pdf", icon: "star.fill")])
         XCTAssertTrue(badIcon.validationErrors.contains(where: { $0.contains("icon") }))
@@ -111,7 +111,7 @@ final class DonutCustomizationTests: XCTestCase {
         )
         XCTAssertTrue(profile.isValid)
         XCTAssertTrue(DonutProfileEditing.addFormat("jpeg", to: &profile).contains(where: { $0.contains("already") }))
-        XCTAssertTrue(DonutProfileEditing.addFormat("docx", to: &profile).contains(where: { $0.contains("Unknown") }))
+        XCTAssertTrue(DonutProfileEditing.addFormat("notaformat", to: &profile).contains(where: { $0.contains("Unknown") }))
         XCTAssertTrue(DonutProfileEditing.addFormat("markdown", to: &profile).isEmpty)
         XCTAssertEqual(profile.allFormatIDs, ["jpeg", "heic", "pdf", "markdown"])
 

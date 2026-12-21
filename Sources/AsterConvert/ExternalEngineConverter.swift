@@ -51,9 +51,12 @@ enum ExternalEngineConverter {
     ) throws {
         let filter: String
         switch target {
-        case "docx": filter = "docx"
-        case "pdf": filter = "pdf"
-        case "odt": filter = "odt"
+        case "docx", "pdf", "odt", "rtf", "xlsx", "xls", "ods", "csv", "pptx", "ppt", "odp":
+            filter = target
+        case "txt", "text":
+            filter = "txt"
+        case "html":
+            filter = "html"
         default: throw EngineError(code: "unsupported", message: "LibreOffice cannot convert to \(target) in this slice.")
         }
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("aster-lo-\(UUID().uuidString)", isDirectory: true)
