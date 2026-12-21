@@ -6,6 +6,7 @@ public struct ConversionEnqueueOptions {
     public var outputURL: URL?
     public var overwrite: Bool
     public var quality: Double?
+    public var maxHeight: Int?
     public var mergeSources: [URL]
     public var mergeOrder: ConversionMergeOrder?
     /// Called after success for single-file jobs. A throw keeps both files
@@ -16,6 +17,7 @@ public struct ConversionEnqueueOptions {
         outputURL: URL? = nil,
         overwrite: Bool = false,
         quality: Double? = nil,
+        maxHeight: Int? = nil,
         mergeSources: [URL] = [],
         mergeOrder: ConversionMergeOrder? = nil,
         trashOriginal: ((URL) throws -> Void)? = nil
@@ -23,6 +25,7 @@ public struct ConversionEnqueueOptions {
         self.outputURL = outputURL
         self.overwrite = overwrite
         self.quality = quality
+        self.maxHeight = maxHeight
         self.mergeSources = mergeSources
         self.mergeOrder = mergeOrder
         self.trashOriginal = trashOriginal
@@ -244,7 +247,8 @@ public final class ConversionQueue {
                     sources: merge.map(\.path),
                     target: job.targetFormatID,
                     output: job.outputURL.path,
-                    quality: options?.quality
+                    quality: options?.quality,
+                    maxHeight: options?.maxHeight
                 )
             } else {
                 request = ConversionHelperRequest(
@@ -253,7 +257,8 @@ public final class ConversionQueue {
                     source: job.sourceURL.path,
                     target: job.targetFormatID,
                     output: job.outputURL.path,
-                    quality: options?.quality
+                    quality: options?.quality,
+                    maxHeight: options?.maxHeight
                 )
             }
             jobsToStart.append((job, request))

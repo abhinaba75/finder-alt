@@ -160,7 +160,8 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
         "png", "jpeg", "heic", "webp", "tiff", "bmp", "pdf",
         "text", "markdown", "html",
         "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "csv", "json", "rst", "latex", "hwp", "hwpx",
-        "yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav", "epub"
+        "yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav", "epub",
+        "mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "flac", "ogg", "aac", "aiff", "wma"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -326,6 +327,32 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "bmp"),
                     DonutProfileMember(formatID: "png")
                 ]
+            ),
+            .group(
+                id: "group.video",
+                label: "Video",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "mp4"),
+                    DonutProfileMember(formatID: "mov"),
+                    DonutProfileMember(formatID: "mkv"),
+                    DonutProfileMember(formatID: "webm"),
+                    DonutProfileMember(formatID: "avi"),
+                    DonutProfileMember(formatID: "gif")
+                ]
+            ),
+            .group(
+                id: "group.audio",
+                label: "Audio",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "mp3"),
+                    DonutProfileMember(formatID: "m4a"),
+                    DonutProfileMember(formatID: "wav"),
+                    DonutProfileMember(formatID: "flac"),
+                    DonutProfileMember(formatID: "ogg"),
+                    DonutProfileMember(formatID: "aac")
+                ]
             )
         ]
     )
@@ -416,6 +443,19 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "fcpxml"),
                     DonutProfileMember(formatID: "wav"),
                     DonutProfileMember(formatID: "epub")
+                ]
+            ),
+            .group(
+                id: "group.media",
+                label: "Video and audio",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "mp4"),
+                    DonutProfileMember(formatID: "mov"),
+                    DonutProfileMember(formatID: "mkv"),
+                    DonutProfileMember(formatID: "webm"),
+                    DonutProfileMember(formatID: "mp3"),
+                    DonutProfileMember(formatID: "m4a")
                 ]
             )
         ]

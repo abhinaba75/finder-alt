@@ -98,8 +98,10 @@ public struct ConversionOutputRule: Codable, Equatable, Sendable {
     public var collisionPolicy: ConversionCollisionPolicy
     public var originalHandling: ConversionOriginalHandling
     public var mergeOrder: ConversionMergeOrder
-    /// Optional image quality from 0.1 to 1.0.
+    /// Optional image and media quality from 0.1 to 1.0.
     public var quality: Double?
+    /// Optional maximum video height in pixels for media presets.
+    public var maxHeight: Int?
 
     public static let defaultNamePattern = "{name}.{ext}"
 
@@ -111,7 +113,8 @@ public struct ConversionOutputRule: Codable, Equatable, Sendable {
         collisionPolicy: ConversionCollisionPolicy = .addNumber,
         originalHandling: ConversionOriginalHandling = .keep,
         mergeOrder: ConversionMergeOrder = .name,
-        quality: Double? = nil
+        quality: Double? = nil,
+        maxHeight: Int? = nil
     ) {
         self.locationKind = locationKind
         self.chosenFolderPath = chosenFolderPath
@@ -121,6 +124,7 @@ public struct ConversionOutputRule: Codable, Equatable, Sendable {
         self.originalHandling = originalHandling
         self.mergeOrder = mergeOrder
         self.quality = quality
+        self.maxHeight = maxHeight
     }
 
     public var chosenFolderURL: URL? {
@@ -142,6 +146,9 @@ public struct ConversionOutputRule: Codable, Equatable, Sendable {
         }
         if let quality, quality < 0.1 || quality > 1.0 {
             errors.append("Quality must be between 0.1 and 1.0.")
+        }
+        if let maxHeight, maxHeight < 144 || maxHeight > 4320 {
+            errors.append("Maximum height must be between 144 and 4320 pixels.")
         }
         return errors
     }

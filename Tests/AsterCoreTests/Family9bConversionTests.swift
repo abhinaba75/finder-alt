@@ -50,3 +50,92 @@ final class EbookFamilyTests: XCTestCase {
         }
     }
 }
+
+final class MediaFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9b-media-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testVideoTargetsAndReasons() {
+        let mp4 = file("clip.mp4")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: mp4, engineAvailable: noEngines).isEmpty)
+        let targets = ConversionSupport.supportedTargets(forSourceAt: mp4, engineAvailable: allEngines).map(\.id)
+        XCTAssertEqual(targets, ["mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "wav", "flac", "aac", "ogg", "png", "jpeg"])
+        for target in ["mov", "mp3", "wav", "ogg", "png", "jpeg"] {
+            let route = ConversionSupport.route(sourceURL: mp4, targetFormatID: target, engineAvailable: allEngines)
+            XCTAssertEqual(route?.kind, .ffmpeg, target)
+            XCTAssertEqual(route?.engineID, "ffmpeg", target)
+            XCTAssertNil(ConversionSupport.route(sourceURL: mp4, targetFormatID: target, engineAvailable: noEngines), target)
+        }
+        let unavailable = ConversionSupport.availability(forSourceAt: mp4, engineAvailable: noEngines)
+        XCTAssertTrue(unavailable.filter { $0.targetFormatID != "text" && $0.targetFormatID != "subtitle" }.allSatisfy { $0.reason == "Install FFmpeg" })
+        XCTAssertEqual(unavailable.first { $0.targetFormatID == "text" }?.reason, "Managed by AI features")
+        XCTAssertEqual(unavailable.first { $0.targetFormatID == "subtitle" }?.reason, "Managed by AI features")
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: mp4), "family.video")
+    }
+
+    func testAudioTargetsAndReasons() {
+        let mp3 = file("song.mp3")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: mp3, engineAvailable: noEngines).isEmpty)
+        let targets = ConversionSupport.supportedTargets(forSourceAt: mp3, engineAvailable: allEngines).map(\.id)
+        XCTAssertEqual(targets, ["m4a", "aac", "wav", "flac", "ogg", "aiff", "wma"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: mp3, targetFormatID: "flac", engineAvailable: allEngines)?.kind, .ffmpeg)
+        XCTAssertNil(ConversionSupport.route(sourceURL: mp3, targetFormatID: "flac", engineAvailable: noEngines))
+        let unavailable = ConversionSupport.availability(forSourceAt: mp3, engineAvailable: noEngines)
+        XCTAssertTrue(unavailable.filter { $0.targetFormatID != "text" && $0.targetFormatID != "subtitle" }.allSatisfy { $0.reason == "Install FFmpeg" })
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: mp3), "family.audio")
+    }
+
+    func testMediaSwitchesPresetsAndProfiles() {
+        let mp4 = file("clip.mp4")
+        let allOn: (String) -> Bool = { _ in true }
+        let videoOff = ConversionSupport.availability(forSourceAt: mp4, engineAvailable: allEngines) { $0 != "family.video" }
+        XCTAssertTrue(videoOff.allSatisfy { $0.reason == "Family switch is off" })
+        let audioOff = ConversionMenuBuilder.plan(for: [mp4], engineAvailable: allEngines) { $0 != "family.audio" }
+        XCTAssertFalse(audioOff?.targets.contains(where: { $0.formatID == "mp3" }) ?? true)
+        XCTAssertTrue(audioOff?.targets.contains(where: { $0.formatID == "mov" }) ?? false)
+        let imageOff = ConversionMenuBuilder.plan(for: [mp4], engineAvailable: allEngines) { $0 != "family.images" }
+        XCTAssertFalse(imageOff?.targets.contains(where: { $0.formatID == "png" }) ?? true)
+        XCTAssertTrue(imageOff?.targets.contains(where: { $0.formatID == "mp3" }) ?? false)
+        let allOff = ConversionSupport.availability(forSourceAt: mp4, engineAvailable: allEngines) { _ in false }
+        XCTAssertTrue(allOff.allSatisfy { $0.reason == "Family switch is off" })
+        _ = allOn
+
+        let presets = ConversionPreset.defaultPresets
+        let hd = presets.first { $0.id == "builtin.video.mp4-720p" }
+        XCTAssertEqual(hd?.targetFormatID, "mp4")
+        XCTAssertEqual(hd?.maxHeight, 720)
+        XCTAssertEqual(hd?.quality, 0.6)
+        XCTAssertEqual(presets.first { $0.id == "builtin.video.mp4-1080p" }?.maxHeight, 1080)
+        XCTAssertEqual(presets.first { $0.id == "builtin.video.mp3" }?.targetFormatID, "mp3")
+        XCTAssertEqual(presets.first { $0.id == "builtin.video.frame-png" }?.targetFormatID, "png")
+        XCTAssertEqual(presets.first { $0.id == "builtin.audio.mp3" }?.sourceFamily, "family.audio")
+        XCTAssertTrue(presets.allSatisfy(\.isValid))
+        let badRule = ConversionOutputRule(quality: 0.5, maxHeight: 100)
+        XCTAssertFalse(badRule.validationErrors.isEmpty)
+
+        XCTAssertTrue(Set(["mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "flac", "ogg", "aac", "aiff", "wma"]).isSubset(of: DonutProfile.knownFormatIDs))
+        XCTAssertTrue(Set(["mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "wav", "flac", "ogg", "aac"]).isSubset(of: DonutProfile.media.allFormatIDs))
+        XCTAssertTrue(Set(["mp4", "mov", "mkv", "webm", "mp3", "m4a"]).isSubset(of: DonutProfile.everything.allFormatIDs))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+        }
+    }
+
+    func testPresetMaxHeightRoundTrip() throws {
+        let preset = ConversionPreset(id: "x", name: "HD", sourceFamily: "family.video", targetFormatID: "mp4", outputRule: ConversionOutputRule(quality: 0.7, maxHeight: 720))
+        let data = try JSONEncoder().encode(preset)
+        let decoded = try JSONDecoder().decode(ConversionPreset.self, from: data)
+        XCTAssertEqual(decoded.maxHeight, 720)
+        XCTAssertEqual(decoded.quality, 0.7)
+        var rule = decoded.outputRule
+        rule.maxHeight = 480
+        rule.quality = 0.5
+        let ruleDecoded = try JSONDecoder().decode(ConversionOutputRule.self, from: try JSONEncoder().encode(rule))
+        XCTAssertEqual(ruleDecoded.maxHeight, 480)
+        XCTAssertEqual(ruleDecoded.quality, 0.5)
+    }
+}

@@ -2406,6 +2406,41 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familyMediaVideoURL = engineAuditDir.appendingPathComponent("family/clip.mp4")
+        let familyMediaAudioURL = engineAuditDir.appendingPathComponent("family/song.mp3")
+        let familyMediaFFmpeg: (String) -> Bool = { $0 == ConversionEngineID.ffmpeg }
+        let familyMediaVideoTargets = ConversionSupport.supportedTargets(forSourceAt: familyMediaVideoURL, engineAvailable: familyMediaFFmpeg).map(\.id)
+        let familyMediaAudioTargets = ConversionSupport.supportedTargets(forSourceAt: familyMediaAudioURL, engineAvailable: familyMediaFFmpeg).map(\.id)
+        let familyMediaRoute = ConversionSupport.route(sourceURL: familyMediaVideoURL, targetFormatID: "mp3", engineAvailable: familyMediaFFmpeg)?.kind == .ffmpeg
+        let familyMediaFrames = ConversionSupport.route(sourceURL: familyMediaVideoURL, targetFormatID: "png", engineAvailable: familyMediaFFmpeg)?.kind == .ffmpeg
+        let familyMediaAudio = ConversionSupport.route(sourceURL: familyMediaAudioURL, targetFormatID: "flac", engineAvailable: familyMediaFFmpeg)?.kind == .ffmpeg
+        let familyMediaNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyMediaVideoURL, engineAvailable: familyOfficeNone).isEmpty
+        let familyMediaReason = ConversionSupport.availability(forSourceAt: familyMediaVideoURL, engineAvailable: familyOfficeNone)
+            .filter { $0.targetFormatID != "text" && $0.targetFormatID != "subtitle" }
+            .allSatisfy { $0.reason == "Install FFmpeg" }
+        let familyMediaAI = ConversionSupport.availability(forSourceAt: familyMediaVideoURL, engineAvailable: familyMediaFFmpeg)
+            .first { $0.targetFormatID == "text" }?.reason == "Managed by AI features"
+        let familyMediaSwitch = ConversionSupport.availability(forSourceAt: familyMediaVideoURL, engineAvailable: familyMediaFFmpeg) { $0 != "family.video" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyMediaPresets = ["builtin.video.mp4-720p", "builtin.video.mp4-1080p", "builtin.video.mp3", "builtin.video.frame-png", "builtin.audio.mp3"]
+            .allSatisfy { id in ConversionPreset.defaultPresets.contains { $0.id == id && $0.isValid } }
+        let familyMediaProfiles = ["mp4", "mp3", "mov", "m4a", "flac", "ogg"].allSatisfy { DonutProfile.knownFormatIDs.contains($0) }
+            && ["mp4", "mp3"].allSatisfy { DonutProfile.media.allFormatIDs.contains($0) }
+            && ["mp4", "mp3"].allSatisfy { DonutProfile.everything.allFormatIDs.contains($0) }
+        let familyMediaOK = familyMediaVideoTargets == ["mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "wav", "flac", "aac", "ogg", "png", "jpeg"]
+            && familyMediaAudioTargets == ["m4a", "aac", "wav", "flac", "ogg", "aiff", "wma"]
+            && familyMediaRoute && familyMediaFrames && familyMediaAudio && familyMediaNoEngine
+            && familyMediaReason && familyMediaAI && familyMediaSwitch && familyMediaPresets && familyMediaProfiles
+        addRow(
+            "family.media.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for video and audio targets, FFmpeg routes, media presets, family switches and profiles with fake engine states",
+            expected: "Video converts containers, extracts audio and frames; audio converts codecs; missing FFmpeg gives Install FFmpeg; text and subtitles stay Managed by AI features; media presets include quality and maxHeight",
+            observed: "video=\(familyMediaVideoTargets) audio=\(familyMediaAudioTargets) route=\(familyMediaRoute) frames=\(familyMediaFrames) audioRoute=\(familyMediaAudio) none=\(familyMediaNoEngine) reason=\(familyMediaReason) ai=\(familyMediaAI) switch=\(familyMediaSwitch) presets=\(familyMediaPresets) profiles=\(familyMediaProfiles)",
+            passed: familyMediaOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

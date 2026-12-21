@@ -102,11 +102,11 @@ final class HelperServer {
         stateLock.unlock()
 
         workerQueue.async { [weak self] in
-            self?.runJob(id: request.id, sources: sources, target: target, output: output, quality: request.quality, flag: flag)
+            self?.runJob(id: request.id, sources: sources, target: target, output: output, quality: request.quality, maxHeight: request.maxHeight, flag: flag)
         }
     }
 
-    private func runJob(id: String, sources: [String], target: String, output: String, quality: Double?, flag: CancelFlag) {
+    private func runJob(id: String, sources: [String], target: String, output: String, quality: Double?, maxHeight: Int?, flag: CancelFlag) {
         defer {
             stateLock.lock()
             cancelFlags[id] = nil
@@ -131,6 +131,7 @@ final class HelperServer {
                 targetFormatID: target,
                 output: URL(fileURLWithPath: output),
                 quality: quality,
+                maxHeight: maxHeight,
                 progress: { [weak self] fraction, message in
                     self?.writer.send(ConversionHelperEvent(type: .progress, id: id, fraction: fraction, message: message))
                 },

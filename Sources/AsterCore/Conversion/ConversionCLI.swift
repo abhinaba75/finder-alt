@@ -1291,6 +1291,7 @@ public enum ConversionCLI {
                 outputURL: item.outputURL,
                 overwrite: prepared.rule.collisionPolicy == .overwrite,
                 quality: prepared.quality,
+                maxHeight: prepared.rule.maxHeight,
                 mergeSources: item.plan.isJoin ? item.plan.sources : [],
                 mergeOrder: item.plan.isJoin ? prepared.rule.mergeOrder : nil
             )

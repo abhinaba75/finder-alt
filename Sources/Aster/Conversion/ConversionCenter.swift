@@ -489,6 +489,7 @@ final class ConversionCenter: ObservableObject {
                 outputURL: plan.outputURL,
                 overwrite: rule.collisionPolicy == .overwrite,
                 quality: rule.quality,
+                maxHeight: rule.maxHeight,
                 mergeSources: plan.isJoin ? plan.sources : [],
                 mergeOrder: plan.isJoin ? rule.mergeOrder : nil,
                 trashOriginal: rule.originalHandling.removesOriginal && !plan.isJoin ? trashOriginalHandler : nil

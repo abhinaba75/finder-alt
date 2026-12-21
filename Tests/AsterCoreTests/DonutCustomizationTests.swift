@@ -30,7 +30,7 @@ final class DonutCustomizationTests: XCTestCase {
             XCTAssertTrue(profile.isEnabled)
             XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
             XCTAssertLessThanOrEqual(profile.slots.count, DonutProfile.maxSlots)
-            XCTAssertLessThanOrEqual(profile.slots.count, 8)
+            XCTAssertLessThanOrEqual(profile.slots.count, DonutProfile.maxSlots)
             for slot in profile.slots {
                 XCTAssertLessThanOrEqual(slot.members.count, DonutProfile.maxGroupMembers)
                 XCTAssertFalse(slot.isGroup && slot.members.isEmpty)

@@ -15,6 +15,7 @@ public struct ConversionHelperRequest: Codable, Equatable, Sendable {
     public var target: String?
     public var output: String?
     public var quality: Double?
+    public var maxHeight: Int?
 
     public init(
         type: Kind,
@@ -23,7 +24,8 @@ public struct ConversionHelperRequest: Codable, Equatable, Sendable {
         sources: [String]? = nil,
         target: String? = nil,
         output: String? = nil,
-        quality: Double? = nil
+        quality: Double? = nil,
+        maxHeight: Int? = nil
     ) {
         self.type = type.rawValue
         self.id = id
@@ -32,6 +34,7 @@ public struct ConversionHelperRequest: Codable, Equatable, Sendable {
         self.target = target
         self.output = output
         self.quality = quality
+        self.maxHeight = maxHeight
     }
 }
 

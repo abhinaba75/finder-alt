@@ -36,6 +36,11 @@ public struct ConversionPreset: Codable, Equatable, Identifiable, Sendable {
         set { outputRule.quality = newValue }
     }
 
+    public var maxHeight: Int? {
+        get { outputRule.maxHeight }
+        set { outputRule.maxHeight = newValue }
+    }
+
     public static let knownSourceFamilies: [(key: String, title: String)] = [
         ("", "Any"),
         ("family.images", "Images"),
@@ -45,8 +50,17 @@ public struct ConversionPreset: Codable, Equatable, Identifiable, Sendable {
         ("family.hwp", "HWP and HWPX"),
         ("family.spreadsheets", "Spreadsheets"),
         ("family.presentations", "Presentations"),
+        ("family.data", "Data"),
         ("family.ebooks", "Ebooks"),
-        ("family.archives", "Archives")
+        ("family.video", "Video"),
+        ("family.audio", "Audio"),
+        ("family.subtitles", "Subtitles"),
+        ("family.archives", "Archives"),
+        ("family.vector", "Vector"),
+        ("family.cad", "CAD"),
+        ("family.fonts", "Fonts"),
+        ("family.models3D", "3D models"),
+        ("family.geo", "Geospatial")
     ]
 
     public var sourceFamilyTitle: String {
@@ -103,7 +117,42 @@ public struct ConversionPreset: Codable, Equatable, Identifiable, Sendable {
                 targetFormatID: "jpeg",
                 outputRule: ConversionOutputRule(quality: 0.6)
             ),
-            ConversionPreset(id: "builtin.text.markdown", name: "Markdown Notes", sourceFamily: "family.text", targetFormatID: "markdown")
+            ConversionPreset(id: "builtin.text.markdown", name: "Markdown Notes", sourceFamily: "family.text", targetFormatID: "markdown"),
+            ConversionPreset(
+                id: "builtin.video.mp4-720p",
+                name: "Video MP4 720p",
+                sourceFamily: "family.video",
+                targetFormatID: "mp4",
+                outputRule: ConversionOutputRule(quality: 0.6, maxHeight: 720)
+            ),
+            ConversionPreset(
+                id: "builtin.video.mp4-1080p",
+                name: "Video MP4 1080p",
+                sourceFamily: "family.video",
+                targetFormatID: "mp4",
+                outputRule: ConversionOutputRule(quality: 0.8, maxHeight: 1080)
+            ),
+            ConversionPreset(
+                id: "builtin.video.mp3",
+                name: "Video Audio MP3",
+                sourceFamily: "family.video",
+                targetFormatID: "mp3",
+                outputRule: ConversionOutputRule(quality: 0.6)
+            ),
+            ConversionPreset(
+                id: "builtin.video.frame-png",
+                name: "Video Frame PNG",
+                sourceFamily: "family.video",
+                targetFormatID: "png",
+                outputRule: ConversionOutputRule(maxHeight: 1080)
+            ),
+            ConversionPreset(
+                id: "builtin.audio.mp3",
+                name: "Audio MP3 192k",
+                sourceFamily: "family.audio",
+                targetFormatID: "mp3",
+                outputRule: ConversionOutputRule(quality: 0.6)
+            )
         ]
     }
 }

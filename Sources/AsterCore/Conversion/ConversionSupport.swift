@@ -382,6 +382,20 @@ public enum ConversionSupport {
             planned.append(PlannedTarget(formatID: "xml", kind: .fcpxmlToXML, engineID: nil))
         } else if id == "midi" || ext == "mid" || ext == "midi" {
             planned.append(PlannedTarget(formatID: "wav", kind: .ffmpeg, engineID: ConversionEngineID.ffmpeg))
+        } else if source.category == .video {
+            for target in ["mp4", "mov", "mkv", "webm", "avi", "gif"] {
+                planned.append(PlannedTarget(formatID: target, kind: .ffmpeg, engineID: ConversionEngineID.ffmpeg))
+            }
+            for target in ["mp3", "m4a", "wav", "flac", "aac", "ogg"] {
+                planned.append(PlannedTarget(formatID: target, kind: .ffmpeg, engineID: ConversionEngineID.ffmpeg))
+            }
+            for target in ["png", "jpeg"] {
+                planned.append(PlannedTarget(formatID: target, kind: .ffmpeg, engineID: ConversionEngineID.ffmpeg))
+            }
+        } else if source.category == .audio {
+            for target in ["mp3", "m4a", "aac", "wav", "flac", "ogg", "aiff", "wma"] {
+                planned.append(PlannedTarget(formatID: target, kind: .ffmpeg, engineID: ConversionEngineID.ffmpeg))
+            }
         } else if ext == "hwp" || id == "hwp" {
             for target in ["text", "markdown", "html"] {
                 planned.append(PlannedTarget(formatID: target, kind: .rhwp, engineID: ConversionEngineID.rhwp))

@@ -441,9 +441,10 @@ final class ConversionEngineTests: XCTestCase {
         XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: md, engineAvailable: noEngines).map(\.id), ["text", "html"])
         XCTAssertNil(ConversionSupport.route(sourceURL: pdf, targetFormatID: "docx", engineAvailable: noEngines))
         XCTAssertNil(ConversionSupport.route(sourceURL: png, targetFormatID: "text", engineAvailable: noEngines))
-        // Video/audio/ebook routes stay hidden even when FFmpeg or calibre is present.
+        // Video routes use FFmpeg for containers, audio extraction and frames.
         let allEngines: (String) -> Bool = { _ in true }
-        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: mp4, engineAvailable: allEngines).isEmpty)
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: mp4, engineAvailable: allEngines).map(\.id).contains("mp3"))
+        XCTAssertEqual(ConversionSupport.route(sourceURL: mp4, targetFormatID: "mp3", engineAvailable: allEngines)?.kind, .ffmpeg)
         XCTAssertNil(ConversionSupport.route(sourceURL: mp4, targetFormatID: "mp4", engineAvailable: allEngines))
 
         let libre = ConversionSupport.route(sourceURL: pdf, targetFormatID: "docx", engineAvailable: allEngines)

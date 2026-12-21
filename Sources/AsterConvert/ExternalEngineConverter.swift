@@ -10,6 +10,8 @@ enum ExternalEngineConverter {
         engineManager: ConversionEngineManager,
         source: URL,
         output: URL,
+        quality: Double? = nil,
+        maxHeight: Int? = nil,
         progress: ConversionEngine.Progress,
         isCancelled: () -> Bool
     ) throws {
@@ -43,7 +45,7 @@ enum ExternalEngineConverter {
         case .officeToImage:
             try runOfficeToImage(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
         case .ffmpeg:
-            try runFFmpeg(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
+            try runFFmpeg(binary: binary, source: source, target: route.targetFormat.id, output: output, quality: quality, maxHeight: maxHeight, progress: progress, isCancelled: isCancelled)
         case .calibre:
             try runCalibre(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
         default:
@@ -245,17 +247,53 @@ enum ExternalEngineConverter {
         source: URL,
         target: String,
         output: URL,
+        quality: Double?,
+        maxHeight: Int?,
         progress: ConversionEngine.Progress,
         isCancelled: () -> Bool
     ) throws {
-        progress(0.15, "Converting with FFmpeg…")
+        let q = quality.map { max(0.1, min(1.0, $0)) } ?? 0.6
+        let crf = Int((32.0 - q * 14.0).rounded())
+        let audioBitrate = Int((64.0 + q * 256.0).rounded())
         var arguments = ["-y", "-i", source.path]
+        var videoFilter: [String] = []
+        if let maxHeight { videoFilter.append("scale=-2:'min(ih,\(maxHeight))'") }
         switch target {
-        case "wav":
-            arguments.append(contentsOf: ["-vn", "-acodec", "pcm_s16le", output.path])
+        case "mp4", "mov", "mkv":
+            arguments.append(contentsOf: ["-c:v", "libx264", "-preset", "medium", "-crf", "\(crf)", "-pix_fmt", "yuv420p"])
+            if !videoFilter.isEmpty { arguments.append(contentsOf: ["-vf", videoFilter.joined(separator: ",")]) }
+            arguments.append(contentsOf: ["-c:a", "aac", "-b:a", "\(audioBitrate)k", output.path])
+        case "webm":
+            arguments.append(contentsOf: ["-c:v", "libvpx-vp9", "-crf", "\(crf)", "-b:v", "0"])
+            if !videoFilter.isEmpty { arguments.append(contentsOf: ["-vf", videoFilter.joined(separator: ",")]) }
+            arguments.append(contentsOf: ["-c:a", "libopus", "-b:a", "\(audioBitrate)k", output.path])
+        case "avi":
+            arguments.append(contentsOf: ["-c:v", "mpeg4", "-q:v", "\(max(2, crf / 4))", "-c:a", "libmp3lame", "-b:a", "\(audioBitrate)k", output.path])
+        case "gif":
+            videoFilter.append("fps=10")
+            arguments.append(contentsOf: ["-vf", videoFilter.joined(separator: ","), "-loop", "0", output.path])
+        case "mp3", "m4a", "aac", "ogg", "wma", "aiff":
+            let codec: String
+            switch target {
+            case "mp3": codec = "libmp3lame"
+            case "m4a", "aac": codec = "aac"
+            case "ogg": codec = "libvorbis"
+            case "wma": codec = "wmav2"
+            default: codec = "pcm_s16be"
+            }
+            arguments.append(contentsOf: ["-vn", "-c:a", codec])
+            if target != "aiff" { arguments.append(contentsOf: ["-b:a", "\(audioBitrate)k"]) }
+            arguments.append(output.path)
+        case "wav", "flac":
+            let codec = target == "wav" ? "pcm_s16le" : "flac"
+            arguments.append(contentsOf: ["-vn", "-c:a", codec, output.path])
+        case "png", "jpeg":
+            if !videoFilter.isEmpty { arguments.append(contentsOf: ["-vf", videoFilter.joined(separator: ",")]) }
+            arguments.append(contentsOf: ["-frames:v", "1", output.path])
         default:
-            throw EngineError(code: "unsupported", message: "FFmpeg cannot convert MIDI to \(target) in this slice.")
+            throw EngineError(code: "unsupported", message: "FFmpeg cannot convert to \(target) in this slice.")
         }
+        progress(0.15, "Converting with FFmpeg…")
         let result = try runProcess(executable: binary, arguments: arguments, isCancelled: isCancelled)
         if isCancelled() { throw EngineError.cancelled }
         guard result.status == 0, FileManager.default.fileExists(atPath: output.path) else {

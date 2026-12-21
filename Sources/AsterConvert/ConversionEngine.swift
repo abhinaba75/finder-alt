@@ -27,6 +27,7 @@ enum ConversionEngine {
         targetFormatID: String,
         output: URL,
         quality: Double? = nil,
+        maxHeight: Int? = nil,
         progress: @escaping Progress,
         isCancelled: () -> Bool
     ) -> Result<URL, EngineError> {
@@ -90,6 +91,8 @@ enum ConversionEngine {
                     engineManager: engineManager,
                     source: source,
                     output: temp,
+                    quality: quality,
+                    maxHeight: maxHeight,
                     progress: progress,
                     isCancelled: isCancelled
                 )
