@@ -884,6 +884,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         presentEditor(title: tool == .videoCrop ? "Crop Video" : "Clip Video", size: NSSize(width: 760, height: 560), view: AnyView(view))
     }
 
+    @objc func signPDF(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.pdfSign.toggleKey) else { return }
+        guard let url = activePane.model.selectedItems.map(\.url).first else { return }
+        let view = PDFSignView(url: url, center: context.conversion)
+        presentEditor(title: "Sign PDF", size: NSSize(width: 760, height: 600), view: AnyView(view))
+    }
+
     private func presentEditor(title: String, size: NSSize, view: AnyView) {
         let controller = EditorPanelController(title: title, size: size, view: view)
         editorControllers.append(controller)
@@ -1120,6 +1127,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.videoClip.toggleKey)
         case #selector(cropVideo(_:)):
             return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.videoCrop.toggleKey)
+        case #selector(signPDF(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.pdfSign.toggleKey)
 
         case #selector(ejectVolume(_:)):
             guard let volume = ejectableVolumeForActivePane() else {

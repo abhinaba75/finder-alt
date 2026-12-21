@@ -79,6 +79,10 @@ enum MainMenuBuilder {
         let cropVideoItem = item("Crop Video…", #selector(WorkspaceWindowController.cropVideo(_:)), key: "")
         cropVideoItem.representedObject = EditorToolID.videoCrop.toggleKey
         toolsMenu.addItem(cropVideoItem)
+        toolsMenu.addItem(.separator())
+        let signPDFItem = item("Sign PDF…", #selector(WorkspaceWindowController.signPDF(_:)), key: "")
+        signPDFItem.representedObject = EditorToolID.pdfSign.toggleKey
+        toolsMenu.addItem(signPDFItem)
         toolsItem.submenu = toolsMenu
         menu.addItem(toolsItem)
         menu.addItem(item("Eject", #selector(WorkspaceWindowController.ejectVolume(_:)), key: "e"))

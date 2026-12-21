@@ -115,6 +115,48 @@ final class Slice10ToolsTests: XCTestCase {
         XCTAssertFalse(visibleOff.contains(.videoCrop))
     }
 
+    func testPDFSignModelTypesDrawsPlacesResizesFlattensAndUndoes() {
+        let source = URL(fileURLWithPath: "/tmp/contract.pdf")
+        var model = PDFSignModel(sourceURL: source, pageCount: 3, hasExistingSignature: true)
+        XCTAssertEqual(model.pageNumber, 1)
+        XCTAssertTrue(model.setPage(2))
+        XCTAssertEqual(model.pageNumber, 3)
+        XCTAssertFalse(model.setPage(9))
+        XCTAssertEqual(model.saveDisabledReason, "Add or type a signature first")
+        XCTAssertTrue(model.setTypedText("Ada Lovelace"))
+        XCTAssertEqual(model.draft.summary, "Typed signature “Ada Lovelace”")
+        XCTAssertNil(model.saveDisabledReason)
+        XCTAssertTrue(model.preview.flattensOnSave)
+        XCTAssertTrue(model.preview.originalUntouched)
+        XCTAssertEqual(model.outputURL.lastPathComponent, "contract_signed.pdf")
+        XCTAssertNotEqual(model.outputURL, source)
+        XCTAssertEqual(model.warning, "This page already has a signature. Check the signed PDF before sharing.")
+        let points = model.placementInPoints(pageSize: EditorPoint(x: 600, y: 800))
+        XCTAssertEqual(points.width, model.placement.width * 600, accuracy: 0.001)
+        XCTAssertEqual(points.height, model.placement.height * 800, accuracy: 0.001)
+        XCTAssertTrue(model.movePlacement(x: 0.95, y: -0.2))
+        XCTAssertEqual(model.placement.maxX, 1, accuracy: 0.001)
+        XCTAssertEqual(model.placement.y, 0, accuracy: 0.001)
+        XCTAssertTrue(model.resizePlacement(width: 0.4, height: 0.2))
+        XCTAssertEqual(model.placement.width, 0.4, accuracy: 0.001)
+        XCTAssertTrue(model.setDrawnStrokes([[EditorPoint(x: 0.1, y: 0.2), EditorPoint(x: 0.5, y: 0.8)]]))
+        XCTAssertEqual(model.draft.summary, "Drawn signature (1 strokes)")
+        XCTAssertFalse(model.draft.isEmpty)
+        XCTAssertTrue(model.undo())
+        XCTAssertEqual(model.signatureKind, .typed)
+        XCTAssertTrue(model.reset())
+        XCTAssertEqual(model.pageNumber, 1)
+        XCTAssertTrue(model.draft.isEmpty)
+    }
+
+    func testPDFSignSwitchOffBlocksReadiness() {
+        let on = settings()
+        XCTAssertEqual(PDFSignModel.readiness(settings: on), .ready())
+        let off = settings("tools.pdfSign")
+        XCTAssertEqual(PDFSignModel.readiness(settings: off), .blocked("Tool switch is off"))
+        XCTAssertFalse(EditorToolAvailability.visibleTools(settings: off).contains(.pdfSign))
+    }
+
     func testAllSlice10SwitchesExistInCatalogue() {
         for tool in EditorToolID.allCases {
             XCTAssertTrue(ConversionSettingsKeys.allToggles.contains { $0.key == tool.toggleKey }, tool.toggleKey)

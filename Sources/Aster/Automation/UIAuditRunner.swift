@@ -2747,6 +2747,38 @@ final class UIAuditRunner {
             && editorVideoModel.readiness(tool: .videoCrop, settings: settings, ffmpegAvailable: true).reason == "Tool switch is off"
         settings.set(true, forKey: "tools.videoClip")
         settings.set(true, forKey: "tools.videoCrop")
+
+        // Slice 10 native editors: PDF Sign model, flatten naming, placement and switch-off state.
+        let editorSignSource = URL(fileURLWithPath: "/tmp/audit-contract.pdf")
+        var editorSignModel = PDFSignModel(sourceURL: editorSignSource, pageCount: 2)
+        let editorSignTyped = editorSignModel.setTypedText("A. Das")
+        let editorSignPlace = editorSignModel.movePlacement(x: 0.7, y: 0.7)
+            && editorSignModel.placement.maxX <= 1.0001 && editorSignModel.placement.maxY <= 1.0001
+        let editorSignResize = editorSignModel.resizePlacement(width: 0.4, height: 0.2) && editorSignModel.placement.width == 0.4
+        let editorSignFlat = editorSignModel.preview.flattensOnSave && editorSignModel.flattensOnSave
+            && editorSignModel.outputURL.lastPathComponent == "audit-contract_signed.pdf"
+            && editorSignModel.outputURL != editorSignSource && editorSignModel.originalUntouched
+        let editorSignPreview = editorSignModel.preview.signatureSummary == "Typed signature “A. Das”" && editorSignModel.pageNumber == 1
+        let editorSignUndo = editorSignModel.undo() && editorSignModel.placement.width != 0.4
+        let editorSignDraw = editorSignModel.setDrawnStrokes([[EditorPoint(x: 0, y: 0), EditorPoint(x: 1, y: 1)]])
+            && !editorSignModel.draft.isEmpty
+        let editorSignOn = PDFSignModel.readiness(settings: settings) == .ready()
+        settings.set(false, forKey: "tools.pdfSign")
+        let editorSignOff = PDFSignModel.readiness(settings: settings).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.pdfSign)
+        settings.set(true, forKey: "tools.pdfSign")
+        let editorSignOK = editorSignTyped && editorSignPlace && editorSignResize && editorSignFlat
+            && editorSignPreview && editorSignUndo && editorSignDraw && editorSignOn && editorSignOff
+        addRow(
+            "editor.pdfSign",
+            view: "filee",
+            action: "Type and draw a signature, place and resize it, inspect flattened save naming and switch tools.pdfSign off",
+            expected: "Typed and drawn signatures preview, placement clamps to page, output is contract_signed.pdf and never the source, undo works, switch off hides the tool and reports Tool switch is off",
+            observed: "typed=\(editorSignTyped) place=\(editorSignPlace) resize=\(editorSignResize) flat=\(editorSignFlat) preview=\(editorSignPreview) undo=\(editorSignUndo) draw=\(editorSignDraw) on=\(editorSignOn) off=\(editorSignOff)",
+            passed: editorSignOK,
+            proof: "conversion-audit"
+        )
+
         let editorVideoOK = editorVideoTrim && editorVideoSquare && editorVideoSound && editorVideoNaming
             && editorVideoUndo && editorVideoOn && editorVideoMissing && editorVideoOff
         addRow(
