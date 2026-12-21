@@ -21,6 +21,7 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case bioToText
     case fcpxmlToXML
     case ffmpeg
+    case calibre
 }
 
 /// A supported conversion from one source file to one target format.
@@ -46,6 +47,7 @@ public struct ConversionRoute: Equatable, Sendable {
         case .unhwp: return ConversionEngineID.unhwp
         case .officeToImage: return ConversionEngineID.libreOffice
         case .ffmpeg: return ConversionEngineID.ffmpeg
+        case .calibre: return ConversionEngineID.calibre
         default: return nil
         }
     }
@@ -64,6 +66,11 @@ public enum ConversionAvailabilityReason {
     public static let familySwitchOff = "Family switch is off"
     public static let laterUpdate = "Available in a later update"
     public static let notSupported = "Not supported"
+
+    /// "Install a CAD tool", "Install a font tool" and so on.
+    public static func install(tool: String) -> String {
+        "Install \(tool)"
+    }
 }
 
 /// One route for a source file, either ready now or disabled with a reason.
@@ -254,6 +261,14 @@ public enum ConversionSupport {
         let formatID: String
         let kind: ConversionRouteKind
         let engineID: String?
+        let disabledReason: String?
+
+        init(formatID: String, kind: ConversionRouteKind, engineID: String? = nil, disabledReason: String? = nil) {
+            self.formatID = formatID
+            self.kind = kind
+            self.engineID = engineID
+            self.disabledReason = disabledReason
+        }
     }
 
     private struct FutureTarget {
@@ -298,6 +313,10 @@ public enum ConversionSupport {
             planned.append(PlannedTarget(formatID: "docx", kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
             for target in ["pdfa", "eps", "ps"] {
                 planned.append(PlannedTarget(formatID: target, kind: .ghostscript, engineID: ConversionEngineID.ghostscript))
+            }
+        } else if source.category == .ebook, ["epub", "mobi", "azw3", "fb2", "kindle"].contains(id) || ["epub", "kepub", "mobi", "azw", "azw3", "azw4", "prc", "fb2"].contains(ext) {
+            for target in ["epub", "pdf", "text"] {
+                planned.append(PlannedTarget(formatID: target, kind: .calibre, engineID: ConversionEngineID.calibre))
             }
         } else if isMail(id, ext) {
             for target in ["text", "html"] {
@@ -442,6 +461,7 @@ public enum ConversionSupport {
         guard !detection.isFolder, let source = detection.format else { return [] }
         let planned = planTargets(sourceURL: url, source: source, engineAvailable: engineAvailable)
             .filter { target in
+                guard target.disabledReason == nil else { return false }
                 guard let engineID = target.engineID else { return true }
                 return engineAvailable(engineID)
             }
@@ -463,7 +483,7 @@ public enum ConversionSupport {
         guard let target = FileFormatCatalogue.format(forID: targetFormatID) else { return nil }
         let planned = planTargets(sourceURL: sourceURL, source: source, engineAvailable: engineAvailable)
         guard let match = planned.first(where: { plannedTarget in
-            guard plannedTarget.formatID == targetFormatID else { return false }
+            guard plannedTarget.formatID == targetFormatID, plannedTarget.disabledReason == nil else { return false }
             if let engineID = plannedTarget.engineID { return engineAvailable(engineID) }
             return true
         }) else { return nil }
@@ -482,17 +502,14 @@ public enum ConversionSupport {
         let sourceFamily = familyKey(forSourceAt: url)
         let sourceSwitchOff = sourceFamily.map { !isSwitchOn($0) } ?? false
         let allEngines = planTargets(sourceURL: url, source: source, engineAvailable: { _ in true })
-        var orderedIDs: [String] = []
-        var engineByTarget: [String: String] = [:]
-        for target in allEngines {
-            if engineByTarget[target.formatID] == nil {
-                orderedIDs.append(target.formatID)
-                if let engineID = target.engineID { engineByTarget[target.formatID] = engineID }
-            }
+        var orderedTargets: [PlannedTarget] = []
+        var seenTargetIDs = Set<String>()
+        for target in allEngines where seenTargetIDs.insert(target.formatID).inserted {
+            orderedTargets.append(target)
         }
         var result: [ConversionRouteAvailability] = []
         var seen: Set<String> = []
-        func append(formatID: String, engineID: String?, futureReason: String?) {
+        func append(formatID: String, engineID: String?, disabledReason: String?, futureReason: String?) {
             guard seen.insert(formatID).inserted else { return }
             guard let format = FileFormatCatalogue.format(forID: formatID) else { return }
             let targetFamily = familyKey(forTarget: format)
@@ -501,6 +518,8 @@ public enum ConversionSupport {
                 reason = ConversionAvailabilityReason.familySwitchOff
             } else if let futureReason {
                 reason = futureReason
+            } else if let disabledReason {
+                reason = disabledReason
             } else if route(sourceURL: url, targetFormatID: formatID, engineAvailable: engineAvailable) != nil {
                 reason = nil
             } else if let engineID, !engineAvailable(engineID) {
@@ -515,11 +534,11 @@ public enum ConversionSupport {
                 reason: reason
             ))
         }
-        for formatID in orderedIDs {
-            append(formatID: formatID, engineID: engineByTarget[formatID], futureReason: nil)
+        for target in orderedTargets {
+            append(formatID: target.formatID, engineID: target.engineID, disabledReason: target.disabledReason, futureReason: nil)
         }
         for future in futureTargets(forSourceAt: url) {
-            append(formatID: future.formatID, engineID: nil, futureReason: future.reason)
+            append(formatID: future.formatID, engineID: nil, disabledReason: nil, futureReason: future.reason)
         }
         return result
     }

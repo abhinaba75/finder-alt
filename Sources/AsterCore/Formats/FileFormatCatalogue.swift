@@ -183,8 +183,9 @@ public enum FileFormatCatalogue {
         FileFormat(id: "mka", name: "Matroska audio", category: .audio, extensions: ["mka"], viewer: nil),
 
         // MARK: E-book
-        FileFormat(id: "epub", name: "EPUB book", category: .ebook, extensions: ["epub"], viewer: nil),
-        FileFormat(id: "kindle", name: "Kindle book", category: .ebook, extensions: ["mobi", "azw", "azw3", "azw4", "prc"], viewer: nil),
+        FileFormat(id: "epub", name: "EPUB book", category: .ebook, extensions: ["epub", "kepub"], viewer: nil),
+        FileFormat(id: "mobi", name: "Kindle book", category: .ebook, extensions: ["mobi", "azw", "azw4", "prc"], viewer: nil),
+        FileFormat(id: "azw3", name: "Kindle AZW3 book", category: .ebook, extensions: ["azw3"], viewer: nil),
         FileFormat(id: "fb2", name: "FictionBook", category: .ebook, extensions: ["fb2"], viewer: nil),
         FileFormat(id: "comic", name: "Comic book archive", category: .ebook, extensions: ["cbz", "cbr", "cb7", "cbt", "cbc"], viewer: nil),
         FileFormat(id: "chm", name: "Compiled help book", category: .ebook, extensions: ["chm", "lit", "lrf", "pml", "snb", "tcr", "oeb"], viewer: nil),

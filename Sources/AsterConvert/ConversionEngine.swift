@@ -84,7 +84,7 @@ enum ConversionEngine {
                 try BioConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .fcpxmlToXML:
                 try FCPXMLConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
-            case .libreOffice, .officeToImage, .ghostscript, .pandoc, .tesseract, .rhwp, .unhwp, .ffmpeg:
+            case .libreOffice, .officeToImage, .ghostscript, .pandoc, .tesseract, .rhwp, .unhwp, .ffmpeg, .calibre:
                 try ExternalEngineConverter.convert(
                     route: route,
                     engineManager: engineManager,

@@ -2386,6 +2386,26 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familyEbookURL = engineAuditDir.appendingPathComponent("family/book.mobi")
+        let familyEbookAll: (String) -> Bool = { $0 == ConversionEngineID.calibre }
+        let familyEbookTargets = ConversionSupport.supportedTargets(forSourceAt: familyEbookURL, engineAvailable: familyEbookAll).map(\.id)
+        let familyEbookRoute = ConversionSupport.route(sourceURL: familyEbookURL, targetFormatID: "epub", engineAvailable: familyEbookAll)?.kind == .calibre
+        let familyEbookNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyEbookURL, engineAvailable: familyOfficeNone).isEmpty
+        let familyEbookReason = ConversionSupport.availability(forSourceAt: familyEbookURL, engineAvailable: familyOfficeNone).allSatisfy { $0.reason == "Install calibre" }
+        let familyEbookSwitch = ConversionSupport.availability(forSourceAt: familyEbookURL, engineAvailable: familyEbookAll) { key in key != "family.ebooks" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyEbookProfiles = DonutProfile.knownFormatIDs.contains("epub") && DonutProfile.documents.allFormatIDs.contains("epub") && DonutProfile.everything.allFormatIDs.contains("epub")
+        let familyEbookOK = familyEbookTargets == ["epub", "pdf", "text"] && familyEbookRoute
+            && familyEbookNoEngine && familyEbookReason && familyEbookSwitch && familyEbookProfiles
+        addRow(
+            "family.ebooks.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for EPUB, MOBI, AZW3 and FB2 targets with fake calibre states, family switches and donut profiles",
+            expected: "E-book sources write EPUB, PDF and text with calibre; missing calibre gives Install calibre; family switch off blocks every route; profiles list EPUB",
+            observed: "targets=\(familyEbookTargets) route=\(familyEbookRoute) none=\(familyEbookNoEngine) reason=\(familyEbookReason) switch=\(familyEbookSwitch) profiles=\(familyEbookProfiles)",
+            passed: familyEbookOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

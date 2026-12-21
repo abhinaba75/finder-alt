@@ -44,6 +44,8 @@ enum ExternalEngineConverter {
             try runOfficeToImage(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
         case .ffmpeg:
             try runFFmpeg(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
+        case .calibre:
+            try runCalibre(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
         default:
             throw EngineError(code: "unsupported", message: "This route does not use an external engine.")
         }
@@ -212,6 +214,30 @@ enum ExternalEngineConverter {
         } else {
             try FileManager.default.moveItem(at: produced, to: output)
         }
+    }
+
+    private static func runCalibre(
+        binary: URL,
+        source: URL,
+        target: String,
+        output: URL,
+        progress: ConversionEngine.Progress,
+        isCancelled: () -> Bool
+    ) throws {
+        guard ["epub", "pdf", "text"].contains(target) else {
+            throw EngineError(code: "unsupported", message: "calibre cannot convert to \(target) in this slice.")
+        }
+        progress(0.15, "Converting with calibre…")
+        let result = try runProcess(
+            executable: binary,
+            arguments: [source.path, output.path],
+            isCancelled: isCancelled
+        )
+        if isCancelled() { throw EngineError.cancelled }
+        guard result.status == 0, FileManager.default.fileExists(atPath: output.path) else {
+            throw EngineError(code: "invalid", message: failureMessage("calibre", result.stderr))
+        }
+        progress(0.9, "Writing output…")
     }
 
     private static func runFFmpeg(

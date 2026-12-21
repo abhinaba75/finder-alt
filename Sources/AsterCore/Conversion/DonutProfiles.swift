@@ -160,7 +160,7 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
         "png", "jpeg", "heic", "webp", "tiff", "bmp", "pdf",
         "text", "markdown", "html",
         "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "csv", "json", "rst", "latex", "hwp", "hwpx",
-        "yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav"
+        "yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav", "epub"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -305,7 +305,8 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "xml"),
                     DonutProfileMember(formatID: "plist")
                 ]
-            )
+            ),
+            .single(formatID: "epub")
         ]
     )
 
@@ -413,7 +414,8 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "fastq"),
                     DonutProfileMember(formatID: "pdb"),
                     DonutProfileMember(formatID: "fcpxml"),
-                    DonutProfileMember(formatID: "wav")
+                    DonutProfileMember(formatID: "wav"),
+                    DonutProfileMember(formatID: "epub")
                 ]
             )
         ]
