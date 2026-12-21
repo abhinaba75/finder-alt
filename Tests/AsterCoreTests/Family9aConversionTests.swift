@@ -200,6 +200,95 @@ final class MarkupFamilyTests: XCTestCase {
     }
 }
 
+final class DataPaletteBioMediaFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9a-data-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testJSONYAMLXMLAndPlistConvertLocally() {
+        let expected: [String: [String]] = [
+            "data.json": ["yaml", "xml", "plist"],
+            "data.yaml": ["json", "xml", "plist"],
+            "data.yml": ["json", "xml", "plist"],
+            "data.xml": ["json", "yaml", "plist"],
+            "data.plist": ["json", "yaml", "xml"]
+        ]
+        for (name, targets) in expected {
+            let url = file(name)
+            XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: noEngines).map(\.id), targets, name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: targets[0], engineAvailable: noEngines)?.kind, .dataCodec, name)
+            XCTAssertEqual(ConversionSupport.availability(forSourceAt: url, engineAvailable: noEngines).map(\.reason), [String?](repeating: nil, count: targets.count), name)
+        }
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: file("data.json")), "family.data")
+        XCTAssertEqual(ConversionSupport.familyKey(forTarget: FileFormatCatalogue.format(forID: "yaml")!), "family.data")
+    }
+
+    func testPalettesConvertBetweenGPLASEAndACT() {
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: file("colors.gpl"), engineAvailable: noEngines).map(\.id), ["ase", "act"])
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: file("colors.ase"), engineAvailable: noEngines).map(\.id), ["gpl", "act"])
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: file("colors.act"), engineAvailable: noEngines).map(\.id), ["gpl", "ase"])
+        for (name, target) in [("colors.gpl", "ase"), ("colors.ase", "gpl"), ("colors.act", "gpl")] {
+            let url = file(name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: target, engineAvailable: noEngines)?.kind, .paletteCodec, name)
+            XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: url), "family.data", name)
+        }
+    }
+
+    func testBioFilesConvertToText() {
+        for name in ["seq.fasta", "seq.fa", "seq.fastq", "seq.fq", "protein.pdb"] {
+            let url = file(name)
+            XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: noEngines).map(\.id), ["text"], name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: "text", engineAvailable: noEngines)?.kind, .bioToText, name)
+            XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: url), "family.data", name)
+        }
+    }
+
+    func testMIDIToWAVNeedsFFmpegAndAIReasonsAreExact() {
+        let midi = file("song.mid")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: midi, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: midi, engineAvailable: allEngines).map(\.id), ["wav"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: midi, targetFormatID: "wav", engineAvailable: allEngines)?.kind, .ffmpeg)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: midi, targetFormatID: "wav", engineAvailable: allEngines)?.engineID, "ffmpeg")
+        XCTAssertNil(ConversionSupport.route(sourceURL: midi, targetFormatID: "wav", engineAvailable: noEngines))
+        let reasons = ConversionSupport.availability(forSourceAt: midi, engineAvailable: noEngines)
+        XCTAssertEqual(reasons.first(where: { $0.targetFormatID == "wav" })?.reason, "Install FFmpeg")
+        XCTAssertEqual(reasons.first(where: { $0.targetFormatID == "text" })?.reason, "Managed by AI features")
+        XCTAssertEqual(reasons.first(where: { $0.targetFormatID == "subtitle" })?.reason, "Managed by AI features")
+        XCTAssertNil(ConversionSupport.availability(forSourceAt: midi, engineAvailable: allEngines).first(where: { $0.targetFormatID == "wav" })?.reason)
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: midi), "family.audio")
+        let off = ConversionSupport.availability(forSourceAt: midi, engineAvailable: allEngines) { $0 != "family.audio" }
+        XCTAssertTrue(off.allSatisfy { $0.reason == "Family switch is off" })
+    }
+
+    func testFCPXMLConvertsToXMLAndRespectsDataSwitch() {
+        let fcpxml = file("project.fcpxml")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: fcpxml, engineAvailable: noEngines).map(\.id), ["xml"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: fcpxml, targetFormatID: "xml", engineAvailable: noEngines)?.kind, .fcpxmlToXML)
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: fcpxml), "family.data")
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [fcpxml], engineAvailable: noEngines) { $0 != "family.data" }?.targets, [])
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [file("data.json")], engineAvailable: noEngines) { $0 != "family.data" }?.targets, [])
+        let midi = file("song.mid")
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [midi], engineAvailable: allEngines) { $0 != "family.audio" }?.targets, [])
+    }
+
+    func testDataFamilyProfilesAndCatalogueSplit() {
+        for id in ["yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav"] {
+            XCTAssertTrue(DonutProfile.knownFormatIDs.contains(id), id)
+        }
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "plist")?.id, "plist")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "pdb")?.id, "pdb")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "tex")?.id, "latex")
+        XCTAssertTrue(DonutProfile.everything.allFormatIDs.contains("yaml"))
+        XCTAssertTrue(DonutProfile.everything.allFormatIDs.contains("fasta"))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+        }
+    }
+}
+
 final class SpreadsheetPresentationFamilyTests: XCTestCase {
     private func file(_ name: String) -> URL {
         URL(fileURLWithPath: "/tmp/aster-9a-sheet-\(UUID().uuidString)/\(name)")

@@ -16,6 +16,11 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case unhwp
     case spreadsheet
     case officeToImage
+    case dataCodec
+    case paletteCodec
+    case bioToText
+    case fcpxmlToXML
+    case ffmpeg
 }
 
 /// A supported conversion from one source file to one target format.
@@ -40,6 +45,7 @@ public struct ConversionRoute: Equatable, Sendable {
         case .rhwp: return ConversionEngineID.rhwp
         case .unhwp: return ConversionEngineID.unhwp
         case .officeToImage: return ConversionEngineID.libreOffice
+        case .ffmpeg: return ConversionEngineID.ffmpeg
         default: return nil
         }
     }
@@ -343,6 +349,20 @@ public enum ConversionSupport {
             for target in ["html", "markdown", "text", "docx", "odt", "rst", "latex"] where target != id {
                 planned.append(PlannedTarget(formatID: target, kind: .pandoc, engineID: ConversionEngineID.pandoc))
             }
+        } else if dataFormatIDs.contains(id) || ["json", "jsonl", "jsonc", "yaml", "yml", "xml", "xsl", "xslt", "xsd", "plist"].contains(ext) {
+            for target in ["json", "yaml", "xml", "plist"] {
+                planned.append(PlannedTarget(formatID: target, kind: .dataCodec, engineID: nil))
+            }
+        } else if paletteFormatIDs.contains(id) || paletteFormatIDs.contains(ext) {
+            for target in ["gpl", "ase", "act"] {
+                planned.append(PlannedTarget(formatID: target, kind: .paletteCodec, engineID: nil))
+            }
+        } else if bioFormatIDs.contains(id) || ["fa", "fasta", "fna", "faa", "ffn", "frn", "fq", "fastq", "pdb", "ent"].contains(ext) {
+            planned.append(PlannedTarget(formatID: "text", kind: .bioToText, engineID: nil))
+        } else if id == "fcpxml" || ext == "fcpxml" || ext == "fcpxmld" {
+            planned.append(PlannedTarget(formatID: "xml", kind: .fcpxmlToXML, engineID: nil))
+        } else if id == "midi" || ext == "mid" || ext == "midi" {
+            planned.append(PlannedTarget(formatID: "wav", kind: .ffmpeg, engineID: ConversionEngineID.ffmpeg))
         } else if ext == "hwp" || id == "hwp" {
             for target in ["text", "markdown", "html"] {
                 planned.append(PlannedTarget(formatID: target, kind: .rhwp, engineID: ConversionEngineID.rhwp))

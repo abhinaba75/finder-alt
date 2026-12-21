@@ -76,7 +76,15 @@ enum ConversionEngine {
                 try MailConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .spreadsheet:
                 try SpreadsheetConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
-            case .libreOffice, .officeToImage, .ghostscript, .pandoc, .tesseract, .rhwp, .unhwp:
+            case .dataCodec:
+                try DataCodec.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
+            case .paletteCodec:
+                try PaletteCodec.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
+            case .bioToText:
+                try BioConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
+            case .fcpxmlToXML:
+                try FCPXMLConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
+            case .libreOffice, .officeToImage, .ghostscript, .pandoc, .tesseract, .rhwp, .unhwp, .ffmpeg:
                 try ExternalEngineConverter.convert(
                     route: route,
                     engineManager: engineManager,

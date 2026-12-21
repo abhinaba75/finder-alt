@@ -2352,6 +2352,40 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familyDataJSON = engineAuditDir.appendingPathComponent("family/data.json")
+        let familyDataGPL = engineAuditDir.appendingPathComponent("family/colors.gpl")
+        let familyDataFASTA = engineAuditDir.appendingPathComponent("family/seq.fasta")
+        let familyDataMIDI = engineAuditDir.appendingPathComponent("family/song.mid")
+        let familyDataFCPXML = engineAuditDir.appendingPathComponent("family/project.fcpxml")
+        let familyDataJSONTargets = ConversionSupport.supportedTargets(forSourceAt: familyDataJSON, engineAvailable: familyOfficeNone).map(\.id)
+        let familyDataJSONRoute = ConversionSupport.route(sourceURL: familyDataJSON, targetFormatID: "yaml", engineAvailable: familyOfficeNone)?.kind == .dataCodec
+        let familyDataPalette = ConversionSupport.supportedTargets(forSourceAt: familyDataGPL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyDataPaletteRoute = ConversionSupport.route(sourceURL: familyDataGPL, targetFormatID: "ase", engineAvailable: familyOfficeNone)?.kind == .paletteCodec
+        let familyDataBio = ConversionSupport.route(sourceURL: familyDataFASTA, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .bioToText
+        let familyDataFCPXMLRoute = ConversionSupport.route(sourceURL: familyDataFCPXML, targetFormatID: "xml", engineAvailable: familyOfficeNone)?.kind == .fcpxmlToXML
+        let familyDataMIDINoTargets = ConversionSupport.supportedTargets(forSourceAt: familyDataMIDI, engineAvailable: familyOfficeNone).isEmpty
+        let familyDataMIDIAll: (String) -> Bool = { $0 == ConversionEngineID.ffmpeg }
+        let familyDataMIDIRoute = ConversionSupport.route(sourceURL: familyDataMIDI, targetFormatID: "wav", engineAvailable: familyDataMIDIAll)?.kind == .ffmpeg
+        let familyDataMIDIReasons = ConversionSupport.availability(forSourceAt: familyDataMIDI, engineAvailable: familyOfficeNone)
+        let familyDataFFmpegReason = familyDataMIDIReasons.first(where: { $0.targetFormatID == "wav" })?.reason == "Install FFmpeg"
+        let familyDataAIReason = familyDataMIDIReasons.first(where: { $0.targetFormatID == "text" })?.reason == "Managed by AI features"
+        let familyDataSwitch = ConversionSupport.availability(forSourceAt: familyDataJSON, engineAvailable: familyOfficeAll) { key in key != "family.data" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyDataProfiles = DonutProfile.knownFormatIDs.contains("yaml") && DonutProfile.knownFormatIDs.contains("fasta") && DonutProfile.everything.allFormatIDs.contains("wav")
+        let familyDataOK = familyDataJSONTargets == ["yaml", "xml", "plist"] && familyDataJSONRoute
+            && familyDataPalette == ["ase", "act"] && familyDataPaletteRoute
+            && familyDataBio && familyDataFCPXMLRoute
+            && familyDataMIDINoTargets && familyDataMIDIRoute && familyDataFFmpegReason && familyDataAIReason
+            && familyDataSwitch && familyDataProfiles
+        addRow(
+            "family.data.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for data, palette, bio, MIDI and FCPXML targets with fake engine states, family switches and donut profiles",
+            expected: "JSON, YAML, XML and PLIST convert locally; GPL, ASE and ACT palettes convert; FASTA, FASTQ and PDB write text; FCPXML writes XML; MIDI to WAV uses FFmpeg with the reason Install FFmpeg when missing and AI routes report Managed by AI features; family switch off blocks every route; profiles list the formats",
+            observed: "json=\(familyDataJSONTargets)/\(familyDataJSONRoute) palette=\(familyDataPalette)/\(familyDataPaletteRoute) bio=\(familyDataBio) fcpxml=\(familyDataFCPXMLRoute) midi=\(familyDataMIDINoTargets)/\(familyDataMIDIRoute)/\(familyDataFFmpegReason)/\(familyDataAIReason) switch=\(familyDataSwitch) profiles=\(familyDataProfiles)",
+            passed: familyDataOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

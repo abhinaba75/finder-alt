@@ -42,6 +42,8 @@ enum ExternalEngineConverter {
             try runHWPEngine(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled, engineName: "Unhwp")
         case .officeToImage:
             try runOfficeToImage(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
+        case .ffmpeg:
+            try runFFmpeg(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
         default:
             throw EngineError(code: "unsupported", message: "This route does not use an external engine.")
         }
@@ -210,6 +212,30 @@ enum ExternalEngineConverter {
         } else {
             try FileManager.default.moveItem(at: produced, to: output)
         }
+    }
+
+    private static func runFFmpeg(
+        binary: URL,
+        source: URL,
+        target: String,
+        output: URL,
+        progress: ConversionEngine.Progress,
+        isCancelled: () -> Bool
+    ) throws {
+        progress(0.15, "Converting with FFmpeg…")
+        var arguments = ["-y", "-i", source.path]
+        switch target {
+        case "wav":
+            arguments.append(contentsOf: ["-vn", "-acodec", "pcm_s16le", output.path])
+        default:
+            throw EngineError(code: "unsupported", message: "FFmpeg cannot convert MIDI to \(target) in this slice.")
+        }
+        let result = try runProcess(executable: binary, arguments: arguments, isCancelled: isCancelled)
+        if isCancelled() { throw EngineError.cancelled }
+        guard result.status == 0, FileManager.default.fileExists(atPath: output.path) else {
+            throw EngineError(code: "invalid", message: failureMessage("FFmpeg", result.stderr))
+        }
+        progress(0.9, "Writing output…")
     }
 
     private static func runHWPEngine(

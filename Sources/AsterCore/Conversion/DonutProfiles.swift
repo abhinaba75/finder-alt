@@ -159,7 +159,8 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
     public static let knownFormatIDs: [String] = [
         "png", "jpeg", "heic", "webp", "tiff", "bmp", "pdf",
         "text", "markdown", "html",
-        "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "csv", "json", "rst", "latex", "hwp", "hwpx"
+        "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "csv", "json", "rst", "latex", "hwp", "hwpx",
+        "yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -294,6 +295,16 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "hwp"),
                     DonutProfileMember(formatID: "hwpx")
                 ]
+            ),
+            .group(
+                id: "group.data",
+                label: "Data",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "yaml"),
+                    DonutProfileMember(formatID: "xml"),
+                    DonutProfileMember(formatID: "plist")
+                ]
             )
         ]
     )
@@ -378,6 +389,31 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                 members: [
                     DonutProfileMember(formatID: "hwp"),
                     DonutProfileMember(formatID: "hwpx")
+                ]
+            ),
+            .group(
+                id: "group.data",
+                label: "Data",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "yaml"),
+                    DonutProfileMember(formatID: "xml"),
+                    DonutProfileMember(formatID: "plist"),
+                    DonutProfileMember(formatID: "gpl"),
+                    DonutProfileMember(formatID: "ase"),
+                    DonutProfileMember(formatID: "act")
+                ]
+            ),
+            .group(
+                id: "group.bio",
+                label: "Bio and media",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "fasta"),
+                    DonutProfileMember(formatID: "fastq"),
+                    DonutProfileMember(formatID: "pdb"),
+                    DonutProfileMember(formatID: "fcpxml"),
+                    DonutProfileMember(formatID: "wav")
                 ]
             )
         ]
