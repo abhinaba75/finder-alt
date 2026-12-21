@@ -12,7 +12,7 @@ enum MainMenuBuilder {
         mainMenu.addItem(makeEditMenu())
         mainMenu.addItem(makeViewMenu())
         mainMenu.addItem(makeGoMenu())
-        mainMenu.addItem(makeWindowMenu())
+        mainMenu.addItem(makeWindowMenu(appDelegate: appDelegate))
         return mainMenu
     }
 
@@ -66,6 +66,42 @@ enum MainMenuBuilder {
 
         menu.addItem(item("Open", #selector(WorkspaceWindowController.openSelection(_:)), key: "o"))
         menu.addItem(item("Quick Look", #selector(WorkspaceWindowController.quickLookSelection(_:)), key: "y"))
+        menu.addItem(item("Convert Selection…", #selector(WorkspaceWindowController.convertSelection(_:)), key: ""))
+        let toolsItem = NSMenuItem(title: "Tools", action: nil, keyEquivalent: "")
+        let toolsMenu = NSMenu(title: "Tools")
+        let mergeOrderItem = item("Edit Merge Order…", #selector(WorkspaceWindowController.editMergeOrder(_:)), key: "")
+        mergeOrderItem.representedObject = EditorToolID.mergeOrder.toggleKey
+        toolsMenu.addItem(mergeOrderItem)
+        toolsMenu.addItem(.separator())
+        let clipVideoItem = item("Clip Video…", #selector(WorkspaceWindowController.clipVideo(_:)), key: "")
+        clipVideoItem.representedObject = EditorToolID.videoClip.toggleKey
+        toolsMenu.addItem(clipVideoItem)
+        let cropVideoItem = item("Crop Video…", #selector(WorkspaceWindowController.cropVideo(_:)), key: "")
+        cropVideoItem.representedObject = EditorToolID.videoCrop.toggleKey
+        toolsMenu.addItem(cropVideoItem)
+        toolsMenu.addItem(.separator())
+        let signPDFItem = item("Sign PDF…", #selector(WorkspaceWindowController.signPDF(_:)), key: "")
+        signPDFItem.representedObject = EditorToolID.pdfSign.toggleKey
+        toolsMenu.addItem(signPDFItem)
+        let pageEditorItem = item("Edit PDF Pages…", #selector(WorkspaceWindowController.editPDFPages(_:)), key: "")
+        pageEditorItem.representedObject = EditorToolID.pdfPages.toggleKey
+        toolsMenu.addItem(pageEditorItem)
+        let nupItem = item("PDF N-up and Print Studio…", #selector(WorkspaceWindowController.pdfNUp(_:)), key: "")
+        nupItem.representedObject = EditorToolID.pdfNup.toggleKey
+        toolsMenu.addItem(nupItem)
+        let finishPDFItem = item("Finish PDF…", #selector(WorkspaceWindowController.finishPDF(_:)), key: "")
+        finishPDFItem.representedObject = EditorToolID.pdfFinishing.toggleKey
+        toolsMenu.addItem(finishPDFItem)
+        toolsMenu.addItem(.separator())
+        let printStudioItem = item("Spreadsheet Print Studio…", #selector(WorkspaceWindowController.openPrintStudio(_:)), key: "")
+        printStudioItem.representedObject = EditorToolID.printStudio.toggleKey
+        toolsMenu.addItem(printStudioItem)
+        toolsMenu.addItem(.separator())
+        let ocrItem = item("Recognize Text…", #selector(WorkspaceWindowController.recognizeText(_:)), key: "")
+        ocrItem.representedObject = EditorToolID.ocr.toggleKey
+        toolsMenu.addItem(ocrItem)
+        toolsItem.submenu = toolsMenu
+        menu.addItem(toolsItem)
         menu.addItem(item("Eject", #selector(WorkspaceWindowController.ejectVolume(_:)), key: "e"))
         menu.addItem(.separator())
 
@@ -167,7 +203,7 @@ enum MainMenuBuilder {
         return goItem
     }
 
-    private static func makeWindowMenu() -> NSMenuItem {
+    private static func makeWindowMenu(appDelegate: AppDelegate) -> NSMenuItem {
         let windowItem = NSMenuItem()
         let menu = NSMenu(title: "Window")
 
@@ -176,10 +212,82 @@ enum MainMenuBuilder {
         menu.addItem(.separator())
         menu.addItem(item("Transfers", #selector(WorkspaceWindowController.showTransfers(_:)), key: ""))
         menu.addItem(.separator())
+
+        let conversions = item("Conversions", #selector(AppDelegate.showConversions(_:)), key: "")
+        conversions.target = appDelegate
+        menu.addItem(conversions)
+        let cancelAll = item("Cancel All Conversions", #selector(AppDelegate.conversionCancelAll(_:)), key: "")
+        cancelAll.target = appDelegate
+        menu.addItem(cancelAll)
+        let clearFinished = item("Clear Finished Conversions", #selector(AppDelegate.conversionClearFinished(_:)), key: "")
+        clearFinished.target = appDelegate
+        menu.addItem(clearFinished)
+        let revealOutput = item("Reveal Last Conversion Output", #selector(AppDelegate.conversionRevealOutput(_:)), key: "")
+        revealOutput.target = appDelegate
+        menu.addItem(revealOutput)
+        let openOutput = item("Open Last Conversion Output", #selector(AppDelegate.conversionOpenOutput(_:)), key: "")
+        openOutput.target = appDelegate
+        menu.addItem(openOutput)
+
+        menu.addItem(.separator())
         menu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), key: ""))
 
         windowItem.submenu = menu
         NSApp.windowsMenu = menu
         return windowItem
+    }
+
+    /// Applies the recorded Convert Selection shortcut to the File menu item.
+    /// When `entry.selectionShortcut` is off the menu item keeps working without
+    /// a key equivalent.
+    static func applyConversionShortcut(defaults: UserDefaults = .standard, menu: NSMenu? = NSApp.mainMenu) {
+        guard let menu,
+              let item = findMenuItem(in: menu, action: #selector(WorkspaceWindowController.convertSelection(_:))) else { return }
+        let settings = ConversionSettingsStore(defaults: defaults)
+        let options = ConversionPreferences(defaults: defaults)
+        if settings.isOn(key: "enabled"), settings.isOn(key: "entry.selectionShortcut") {
+            let shortcut = options.resolvedShortcut
+            item.keyEquivalent = shortcut.keyEquivalent
+            item.keyEquivalentModifierMask = shortcut.modifiers.eventFlags
+        } else {
+            item.keyEquivalent = ""
+            item.keyEquivalentModifierMask = []
+        }
+        applyToolVisibility(settings: settings, menu: menu)
+    }
+
+    /// Hides tool menu entries whose switch is off, matching the 85 Filee
+    /// switches. The item is still validated in the workspace controller so a
+    /// stale menu cannot run a disabled tool.
+    static func applyToolVisibility(settings: ConversionSettingsStore, menu: NSMenu) {
+        for item in allItems(in: menu) {
+            guard let key = item.representedObject as? String, key.hasPrefix("tools.") else { continue }
+            item.isHidden = !settings.isMasterEnabled || !settings.isOn(key: key)
+        }
+    }
+
+    private static func allItems(in menu: NSMenu) -> [NSMenuItem] {
+        menu.items + menu.items.flatMap { $0.submenu.map { allItems(in: $0) } ?? [] }
+    }
+
+    static func findMenuItem(in menu: NSMenu, action: Selector) -> NSMenuItem? {
+        for item in menu.items {
+            if item.action == action { return item }
+            if let submenu = item.submenu, let found = findMenuItem(in: submenu, action: action) {
+                return found
+            }
+        }
+        return nil
+    }
+}
+
+extension ConversionModifierSet {
+    var eventFlags: NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if contains(.option) { flags.insert(.option) }
+        if contains(.control) { flags.insert(.control) }
+        if contains(.shift) { flags.insert(.shift) }
+        if contains(.command) { flags.insert(.command) }
+        return flags
     }
 }

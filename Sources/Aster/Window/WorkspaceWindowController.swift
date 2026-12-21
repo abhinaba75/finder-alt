@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import SwiftUI
 import AsterCore
 
 private extension NSToolbarItem.Identifier {
@@ -9,6 +10,7 @@ private extension NSToolbarItem.Identifier {
     static let asterForward = NSToolbarItem.Identifier("Aster.Forward")
     static let asterViewMode = NSToolbarItem.Identifier("Aster.ViewMode")
     static let asterSort = NSToolbarItem.Identifier("Aster.Sort")
+    static let asterConvert = NSToolbarItem.Identifier("Aster.Convert")
     static let asterNewFolder = NSToolbarItem.Identifier("Aster.NewFolder")
     static let asterSearch = NSToolbarItem.Identifier("Aster.Search")
 }
@@ -39,6 +41,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var searchItem: NSSearchToolbarItem?
     private let pathBar = PathBarView(frame: .zero)
     private var viewOptionsController: ViewOptionsWindowController?
+    private var editorControllers: [EditorPanelController] = []
     private var activePaneCancellables = Set<AnyCancellable>()
     private var cancellables = Set<AnyCancellable>()
     private var chromeScheduled = false
@@ -265,6 +268,40 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         toolbar.allowsUserCustomization = false
         toolbar.autosavesConfiguration = false
         window?.toolbar = toolbar
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(conversionEntrySettingsChanged),
+            name: UserDefaults.didChangeNotification,
+            object: nil
+        )
+        syncConvertToolbarItem()
+    }
+
+    var showsConvertToolbarItem: Bool {
+        context.conversion.isSwitchOn("enabled") && context.conversion.isSwitchOn("entry.menuAndToolbar")
+    }
+
+    @objc private func conversionEntrySettingsChanged() {
+        if Thread.isMainThread {
+            syncConvertToolbarItem()
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.syncConvertToolbarItem() }
+        }
+    }
+
+    /// Adds or removes the Convert toolbar button for `entry.menuAndToolbar`.
+    func syncConvertToolbarItem() {
+        guard let toolbar = window?.toolbar else { return }
+        let exists = toolbar.items.contains { $0.itemIdentifier == .asterConvert }
+        if showsConvertToolbarItem, !exists {
+            let anchor = toolbar.items.firstIndex { $0.itemIdentifier == .asterSort }
+            let raw = (anchor ?? toolbar.items.count - 1) + 1
+            let index = max(0, min(raw, toolbar.items.count))
+            toolbar.insertItem(withItemIdentifier: .asterConvert, at: index)
+        } else if !showsConvertToolbarItem, exists,
+                  let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == .asterConvert }) {
+            toolbar.removeItem(at: index)
+        }
     }
 
     private func bindActivePane() {
@@ -503,6 +540,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             .asterForward,
             .asterViewMode,
             .asterSort,
+            .asterConvert,
             .asterNewFolder,
             .flexibleSpace,
             .asterSearch
@@ -575,6 +613,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             sortItem = item
             return item
 
+        case .asterConvert:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Convert"
+            item.paletteLabel = "Convert"
+            item.toolTip = "Convert Selection"
+            item.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: "Convert")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(convertFromToolbar(_:))
+            return item
+
         case .asterNewFolder:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "New Folder"
@@ -610,7 +659,18 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         if item.itemIdentifier == .asterBack { return activePane.model.canGoBack }
         if item.itemIdentifier == .asterForward { return activePane.model.canGoForward }
+        if item.itemIdentifier == .asterConvert { return canRunConvertEntry() }
         return true
+    }
+
+    private func canRunConvertEntry() -> Bool {
+        let sources = activePane.model.selectedItems.map(\.url)
+        guard !sources.isEmpty else { return false }
+        return activePane.convertEntryKind(for: sources) != .none
+    }
+
+    func auditToolbarHasConvertItem() -> Bool {
+        window?.toolbar?.items.contains { $0.itemIdentifier == .asterConvert } ?? false
     }
 
     // MARK: Tabs and close handling
@@ -620,6 +680,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     func windowWillClose(_ notification: Notification) {
+        editorControllers.removeAll()
         coordinator?.windowControllerWillClose(self)
     }
 
@@ -790,6 +851,87 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     @objc func compressSelection(_ sender: Any?) {
         activePane.compressSelection()
+    }
+
+    @objc func convertSelection(_ sender: Any?) {
+        activePane.performConvertEntry()
+    }
+
+    @objc func convertFromToolbar(_ sender: Any?) {
+        activePane.performConvertEntry()
+    }
+
+    @objc func editMergeOrder(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.mergeOrder.toggleKey) else { return }
+        let urls = activePane.model.selectedItems.map(\.url)
+        guard !urls.isEmpty else { return }
+        let view = MergeOrderEditorView(urls: urls)
+        presentEditor(title: "Merge Order", size: NSSize(width: 640, height: 440), view: AnyView(view))
+    }
+
+    @objc func clipVideo(_ sender: Any?) {
+        openVideoEditor(for: .videoClip)
+    }
+
+    @objc func cropVideo(_ sender: Any?) {
+        openVideoEditor(for: .videoCrop)
+    }
+
+    private func openVideoEditor(for tool: EditorToolID) {
+        guard context.conversion.isSwitchOn(tool.toggleKey) else { return }
+        let urls = activePane.model.selectedItems.map(\.url)
+        guard let url = urls.first else { return }
+        let view = VideoClipCropView(url: url, center: context.conversion, initialTool: tool)
+        presentEditor(title: tool == .videoCrop ? "Crop Video" : "Clip Video", size: NSSize(width: 760, height: 560), view: AnyView(view))
+    }
+
+    @objc func signPDF(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.pdfSign.toggleKey) else { return }
+        guard let url = activePane.model.selectedItems.map(\.url).first else { return }
+        let view = PDFSignView(url: url, center: context.conversion)
+        presentEditor(title: "Sign PDF", size: NSSize(width: 760, height: 600), view: AnyView(view))
+    }
+
+    @objc func editPDFPages(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.pdfPages.toggleKey) else { return }
+        guard let url = activePane.model.selectedItems.map(\.url).first else { return }
+        let view = PDFPageEditorView(url: url, center: context.conversion)
+        presentEditor(title: "PDF Page Editor", size: NSSize(width: 800, height: 640), view: AnyView(view))
+    }
+
+    @objc func pdfNUp(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.pdfNup.toggleKey) else { return }
+        guard let url = activePane.model.selectedItems.map(\.url).first else { return }
+        let view = PDFNUpView(url: url, center: context.conversion)
+        presentEditor(title: "PDF N-up and Print Studio", size: NSSize(width: 800, height: 640), view: AnyView(view))
+    }
+
+    @objc func finishPDF(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.pdfFinishing.toggleKey) else { return }
+        guard let url = activePane.model.selectedItems.map(\.url).first else { return }
+        let view = PDFFinishingView(url: url, center: context.conversion)
+        presentEditor(title: "PDF Finishing", size: NSSize(width: 760, height: 580), view: AnyView(view))
+    }
+
+    @objc func openPrintStudio(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.printStudio.toggleKey) else { return }
+        guard let url = activePane.model.selectedItems.map(\.url).first else { return }
+        let view = SpreadsheetPrintStudioView(url: url, center: context.conversion)
+        presentEditor(title: "Spreadsheet Print Studio", size: NSSize(width: 800, height: 640), view: AnyView(view))
+    }
+
+    @objc func recognizeText(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.ocr.toggleKey) else { return }
+        guard let url = activePane.model.selectedItems.map(\.url).first else { return }
+        let view = OCRToolView(url: url, center: context.conversion)
+        presentEditor(title: "Text Recognition", size: NSSize(width: 800, height: 640), view: AnyView(view))
+    }
+
+    private func presentEditor(title: String, size: NSSize, view: AnyView) {
+        let controller = EditorPanelController(title: title, size: size, view: view)
+        editorControllers.append(controller)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
     }
 
     @objc func moveSelectionToTrash(_ sender: Any?) {
@@ -996,11 +1138,43 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return selectionCount > 0
         case #selector(compressSelection(_:)):
             return selectionCount > 0 && !model.isVirtual
+        case #selector(convertSelection(_:)), #selector(convertFromToolbar(_:)):
+            if menuItem.action == #selector(convertSelection(_:)) {
+                let shortcutOn = context.conversion.isSwitchOn("enabled")
+                    && context.conversion.isSwitchOn("entry.selectionShortcut")
+                if shortcutOn {
+                    let shortcut = context.conversion.options.resolvedShortcut
+                    menuItem.keyEquivalent = shortcut.keyEquivalent
+                    menuItem.keyEquivalentModifierMask = shortcut.modifiers.eventFlags
+                } else {
+                    menuItem.keyEquivalent = ""
+                    menuItem.keyEquivalentModifierMask = []
+                }
+            }
+            return canRunConvertEntry()
         case #selector(moveSelectionToTrash(_:)), #selector(deleteSelectionImmediately(_:)),
              #selector(getInfoSelection(_:)), #selector(revealSelectionInFinder(_:)):
             return selectionCount > 0
         case #selector(newFolder(_:)):
             return !model.isVirtual
+        case #selector(editMergeOrder(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.mergeOrder.toggleKey)
+        case #selector(clipVideo(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.videoClip.toggleKey)
+        case #selector(cropVideo(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.videoCrop.toggleKey)
+        case #selector(signPDF(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.pdfSign.toggleKey)
+        case #selector(editPDFPages(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.pdfPages.toggleKey)
+        case #selector(pdfNUp(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.pdfNup.toggleKey)
+        case #selector(finishPDF(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.pdfFinishing.toggleKey)
+        case #selector(openPrintStudio(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.printStudio.toggleKey)
+        case #selector(recognizeText(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.ocr.toggleKey)
 
         case #selector(ejectVolume(_:)):
             guard let volume = ejectableVolumeForActivePane() else {

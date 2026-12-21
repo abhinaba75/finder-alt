@@ -29,7 +29,10 @@ jobs:
           swift --version
 
       - name: Run core tests
-        run: swift test
+        run: |
+          rm -rf .build
+          swift build --product AsterConvert
+          swift test
 
       - name: Import optional Developer ID certificate
         env:

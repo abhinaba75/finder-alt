@@ -12,6 +12,10 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
     var onRenameKey: (() -> Void)?
     var onQuickLookKey: (() -> Void)?
     var onInteract: (() -> Void)?
+    var conversionModifierMatches: ((NSEvent) -> Bool)?
+    var onConversionMouseDown: ((NSEvent, FileItem, [FileItem]) -> Bool)?
+    var onConversionMouseDragged: ((NSEvent) -> Bool)?
+    var onConversionMouseUp: ((NSEvent) -> Bool)?
     var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
     var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
     var onDropExit: (() -> Void)?
@@ -349,6 +353,28 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
                 self.setSelection([item.id], extending: event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift))
             }
             return self.onContextMenu?(item, event)
+        }
+        tile.onConversionMouseDown = { [weak self] event in
+            guard let self else { return false }
+            guard self.conversionModifierMatches?(event) ?? false else { return false }
+            self.onInteract?()
+            self.window?.makeFirstResponder(self)
+            if !self.selectedIDs.contains(item.id) {
+                self.setSelection([item.id], extending: false)
+            }
+            let selected: [FileItem]
+            if self.selectedIDs.contains(item.id) {
+                selected = self.items.filter { self.selectedIDs.contains($0.id) }
+            } else {
+                selected = [item]
+            }
+            return self.onConversionMouseDown?(event, item, selected) ?? false
+        }
+        tile.onConversionMouseDragged = { [weak self] event in
+            self?.onConversionMouseDragged?(event) ?? false
+        }
+        tile.onConversionMouseUp = { [weak self] event in
+            self?.onConversionMouseUp?(event) ?? false
         }
         cell.configure(with: tile)
         return cell
@@ -690,11 +716,15 @@ final class GalleryTileView: NSView, NSDraggingSource {
     var onDoubleClick: (() -> Void)?
     var onDragItems: (() -> [FileItem])?
     var onMenu: ((NSEvent) -> NSMenu?)?
+    var onConversionMouseDown: ((NSEvent) -> Bool)?
+    var onConversionMouseDragged: ((NSEvent) -> Bool)?
+    var onConversionMouseUp: ((NSEvent) -> Bool)?
 
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private var mouseDownPoint: NSPoint?
     private var dragStarted = false
+    private var conversionArmed = false
 
     init(item: FileItem) {
         self.item = item
@@ -765,11 +795,20 @@ final class GalleryTileView: NSView, NSDraggingSource {
         }
         mouseDownPoint = event.locationInWindow
         dragStarted = false
+        conversionArmed = false
+        if onConversionMouseDown?(event) == true {
+            conversionArmed = true
+            return
+        }
         let extending = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift)
         onSelect?(extending)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if conversionArmed {
+            _ = onConversionMouseDragged?(event)
+            return
+        }
         guard !dragStarted, let start = mouseDownPoint else { return }
         let dx = event.locationInWindow.x - start.x
         let dy = event.locationInWindow.y - start.y
@@ -789,6 +828,15 @@ final class GalleryTileView: NSView, NSDraggingSource {
             return draggingItem
         }
         beginDraggingSession(with: draggingItems, event: event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if conversionArmed {
+            conversionArmed = false
+            _ = onConversionMouseUp?(event)
+            return
+        }
+        super.mouseUp(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

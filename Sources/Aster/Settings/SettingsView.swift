@@ -12,6 +12,8 @@ struct SettingsView: View {
                 .tabItem { Label("General", systemImage: "gearshape") }
             StorageSettingsView(settings: settings, thumbnails: thumbnails)
                 .tabItem { Label("Storage", systemImage: "internaldrive") }
+            FileeSettingsView()
+                .tabItem { Label("Filee", systemImage: "arrow.triangle.2.circlepath") }
         }
         .frame(minWidth: 480, idealWidth: 540, minHeight: 320, idealHeight: 360)
     }

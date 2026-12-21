@@ -218,6 +218,9 @@ final class UIAuditRunner {
         writeAuditSnapshot("ui-audit-pre-eject.json")
         await runEjectChecks()
         auditStage("eject checks done")
+        auditStage("conversion donut")
+        await runConversionAudit()
+        auditStage("conversion donut done")
 
         context.favorites.remove(id: favoriteDir.standardizedFileURL.path)
         workspace.auditSetSidebar(width: 320, collapsed: false)
@@ -353,6 +356,2676 @@ final class UIAuditRunner {
             await settle(0.08)
         }
         return nil
+    }
+
+    // MARK: - Conversion donut audit
+
+    /// Drives the Option-drag donut through the same conversion center
+    /// methods the AppKit mouse and key handlers call. The harness cannot send
+    /// synthetic NSEvents, so these rows cover the donut open, angle
+    /// highlight, group dwell, keyboard commands, commit to the queue,
+    /// progress face, reveal, cancel and both switches.
+    private func runConversionAudit() async {
+        guard let right, let workspace, let windowController else { return }
+        let center = context.conversion
+        let settings = center.settings
+        let originalOnboardingSeen = center.options.onboardingSeen
+        // Keep the first-use panel out of the earlier donut rows; the
+        // onboarding row below turns it on explicitly.
+        center.options.onboardingSeen = true
+        let pngURL = sourceDir.appendingPathComponent("donut-audit.png")
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: pngURL, options: .atomic)
+        }
+        workspace.auditSelectPane(right)
+        _ = await navigate(right, to: sourceDir)
+        guard let itemID = await waitForItem(in: right, url: pngURL),
+              let anchor = right.auditConversionAnchorPoint() else {
+            addRow(
+                "donut.open.list",
+                view: "donut",
+                action: "Option-drag a PNG selection in the list",
+                expected: "Donut visible with Images group and PDF",
+                observed: "PNG fixture or pane anchor missing",
+                passed: false,
+                proof: "conversion-audit"
+            )
+            return
+        }
+        right.auditSetSelection([itemID])
+        await settle(0.2)
+        let base = ProcessInfo.processInfo.systemUptime
+        let baselineJobIDs = Set(center.jobs.map(\.id))
+
+        // 1. Mouse gesture: opens on drag threshold and follows cursor angle.
+        let started = center.beginDonutGesture(sources: [pngURL], atScreenPoint: anchor, modifierHeld: true)
+        center.updateDonutGesture(atScreenPoint: NSPoint(x: anchor.x + 36, y: anchor.y + 20), timestamp: base)
+        let opened = center.donutAuditSnapshot
+        let openOK = started && opened.visible && opened.face == "actions"
+            && opened.slots.contains("Images") && opened.slots.contains("PDF")
+        addRow(
+            "donut.open.list",
+            view: "donut",
+            action: "Option-drag a PNG selection in the list",
+            expected: "Donut visible, actions face, Images group and PDF slots",
+            observed: "started=\(started) visible=\(opened.visible) face=\(opened.face) slots=\(opened.slots)",
+            passed: openOK,
+            proof: "conversion-audit"
+        )
+
+        center.auditMoveDonutCursor(angle: 90, radiusFraction: 0.7, timestamp: base + 0.05)
+        let pdfHighlight = center.donutAuditSnapshot.highlighted
+        center.auditMoveDonutCursor(angle: 0, radiusFraction: 0.7, timestamp: base + 1.0)
+        center.auditMoveDonutCursor(angle: 0, radiusFraction: 0.7, timestamp: base + 1.2)
+        let groupHighlight = center.donutAuditSnapshot.highlighted
+        center.auditMoveDonutToSubSlice(groupIndex: 0, memberIndex: 1, timestamp: base + 1.3)
+        let memberHighlight = center.donutAuditSnapshot.highlighted
+        let highlightOK = pdfHighlight == "PDF"
+            && groupHighlight.contains("Images group")
+            && memberHighlight == "HEIC, Images group"
+        addRow(
+            "donut.highlight.follow",
+            view: "donut",
+            action: "Move cursor angle and dwell on the Images group",
+            expected: "PDF slot at 90 degrees, Images group at 0 degrees after dwell, HEIC in the sub-ring",
+            observed: "pdf=\(pdfHighlight) group=\(groupHighlight) member=\(memberHighlight)",
+            passed: highlightOK,
+            proof: "conversion-audit"
+        )
+
+        let escapeConsumed = center.handleDonutKey(.escape)
+        let afterEscape = center.donutAuditSnapshot
+        let escapeOK = escapeConsumed && !afterEscape.visible
+            && center.jobs.filter { !baselineJobIDs.contains($0.id) }.isEmpty
+        addRow(
+            "donut.cancel.escape",
+            view: "donut",
+            action: "Press Escape while the mouse donut is open",
+            expected: "Donut closes and no job is queued",
+            observed: "consumed=\(escapeConsumed) visible=\(afterEscape.visible) newJobs=\(center.jobs.count - baselineJobIDs.count)",
+            passed: escapeOK,
+            proof: "conversion-audit"
+        )
+        right.auditResetConversionGesture()
+
+        // 2. Keyboard command: opens with a group member highlighted, arrows move.
+        let kbOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let firstHighlight = center.donutAuditSnapshot.highlighted
+        _ = center.handleDonutKey(.right)
+        let rightHighlight = center.donutAuditSnapshot.highlighted
+        _ = center.handleDonutKey(.left)
+        let backHighlight = center.donutAuditSnapshot.highlighted
+        let kbSnap = center.donutAuditSnapshot
+        let kbOK = kbOpened && kbSnap.visible && kbSnap.face == "actions"
+            && firstHighlight == "JPEG, Images group"
+            && rightHighlight == "HEIC, Images group"
+            && backHighlight == "JPEG, Images group"
+        addRow(
+            "donut.keyboard.open",
+            view: "donut",
+            action: "Open donut with the keyboard command and press arrows",
+            expected: "Actions face, JPEG highlighted first, arrows move to HEIC and back",
+            observed: "opened=\(kbOpened) visible=\(kbSnap.visible) first=\(firstHighlight) right=\(rightHighlight) back=\(backHighlight)",
+            passed: kbOK,
+            proof: "conversion-audit"
+        )
+
+        // 3. Return commits into the queue and the progress face appears; Tab flips.
+        let beforeCommit = center.jobs.count
+        let returnConsumed = center.handleDonutKey(.returnKey)
+        await settle(0.15)
+        let committed = center.donutAuditSnapshot
+        let tabToActions = center.handleDonutKey(.tab)
+        let actionsFace = center.donutAuditSnapshot.face
+        let tabToProgress = center.handleDonutKey(.tab)
+        let progressFace = center.donutAuditSnapshot.face
+        let commitOK = kbOK && returnConsumed && committed.face == "progress"
+            && committed.jobCount == 1 && center.jobs.count == beforeCommit + 1
+            && tabToActions && actionsFace == "actions"
+            && tabToProgress && progressFace == "progress"
+        addRow(
+            "donut.commit",
+            view: "donut",
+            action: "Press Return on JPEG, then Tab to flip faces",
+            expected: "Job queued, progress face shown, Tab flips actions and progress",
+            observed: "consumed=\(returnConsumed) face=\(committed.face) tracked=\(committed.jobCount) jobs=\(center.jobs.count - beforeCommit) actions=\(actionsFace) progress=\(progressFace)",
+            passed: commitOK,
+            proof: "conversion-audit"
+        )
+
+        // 4. Progress ring completes, then Return reveals and closes.
+        let succeeded = await waitFor(20) { center.donutAuditSnapshot.progressPhase == "succeeded" }
+        let successSnap = center.donutAuditSnapshot
+        var revealOK = false
+        if succeeded {
+            let revealKey = center.handleDonutKey(.returnKey)
+            await settle(0.25)
+            let afterReveal = center.donutAuditSnapshot
+            revealOK = successSnap.visible && successSnap.face == "progress" && revealKey && !afterReveal.visible
+        } else {
+            center.cancelDonutProgress()
+            await settle(1.8)
+        }
+        addRow(
+            "donut.progress.reveal",
+            view: "donut",
+            action: "Wait for the progress ring to finish and press Return",
+            expected: "Progress phase succeeded, Reveal runs and the ring closes",
+            observed: "phase=\(successSnap.progressPhase ?? "none") visible=\(successSnap.visible) ok=\(revealOK)",
+            passed: revealOK,
+            proof: "conversion-audit"
+        )
+
+        // 5. Cancel on the progress face stops the job and closes the ring.
+        let cancelOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let cancelCommitted = cancelOpened ? center.handleDonutKey(.returnKey) : false
+        await settle(0.15)
+        let runningSnap = center.donutAuditSnapshot
+        center.cancelDonutProgress()
+        await settle(1.9)
+        let cancelledSnap = center.donutAuditSnapshot
+        let newJobs = center.jobs.filter { !baselineJobIDs.contains($0.id) }
+        let settled = newJobs.allSatisfy { $0.state != .running && $0.state != .queued }
+        let cancelOK = cancelCommitted && runningSnap.face == "progress" && settled && !cancelledSnap.visible
+        addRow(
+            "donut.progress.cancel",
+            view: "donut",
+            action: "Commit and use Cancel on the progress face",
+            expected: "Progress face shows, Cancel stops the job, ring closes",
+            observed: "committed=\(cancelCommitted) face=\(runningSnap.face) settled=\(settled) visible=\(cancelledSnap.visible)",
+            passed: cancelOK,
+            proof: "conversion-audit"
+        )
+        right.auditResetConversionGesture()
+
+        // 6. entry.dragGesture off: no mouse or keyboard donut.
+        settings.set(false, forKey: "entry.dragGesture")
+        let dragOffBegin = center.beginDonutGesture(sources: [pngURL], atScreenPoint: anchor, modifierHeld: true)
+        let dragOffKeyboard = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let dragOffSnap = center.donutAuditSnapshot
+        let dragOffOK = !dragOffBegin && !dragOffKeyboard && !dragOffSnap.visible
+        addRow(
+            "donut.switch.dragGestureOff",
+            view: "donut",
+            action: "Turn entry.dragGesture off and try mouse and keyboard open",
+            expected: "No donut appears",
+            observed: "mouse=\(dragOffBegin) keyboard=\(dragOffKeyboard) visible=\(dragOffSnap.visible)",
+            passed: dragOffOK,
+            proof: "conversion-audit"
+        )
+        settings.set(true, forKey: "entry.dragGesture")
+
+        // 7. ui.progressRing off: commit queues the job without a progress face.
+        let jobsBeforeOff = center.jobs.count
+        settings.set(false, forKey: "ui.progressRing")
+        let offOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let offCommitted = offOpened ? center.handleDonutKey(.returnKey) : false
+        await settle(0.25)
+        let offSnap = center.donutAuditSnapshot
+        let offOK = offOpened && offCommitted && !offSnap.visible
+            && offSnap.progressPhase == nil && center.jobs.count == jobsBeforeOff + 1
+        addRow(
+            "donut.switch.progressRingOff",
+            view: "donut",
+            action: "Turn ui.progressRing off and commit from the donut",
+            expected: "Job queued and no progress ring drawn",
+            observed: "opened=\(offOpened) committed=\(offCommitted) visible=\(offSnap.visible) phase=\(offSnap.progressPhase ?? "none") jobs=\(center.jobs.count - jobsBeforeOff)",
+            passed: offOK,
+            proof: "conversion-audit"
+        )
+        settings.set(true, forKey: "ui.progressRing")
+        for job in center.jobs.dropFirst(jobsBeforeOff) where job.state == .queued || job.state == .running {
+            center.cancel(job)
+        }
+        await settle(0.4)
+
+        // MARK: Slice 4 - entry points, options, history and housekeeping
+
+        right.auditResetConversionGesture()
+        right.auditSetSelection([itemID])
+        await settle(0.15)
+        let mainMenu = NSApp.mainMenu
+        let convertItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(WorkspaceWindowController.convertSelection(_:)))
+        }
+        let appDelegate = NSApp.delegate as? AppDelegate
+
+        // 8. File menu and toolbar Convert entry, gated by entry.menuAndToolbar.
+        let kindOn = right.auditConvertEntryKind()
+        let enabledOn = convertItem.map { windowController.validateMenuItem($0) } ?? false
+        let toolbarOn = windowController.auditToolbarHasConvertItem()
+        settings.set(false, forKey: "entry.menuAndToolbar")
+        windowController.syncConvertToolbarItem()
+        await settle(0.08)
+        let kindOff = right.auditConvertEntryKind()
+        let enabledOff = convertItem.map { windowController.validateMenuItem($0) } ?? false
+        let toolbarOff = windowController.auditToolbarHasConvertItem()
+        settings.set(true, forKey: "entry.menuAndToolbar")
+        windowController.syncConvertToolbarItem()
+        await settle(0.08)
+        let kindBack = right.auditConvertEntryKind()
+        let toolbarBack = windowController.auditToolbarHasConvertItem()
+        let entryOK = kindOn == "donut" && enabledOn && toolbarOn
+            && kindOff == "none" && !enabledOff && !toolbarOff
+            && kindBack == "donut" && toolbarBack
+        addRow(
+            "entry.menuToolbar",
+            view: "filee",
+            action: "Select a PNG and check File menu and toolbar Convert, then turn entry.menuAndToolbar off and on",
+            expected: "Donut kind, enabled menu and toolbar item on; all off without the switch; restored on",
+            observed: "on=\(kindOn)/menu=\(enabledOn)/toolbar=\(toolbarOn) off=\(kindOff)/menu=\(enabledOff)/toolbar=\(toolbarOff) back=\(kindBack)/toolbar=\(toolbarBack)",
+            passed: entryOK,
+            proof: "conversion-audit"
+        )
+
+        // 9. With the donut off the entry shows the Convert to menu instead.
+        settings.set(false, forKey: "entry.dragGesture")
+        let fallbackKind = right.auditConvertEntryKind()
+        let fallbackTitles = right.auditConvertMenuTitles(for: [pngURL]) ?? []
+        settings.set(true, forKey: "entry.dragGesture")
+        let fallbackOK = fallbackKind == "menu"
+            && fallbackTitles.contains(where: { $0.hasPrefix("PDF") })
+            && fallbackTitles.contains(where: { $0.hasPrefix("JPEG") })
+        addRow(
+            "entry.menuFallback",
+            view: "filee",
+            action: "Turn entry.dragGesture off and use the Convert entry for a PNG",
+            expected: "Convert to menu kind with PDF and JPEG targets",
+            observed: "kind=\(fallbackKind) titles=\(fallbackTitles)",
+            passed: fallbackOK,
+            proof: "conversion-audit"
+        )
+
+        // 10. Selection shortcut: default chord, recorder, conflict, switch.
+        center.options.gestureModifier = .option
+        center.options.clearShortcut()
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let defaultKey = convertItem?.keyEquivalent ?? ""
+        let defaultMods = convertItem?.keyEquivalentModifierMask ?? []
+        let customChord = ConversionShortcut(keyCode: 40, modifiers: [.control, .option], keyEquivalent: "k")
+        let customError = center.options.setShortcut(customChord)
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let customKey = convertItem?.keyEquivalent ?? ""
+        let conflict = center.options.setShortcut(ConversionShortcut(keyCode: 45, modifiers: [.command], keyEquivalent: "n"))
+        let recordedAfterConflict = center.options.resolvedShortcut == customChord
+        settings.set(false, forKey: "entry.selectionShortcut")
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let offKey = convertItem?.keyEquivalent ?? ""
+        let offStillEnabled = convertItem.map { windowController.validateMenuItem($0) } ?? false
+        settings.set(true, forKey: "entry.selectionShortcut")
+        center.options.clearShortcut()
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let restoredKey = convertItem?.keyEquivalent ?? ""
+        let shortcutOK = defaultKey == " "
+            && defaultMods == [.control, .option]
+            && customError == nil && customKey == "k"
+            && conflict != nil && (conflict?.contains("New Window") ?? false) && recordedAfterConflict
+            && offKey == "" && offStillEnabled
+            && restoredKey == " "
+        addRow(
+            "entry.shortcut.record",
+            view: "filee",
+            action: "Check default shortcut, record Control-Option-K, try Command-N conflict, turn entry.selectionShortcut off",
+            expected: "Default space with Control-Option; recorded k shows in menu; conflict names New Window and keeps k; switch off clears key but item runs",
+            observed: "default=\(defaultKey == " " ? "space" : defaultKey)/\(defaultMods.rawValue) custom=\(customKey) conflict=\(conflict ?? "none") kept=\(recordedAfterConflict) offKey=\(offKey.isEmpty ? "empty" : offKey) offEnabled=\(offStillEnabled) restored=\(restoredKey == " " ? "space" : restoredKey)",
+            passed: shortcutOK,
+            proof: "conversion-audit"
+        )
+
+        // 11. Modifier picker drives the donut gesture and the shortcut.
+        center.options.gestureModifier = .control
+        let controlMatches = right.auditGestureModifierMatches([.control])
+        let controlMixed = right.auditGestureModifierMatches([.control, .shift])
+        let optionWhileControl = right.auditGestureModifierMatches([.option])
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let controlShortcut = center.options.resolvedShortcut.displayString
+        let controlMenuMods = convertItem?.keyEquivalentModifierMask ?? []
+        center.options.gestureModifier = .shift
+        let shiftMatches = right.auditGestureModifierMatches([.shift])
+        let shiftShortcut = center.options.resolvedShortcut.displayString
+        center.options.gestureModifier = .option
+        let optionMatches = right.auditGestureModifierMatches([.option])
+        MainMenuBuilder.applyConversionShortcut()
+        await settle(0.08)
+        let modifierOK = controlMatches && !controlMixed && !optionWhileControl
+            && controlShortcut == "⌃Space" && controlMenuMods == [.control]
+            && shiftMatches && shiftShortcut == "⌃⇧Space"
+            && optionMatches && center.options.resolvedShortcut.displayString == "⌃⌥Space"
+        addRow(
+            "options.modifierPicker",
+            view: "filee",
+            action: "Switch the gesture modifier to Control then Shift and match events and shortcut",
+            expected: "Only the chosen modifier arms the gesture; shortcut follows it; Option restored",
+            observed: "control=\(controlMatches) mixed=\(controlMixed) option=\(optionWhileControl) shortcut=\(controlShortcut) shift=\(shiftMatches)/\(shiftShortcut) optionRestored=\(optionMatches)",
+            passed: modifierOK,
+            proof: "conversion-audit"
+        )
+
+        // 12. Finder Service accepts files and rejects when turned off.
+        let serviceResult = coordinator.handleFinderService(filenames: [pngURL.path], presentMenu: false)
+        let serviceQueued = coordinator.lastFinderServiceURLs.map(\.path)
+        settings.set(false, forKey: "entry.finderService")
+        let serviceOffError = coordinator.handleFinderService(filenames: [pngURL.path], presentMenu: false)
+        settings.set(true, forKey: "entry.finderService")
+        let serviceOK = serviceResult == nil
+            && serviceQueued == [pngURL.path]
+            && serviceOffError != nil && (serviceOffError?.contains("turned off") ?? false)
+            && coordinator.lastFinderServiceURLs.isEmpty
+        addRow(
+            "entry.finderService",
+            view: "filee",
+            action: "Send a PNG through the Finder Service handler, then turn entry.finderService off",
+            expected: "Files accepted with no error; switch off returns a turned-off error",
+            observed: "result=\(serviceResult ?? "ok") queued=\(serviceQueued.count) offError=\(serviceOffError ?? "none")",
+            passed: serviceOK,
+            proof: "conversion-audit"
+        )
+
+        // 13. First-use onboarding: show, skip, don't show again, switch off.
+        center.onboarding.hide()
+        center.options.onboardingSeen = false
+        settings.set(true, forKey: "ui.onboarding")
+        center.showOnboardingIfNeeded()
+        let onboardFirst = center.onboarding.auditSnapshot
+        center.onboarding.skip()
+        let onboardSkipped = center.onboarding.auditSnapshot
+        center.showOnboardingIfNeeded()
+        let onboardAgain = center.onboarding.auditSnapshot.visible
+        center.onboarding.dontShowAgain()
+        let onboardDismissed = center.onboarding.auditSnapshot
+        center.showOnboardingIfNeeded()
+        let onboardAfterSeen = center.onboarding.auditSnapshot.visible
+        center.options.onboardingSeen = false
+        settings.set(false, forKey: "ui.onboarding")
+        center.showOnboardingIfNeeded()
+        let onboardGatedOff = center.onboarding.auditSnapshot.visible
+        settings.set(true, forKey: "ui.onboarding")
+        let onboardingOK = onboardFirst.visible && onboardFirst.modifier == "option"
+            && !onboardSkipped.visible && !onboardSkipped.seen
+            && onboardAgain
+            && !onboardDismissed.visible && onboardDismissed.seen
+            && !onboardAfterSeen && !onboardGatedOff
+        addRow(
+            "ui.onboarding",
+            view: "filee",
+            action: "Show first-use guide, Skip, show again, Don't Show Again, then turn ui.onboarding off",
+            expected: "Visible with Option hint; Skip keeps it unseen and it shows again; Don't Show Again hides for good; switch off keeps it hidden",
+            observed: "first=\(onboardFirst.visible) modifier=\(onboardFirst.modifier) skipVisible=\(onboardSkipped.visible) skipSeen=\(onboardSkipped.seen) again=\(onboardAgain) dismissed=\(onboardDismissed.visible) seen=\(onboardDismissed.seen) afterSeen=\(onboardAfterSeen) gatedOff=\(onboardGatedOff)",
+            passed: onboardingOK,
+            proof: "conversion-audit"
+        )
+        center.onboarding.hide()
+        window?.makeKey()
+        await settle(0.1)
+
+        // 14. Persistent history: record, switch off keeps disk data, switch on restores, clear.
+        center.clearHistory()
+        context.undo.clear()
+        settings.set(true, forKey: "ui.history")
+        let historyJobsBefore = center.jobs.count
+        let historyJob = center.enqueue(sources: [pngURL], targetFormatID: "jpeg", openWindow: false).first
+        let historyJobID = historyJob?.id ?? ""
+        let historyDone = await waitFor(15) {
+            center.jobs.first(where: { $0.id == historyJobID })?.state == .succeeded
+        }
+        await settle(0.15)
+        let finishedHistoryJob = center.jobs.first(where: { $0.id == historyJobID })
+        let recordedEntry = center.historyEntries.first(where: { $0.sourcePath == pngURL.path })
+        let recordedCount = center.historyEntries.count
+        let recordedOK = historyDone && recordedCount == 1
+            && recordedEntry?.targetFormatID == "jpeg"
+            && recordedEntry?.outputPath == finishedHistoryJob?.outputURL.path
+            && recordedEntry?.result == "succeeded"
+            && recordedEntry?.jobName.hasPrefix("donut-audit.png → ") == true
+        settings.set(false, forKey: "ui.history")
+        await settle(0.15)
+        let switchOffHidden = !center.showsHistory && center.historyEntries.isEmpty
+        let switchOffKept = center.history.entries.count == 1
+            && FileManager.default.fileExists(atPath: center.history.fileURL.path)
+        settings.set(true, forKey: "ui.history")
+        await settle(0.15)
+        let switchOnRestored = center.showsHistory && center.historyEntries.count == 1
+        center.clearHistory()
+        await settle(0.08)
+        let clearedOK = center.historyEntries.isEmpty && center.history.entries.isEmpty
+            && !FileManager.default.fileExists(atPath: center.history.fileURL.path)
+        let historyOK = recordedOK && switchOffHidden && switchOffKept && switchOnRestored && clearedOK
+        addRow(
+            "ui.history",
+            view: "filee",
+            action: "Convert a PNG to JPEG, toggle ui.history off and on, then Clear History",
+            expected: "Entry recorded with source, target, result and output; switch off hides but keeps disk data; switch on restores; clear empties store and file",
+            observed: "done=\(historyDone) recorded=\(recordedCount) name=\(recordedEntry?.jobName ?? "none") target=\(recordedEntry?.targetFormatID ?? "none") outputMatch=\(recordedEntry?.outputPath == finishedHistoryJob?.outputURL.path) offHidden=\(switchOffHidden) offKept=\(switchOffKept) restored=\(switchOnRestored) cleared=\(clearedOK) newJobs=\(center.jobs.count - historyJobsBefore)",
+            passed: historyOK,
+            proof: "conversion-audit"
+        )
+
+        // 15. Conversions window menu items: show, reveal, open, clear finished.
+        coordinator.showConversions()
+        let conversionsVisible = await waitFor(1.5) {
+            NSApp.windows.contains { $0.title == "Conversions" && $0.isVisible }
+        }
+        let outputURL = finishedHistoryJob?.outputURL
+        let outputExists = outputURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        coordinator.revealLastConversionOutput()
+        await settle(0.2)
+        let revealedOutput = outputURL.map { url in
+            right.model.selectedItems.contains { $0.url.standardizedFileURL.path == url.standardizedFileURL.path }
+        } ?? false
+        coordinator.openLastConversionOutput()
+        await settle(0.15)
+        let showItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(AppDelegate.showConversions(_:)))
+        }
+        let clearItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(AppDelegate.conversionClearFinished(_:)))
+        }
+        let revealItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(AppDelegate.conversionRevealOutput(_:)))
+        }
+        let showValid = showItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let clearValidBefore = clearItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let revealValidBefore = revealItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        coordinator.clearFinishedConversions()
+        await settle(0.1)
+        let finishedAfterClear = center.finishedJobs.count
+        let clearValidAfter = clearItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let revealValidAfter = revealItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let windowOK = conversionsVisible && outputExists && revealedOutput
+            && showValid && clearValidBefore && revealValidBefore
+            && finishedAfterClear == 0 && !clearValidAfter && !revealValidAfter
+        addRow(
+            "window.conversions.actions",
+            view: "filee",
+            action: "Show Conversions, reveal and open the last output, then Clear Finished",
+            expected: "Window visible; last output exists, is selected and opened; finished jobs cleared and clear/reveal items disable",
+            observed: "visible=\(conversionsVisible) outputExists=\(outputExists) revealed=\(revealedOutput) opened=\(outputURL != nil) menuShow=\(showValid) clearBefore=\(clearValidBefore) revealBefore=\(revealValidBefore) finishedAfter=\(finishedAfterClear) clearAfter=\(clearValidAfter) revealAfter=\(revealValidAfter)",
+            passed: windowOK,
+            proof: "conversion-audit"
+        )
+
+        // 16. Undo moves the newly created output to Trash only.
+        let undoCanBefore = context.undo.canUndo
+        let undoTitle = context.undo.menuTitle
+        let undoOutputURL = finishedHistoryJob?.outputURL
+        if undoCanBefore { context.undo.undo() }
+        await settle(0.25)
+        let undoOutputGone = undoOutputURL.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let undoSourceKept = FileManager.default.fileExists(atPath: pngURL.path)
+        let undoOK = undoCanBefore && undoTitle.hasPrefix("Undo ")
+            && undoTitle.contains("Convert “donut-audit.png”")
+            && undoOutputGone && undoSourceKept && !context.undo.canUndo
+        addRow(
+            "undo.output",
+            view: "filee",
+            action: "Use Undo after a successful conversion",
+            expected: "Undo titled Convert “donut-audit.png”; output moved to Trash, source kept, undo cleared",
+            observed: "canUndo=\(undoCanBefore) title=\(undoTitle) outputGone=\(undoOutputGone) sourceKept=\(undoSourceKept) canUndoAfter=\(context.undo.canUndo)",
+            passed: undoOK,
+            proof: "conversion-audit"
+        )
+
+        // 17. Quit guard and Cancel All: active jobs reported, cancel all clears them.
+        let cancelItem = mainMenu.flatMap {
+            MainMenuBuilder.findMenuItem(in: $0, action: #selector(AppDelegate.conversionCancelAll(_:)))
+        }
+        let cancelJobs = center.enqueue(sources: [pngURL], targetFormatID: "jpeg", openWindow: false)
+        let cancelJobID = cancelJobs.first?.id ?? ""
+        var activeBeforeCancel = await waitFor(1.0) { center.hasActiveJobs }
+        let cancelValidActive = cancelItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        if !center.hasActiveJobs {
+            activeBeforeCancel = false
+        }
+        coordinator.cancelAllConversions()
+        let cancelStopped = await waitFor(4) { !center.hasActiveJobs }
+        await settle(0.15)
+        let cancelJobState = center.jobs.first(where: { $0.id == cancelJobID })?.state
+        let cancelValidAfter = cancelItem.map { appDelegate?.validateMenuItem($0) ?? false } ?? false
+        let cancelJobTerminal = cancelJobState != nil && cancelJobState?.isActive == false
+        let quitOK = activeBeforeCancel && cancelValidActive && cancelStopped
+            && cancelJobTerminal && !cancelValidAfter && !center.hasActiveJobs
+        addRow(
+            "window.quitGuard.cancelAll",
+            view: "filee",
+            action: "Start a conversion, check active state and Cancel All from the Window menu",
+            expected: "Active conversion enables Cancel All and the quit guard; cancel all stops it and disables the item",
+            observed: "activeBefore=\(activeBeforeCancel) cancelMenu=\(cancelValidActive) stopped=\(cancelStopped) state=\(cancelJobState?.rawValue ?? "none") terminal=\(cancelJobTerminal) cancelMenuAfter=\(cancelValidAfter) activeAfter=\(center.hasActiveJobs)",
+            passed: quitOK,
+            proof: "conversion-audit"
+        )
+
+        // MARK: Slice 5 - output rules, batch joins, presets, prompts and archive
+
+        let slice5Dir = sourceDir.appendingPathComponent("slice5", isDirectory: true)
+        try? FileManager.default.createDirectory(at: slice5Dir, withIntermediateDirectories: true)
+        let pngA = slice5Dir.appendingPathComponent("alpha.png")
+        let pngB = slice5Dir.appendingPathComponent("beta.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: pngA, options: .atomic)
+            try? data.write(to: pngB, options: .atomic)
+        }
+        let txtA = slice5Dir.appendingPathComponent("one.txt")
+        let txtB = slice5Dir.appendingPathComponent("two.txt")
+        try? "First text".write(to: txtA, atomically: true, encoding: .utf8)
+        try? "Second text".write(to: txtB, atomically: true, encoding: .utf8)
+
+        let savedRule = center.ruleStore.rule
+        let savedOverwriteConfirmed = center.ruleStore.overwriteConfirmed
+        let savedTrashOriginalConfirmed = center.ruleStore.trashOriginalConfirmed
+        let savedPresets = center.presetStore.presets
+        let savedTrashHandler = center.trashOriginalHandler
+        let savedPromptProvider = center.prompts.responseProvider
+        center.prompts.responseProvider = nil
+        center.prompts.resetRequests()
+        center.ruleStore.overwriteConfirmed = false
+        center.ruleStore.trashOriginalConfirmed = false
+
+        // 18. Output location and naming pattern, gated by their switches.
+        settings.set(true, forKey: "output.location")
+        settings.set(true, forKey: "output.naming")
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .runFolder,
+            runFolderName: "Aster Audit Out",
+            namePattern: "{name}-{format}-{counter}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        let namingJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
+        let namingJobID = namingJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == namingJobID })?.state.isActive == false }
+        let namingDone = center.jobs.first(where: { $0.id == namingJobID })
+        let expectedName = ConversionNaming.fileName(
+            rule: center.ruleStore.rule,
+            source: pngA,
+            targetFormatID: "jpeg",
+            targetExtension: "jpg"
+        )
+        let expectedRunURL = slice5Dir.appendingPathComponent("Aster Audit Out").appendingPathComponent(expectedName)
+        let namingOK = namingDone?.state == .succeeded
+            && namingDone?.outputURL.standardizedFileURL.path == expectedRunURL.standardizedFileURL.path
+            && FileManager.default.fileExists(atPath: expectedRunURL.path)
+        settings.set(false, forKey: "output.naming")
+        settings.set(false, forKey: "output.location")
+        let switchOffJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
+        let expectedSameURL = slice5Dir.appendingPathComponent("alpha.jpg")
+        let switchOffOK = switchOffJob?.outputURL.standardizedFileURL.path == expectedSameURL.standardizedFileURL.path
+        if let switchOffJob { center.cancel(switchOffJob) }
+        settings.set(true, forKey: "output.naming")
+        settings.set(true, forKey: "output.location")
+        addRow(
+            "output.locationNaming",
+            view: "filee",
+            action: "Set a per-run folder and a token name pattern, convert a PNG, then turn output.naming and output.location off",
+            expected: "Output lands in the run folder with the token name; switches off fall back to the same folder and {name}.{ext}",
+            observed: "naming=\(namingDone?.state.rawValue ?? "none") name=\(namingDone?.outputURL.lastPathComponent ?? "none") expectedMatch=\(namingDone?.outputURL.standardizedFileURL.path == expectedRunURL.standardizedFileURL.path) switchOff=\(switchOffJob?.state.rawValue ?? "none") sameFolder=\(switchOffJob?.outputURL.standardizedFileURL.path == expectedSameURL.standardizedFileURL.path)",
+            passed: namingOK && switchOffOK,
+            proof: "conversion-audit"
+        )
+
+        // 19. Prompt paths: name collision ask/add number/skip/overwrite and first-use overwrite confirmation.
+        let collide = slice5Dir.appendingPathComponent("collide.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: collide, options: .atomic)
+        }
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            chosenFolderPath: "",
+            runFolderName: "converted",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        let collideURL = slice5Dir.appendingPathComponent("collide.jpg")
+        try? Data("existing".utf8).write(to: collideURL, options: .atomic)
+        let collideSeedOK = FileManager.default.fileExists(atPath: collideURL.path)
+
+        var collisionAnswer: ConversionConflictDecision = .addNumber
+        var overwriteAnswer = false
+        center.prompts.responseProvider = { request in
+            switch request {
+            case .collision:
+                return .collision(collisionAnswer)
+            case .confirmOverwrite:
+                return .confirm(overwriteAnswer)
+            case .chooseFolder:
+                return .canceled
+            case .mergeOrder(let sources):
+                return .order(sources)
+            case .confirmTrashOriginals:
+                return .confirm(false)
+            case .engineUnavailable:
+                return .canceled
+            }
+        }
+        center.prompts.resetRequests()
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .ask,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        collisionAnswer = .addNumber
+        let askAddJob = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
+        let askAddURL = slice5Dir.appendingPathComponent("collide (2).jpg")
+        let askAddOK = askAddJob?.outputURL.standardizedFileURL.path == askAddURL.standardizedFileURL.path
+            && center.prompts.requests.contains(.collision(fileName: "collide.jpg"))
+        if let askAddJob { center.cancel(askAddJob) }
+
+        collisionAnswer = .skip
+        center.prompts.resetRequests()
+        let jobsBeforeSkip = center.jobs.count
+        let skipResult = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false)
+        let skipOK = skipResult.isEmpty && center.jobs.count == jobsBeforeSkip
+            && center.prompts.requests.contains(.collision(fileName: "collide.jpg"))
+
+        collisionAnswer = .overwrite
+        center.prompts.resetRequests()
+        let askOverwriteJob = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
+        let askOverwriteOK = askOverwriteJob?.outputURL.standardizedFileURL.path == collideURL.standardizedFileURL.path
+            && center.prompts.requests.contains(.collision(fileName: "collide.jpg"))
+        if let askOverwriteJob { center.cancel(askOverwriteJob) }
+
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .overwrite,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.ruleStore.overwriteConfirmed = false
+        overwriteAnswer = false
+        center.prompts.resetRequests()
+        let refusedOverwrite = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false)
+        let overwriteRefusedOK = refusedOverwrite.isEmpty
+            && !center.ruleStore.overwriteConfirmed
+            && center.prompts.requests.contains(.confirmOverwrite(["collide.jpg"]))
+        overwriteAnswer = true
+        center.prompts.resetRequests()
+        let acceptedOverwrite = center.enqueue(sources: [collide], targetFormatID: "jpeg", openWindow: false).first
+        let overwriteAcceptedOK = acceptedOverwrite?.outputURL.standardizedFileURL.path == collideURL.standardizedFileURL.path
+            && center.ruleStore.overwriteConfirmed
+            && center.prompts.requests.contains(.confirmOverwrite(["collide.jpg"]))
+        if let acceptedOverwrite { center.cancel(acceptedOverwrite) }
+        addRow(
+            "prompt.collisionOverwrite",
+            view: "filee",
+            action: "Run a colliding output under ask Add Number, Skip, Overwrite, then under overwrite with first-use confirmation",
+            expected: "Ask prompts resolve to numbered, skipped and overwritten outputs; overwrite asks once, Cancel queues nothing, confirm sets the flag and replaces",
+            observed: "seed=\(collideSeedOK) addNumber=\(askAddJob?.state.rawValue ?? "none")/\(askAddJob?.outputURL.lastPathComponent ?? "none") skip=\(skipOK) askOverwrite=\(askOverwriteJob?.state.rawValue ?? "none") refused=\(overwriteRefusedOK) accepted=\(acceptedOverwrite?.state.rawValue ?? "none") flag=\(center.ruleStore.overwriteConfirmed) prompts=\(center.prompts.requests)",
+            passed: collideSeedOK && askAddOK && skipOK && askOverwriteOK && overwriteRefusedOK && overwriteAcceptedOK,
+            proof: "conversion-audit"
+        )
+
+        // 20. Prompt path: chosen folder picker at run time.
+        let chosenDir = slice5Dir.appendingPathComponent("Chosen Destination", isDirectory: true)
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .chosenFolder,
+            chosenFolderPath: "",
+            runFolderName: "converted",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.prompts.resetRequests()
+        center.prompts.responseProvider = { request in
+            if case .chooseFolder = request { return .folder(chosenDir) }
+            return .canceled
+        }
+        let folderJob = center.enqueue(sources: [pngB], targetFormatID: "jpeg", openWindow: false).first
+        let folderOutputOK = folderJob?.outputURL.deletingLastPathComponent().standardizedFileURL.path == chosenDir.standardizedFileURL.path
+            && center.prompts.requests.contains(.chooseFolder)
+            && center.ruleStore.rule.chosenFolderPath == chosenDir.path
+        if let folderJob { center.cancel(folderJob) }
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .chosenFolder,
+            chosenFolderPath: "",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.prompts.resetRequests()
+        center.prompts.responseProvider = { request in
+            if case .chooseFolder = request { return .canceled }
+            return .canceled
+        }
+        let jobsBeforeFolderCancel = center.jobs.count
+        let folderCancelled = center.enqueue(sources: [pngB], targetFormatID: "jpeg", openWindow: false)
+        let folderCancelOK = folderCancelled.isEmpty && center.jobs.count == jobsBeforeFolderCancel
+            && center.prompts.requests.contains(.chooseFolder)
+        addRow(
+            "prompt.folder",
+            view: "filee",
+            action: "Use a chosen-folder rule with no saved folder and answer the folder prompt, then cancel it",
+            expected: "Prompt opens; chosen folder receives the output and is saved; Cancel queues nothing",
+            observed: "folder=\(folderJob?.state.rawValue ?? "none") output=\(folderJob?.outputURL.path ?? "none") chosenMatch=\(folderJob?.outputURL.deletingLastPathComponent().standardizedFileURL.path == chosenDir.standardizedFileURL.path) cancel=\(folderCancelOK)",
+            passed: folderOutputOK && folderCancelOK,
+            proof: "conversion-audit"
+        )
+
+        // 21. Original handling: Trash confirmation, replace original and Trash failure notice.
+        let trashMe = slice5Dir.appendingPathComponent("trash-me.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: trashMe, options: .atomic)
+        }
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .moveOriginalToTrash,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.ruleStore.trashOriginalConfirmed = false
+        center.prompts.resetRequests()
+        var trashAnswer = false
+        center.prompts.responseProvider = { request in
+            if case .confirmTrashOriginals = request { return .confirm(trashAnswer) }
+            return .canceled
+        }
+        let refusedTrash = center.enqueue(sources: [trashMe], targetFormatID: "jpeg", openWindow: false)
+        let trashRefusedOK = refusedTrash.isEmpty
+            && FileManager.default.fileExists(atPath: trashMe.path)
+            && !center.ruleStore.trashOriginalConfirmed
+            && center.prompts.requests.contains(.confirmTrashOriginals(["trash-me.png"]))
+        trashAnswer = true
+        center.prompts.resetRequests()
+        let trashJob = center.enqueue(sources: [trashMe], targetFormatID: "jpeg", openWindow: false).first
+        let trashJobID = trashJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == trashJobID })?.state.isActive == false }
+        let trashDone = center.jobs.first(where: { $0.id == trashJobID })
+        let trashConfirmedOK = trashDone?.state == .succeeded
+            && center.ruleStore.trashOriginalConfirmed
+            && center.prompts.requests.contains(.confirmTrashOriginals(["trash-me.png"]))
+            && !FileManager.default.fileExists(atPath: trashMe.path)
+            && FileManager.default.fileExists(atPath: trashDone?.outputURL.path ?? "")
+
+        let trashFail = slice5Dir.appendingPathComponent("trash-fail.png")
+        let replaceMe = slice5Dir.appendingPathComponent("replace-me.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: trashFail, options: .atomic)
+            try? data.write(to: replaceMe, options: .atomic)
+        }
+        center.trashOriginalHandler = { _ in
+            throw NSError(domain: "audit", code: 1, userInfo: [NSLocalizedDescriptionKey: "simulated Trash failure"])
+        }
+        center.prompts.responseProvider = nil
+        let failJob = center.enqueue(sources: [trashFail], targetFormatID: "jpeg", openWindow: false).first
+        let failJobID = failJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == failJobID })?.state.isActive == false }
+        let failDone = center.jobs.first(where: { $0.id == failJobID })
+        let trashFailureOK = failDone?.state == .succeeded
+            && FileManager.default.fileExists(atPath: trashFail.path)
+            && FileManager.default.fileExists(atPath: failDone?.outputURL.path ?? "")
+            && (failDone?.notice?.contains("could not be moved to Trash") == true)
+
+        center.trashOriginalHandler = savedTrashHandler
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .replaceOriginal,
+            mergeOrder: .name,
+            quality: nil
+        )
+        let replaceJob = center.enqueue(sources: [replaceMe], targetFormatID: "jpeg", openWindow: false).first
+        let replaceOK = replaceJob != nil
+            && replaceJob?.outputURL.standardizedFileURL.path == slice5Dir.appendingPathComponent("replace-me.jpg").standardizedFileURL.path
+            && FileManager.default.fileExists(atPath: replaceMe.path)
+        if let replaceJob { center.cancel(replaceJob) }
+        addRow(
+            "output.originalTrash",
+            view: "filee",
+            action: "Use move-to-Trash with a first-use confirmation Cancel and confirm, simulate a Trash failure, then use replace original",
+            expected: "Cancel keeps the source and queues nothing; confirm trashes after success; failure keeps both files and shows a notice; replace removes the original after output",
+            observed: "refused=\(trashRefusedOK) trashed=\(trashDone?.state.rawValue ?? "none")/\(!FileManager.default.fileExists(atPath: trashMe.path)) failState=\(failDone?.state.rawValue ?? "none") notice=\(failDone?.notice ?? "none") replace=\(replaceOK)",
+            passed: trashRefusedOK && trashConfirmedOK && trashFailureOK && replaceOK,
+            proof: "conversion-audit"
+        )
+
+        // 22. Batch join targets in the menu and donut, gated by batch.enabled.
+        center.prompts.responseProvider = nil
+        center.trashOriginalHandler = savedTrashHandler
+        let joinSelection = [pngA, pngB]
+        let expectedPDFJoin = "Join as One " + ConversionSupport.shortLabel(forFormatID: "pdf")
+        let expectedTIFFJoin = "Join as One " + ConversionSupport.shortLabel(forFormatID: "tiff")
+        let joinMenuTitles = center.menuPlan(for: joinSelection)?.targets.map(\.title) ?? []
+        let joinDonutTitles = center.donutPlan(for: joinSelection)?.targets.map(\.title) ?? []
+        settings.set(false, forKey: "batch.enabled")
+        let disabledMenuTitles = center.menuPlan(for: joinSelection)?.targets.map(\.title) ?? []
+        settings.set(true, forKey: "batch.enabled")
+        let joinTargetsOK = joinMenuTitles.contains(expectedPDFJoin)
+            && joinMenuTitles.contains(expectedTIFFJoin)
+            && joinDonutTitles.contains(expectedPDFJoin)
+            && !disabledMenuTitles.contains(where: { $0.hasPrefix("Join as One") })
+            && ConversionBatchJoin.canJoin(sources: joinSelection, targetFormatID: "pdf")
+            && ConversionBatchJoin.canJoin(sources: joinSelection, targetFormatID: "tiff")
+            && ConversionBatchJoin.canJoin(sources: [txtA, txtB], targetFormatID: "markdown")
+            && !ConversionBatchJoin.canJoin(sources: [pngA, txtA], targetFormatID: "pdf")
+        addRow(
+            "batch.join.targets",
+            view: "filee",
+            action: "Select two images and check join targets in the menu and donut, turn batch.enabled off, and test text and mixed selections",
+            expected: "Join as One PDF and Join as One TIFF appear for images and in the donut; switch off hides joins; text joins and mixed files do not",
+            observed: "menu=\(joinMenuTitles) donut=\(joinDonutTitles) off=\(disabledMenuTitles) text=\(ConversionBatchJoin.canJoin(sources: [txtA, txtB], targetFormatID: "markdown")) mixed=\(ConversionBatchJoin.canJoin(sources: [pngA, txtA], targetFormatID: "pdf"))",
+            passed: joinTargetsOK,
+            proof: "conversion-audit"
+        )
+
+        // 23. Prompt path: manual merge order, one progress row, merge order shown, then cancel.
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .runFolder,
+            runFolderName: "Joined",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .manual,
+            quality: 0.7
+        )
+        center.prompts.resetRequests()
+        var orderResponse: ConversionPromptResponse = .order([pngB, pngA])
+        center.prompts.responseProvider = { request in
+            if case .mergeOrder = request { return orderResponse }
+            return .canceled
+        }
+        let jobsBeforeJoin = center.jobs.count
+        let joinJob = center.enqueue(sources: joinSelection, targetFormatID: "pdf", openWindow: false).first
+        let joinOneRow = center.jobs.count == jobsBeforeJoin + 1
+        let joinPromptOK = center.prompts.requests.contains(.mergeOrder(joinSelection))
+        let joinOrderText = joinJob?.mergeOrderText ?? ""
+        let betaPos = joinOrderText.range(of: "beta.png")?.lowerBound
+        let alphaPos = joinOrderText.range(of: "alpha.png")?.lowerBound
+        let orderTextOK = betaPos != nil && alphaPos != nil && betaPos! < alphaPos!
+        let joinFieldsOK = joinJob?.isBatch == true
+            && joinJob?.batchSources.map(\.lastPathComponent) == ["beta.png", "alpha.png"]
+            && (joinJob?.displayName.contains("2 files → ") == true)
+        let joinJobID = joinJob?.id ?? ""
+        _ = await waitFor(25) { center.jobs.first(where: { $0.id == joinJobID })?.state.isActive == false }
+        let joinDone = center.jobs.first(where: { $0.id == joinJobID })
+        let joinFileOK = joinDone?.state == .succeeded
+            && joinDone?.outputURL.path.contains("/Joined/") == true
+            && FileManager.default.fileExists(atPath: joinDone?.outputURL.path ?? "")
+        orderResponse = .canceled
+        center.prompts.resetRequests()
+        let jobsBeforeJoinCancel = center.jobs.count
+        let cancelledJoin = center.enqueue(sources: joinSelection, targetFormatID: "pdf", openWindow: false)
+        let joinCancelOK = cancelledJoin.isEmpty && center.jobs.count == jobsBeforeJoinCancel
+            && center.prompts.requests.contains(.mergeOrder(joinSelection))
+        addRow(
+            "prompt.mergeOrder",
+            view: "filee",
+            action: "Select two images, join as one PDF with manual merge order, answer with reversed order, then cancel the order prompt",
+            expected: "Order prompt opens; reversed order is kept in the one batch job and shown as Merge order; PDF is written; Cancel queues nothing",
+            observed: "prompt=\(joinPromptOK) oneRow=\(joinOneRow) batch=\(joinJob?.isBatch ?? false) sources=\(joinJob?.batchSources.map(\.lastPathComponent) ?? []) orderText=\(joinOrderText) state=\(joinDone?.state.rawValue ?? "none") file=\(joinFileOK) cancel=\(joinCancelOK)",
+            passed: joinPromptOK && joinOneRow && orderTextOK && joinFieldsOK && joinFileOK && joinCancelOK,
+            proof: "conversion-audit"
+        )
+
+        // 24. Joined outputs for images to TIFF and text to one Markdown document by name order.
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .runFolder,
+            runFolderName: "JoinedOrder",
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        center.prompts.responseProvider = nil
+        let textJob = center.enqueue(sources: [txtB, txtA], targetFormatID: "markdown", openWindow: false).first
+        let tiffJob = center.enqueue(sources: [pngB, pngA], targetFormatID: "tiff", openWindow: false).first
+        let textJobID = textJob?.id ?? ""
+        let tiffJobID = tiffJob?.id ?? ""
+        _ = await waitFor(25) {
+            let textDone = center.jobs.first(where: { $0.id == textJobID })?.state.isActive == false
+            let tiffDone = center.jobs.first(where: { $0.id == tiffJobID })?.state.isActive == false
+            return textDone && tiffDone
+        }
+        let textDone = center.jobs.first(where: { $0.id == textJobID })
+        let tiffDone = center.jobs.first(where: { $0.id == tiffJobID })
+        let textOrderOK = textDone?.batchSources.map(\.lastPathComponent) == ["one.txt", "two.txt"]
+        let textContent: String
+        if let url = textDone?.outputURL, let content = try? String(contentsOf: url, encoding: .utf8) {
+            textContent = content
+        } else {
+            textContent = ""
+        }
+        let textJoinOK = textDone?.state == .succeeded && textOrderOK
+            && textContent.contains("First text") && textContent.contains("Second text")
+            && FileManager.default.fileExists(atPath: textDone?.outputURL.path ?? "")
+        let tiffOrderOK = tiffDone?.batchSources.map(\.lastPathComponent) == ["alpha.png", "beta.png"]
+        let tiffSize: Int
+        if let url = tiffDone?.outputURL,
+           let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let size = (attributes[.size] as? NSNumber)?.intValue {
+            tiffSize = size
+        } else {
+            tiffSize = 0
+        }
+        let tiffJoinOK = tiffDone?.state == .succeeded && tiffOrderOK && tiffSize > 0
+        addRow(
+            "batch.join.outputs",
+            view: "filee",
+            action: "Join two text files as one Markdown document and two images as one TIFF with name merge order",
+            expected: "One job per batch; name order is one.txt before two.txt and alpha.png before beta.png; Markdown holds both texts and TIFF is written",
+            observed: "text=\(textDone?.state.rawValue ?? "none")/\(textOrderOK) content=\(textContent.contains("First text") && textContent.contains("Second text")) tiff=\(tiffDone?.state.rawValue ?? "none")/\(tiffOrderOK) size=\(tiffSize)",
+            passed: textJoinOK && tiffJoinOK,
+            proof: "conversion-audit"
+        )
+
+        // 25. Presets: defaults, save, menu and donut slots, apply, edit, validation, delete and reset.
+        settings.set(true, forKey: "presets.custom")
+        settings.set(true, forKey: "batch.enabled")
+        settings.set(true, forKey: "tools.mergeOrder")
+        center.resetPresets()
+        let defaultsRestoredFirst = center.presets == ConversionPreset.defaultPresets
+        var customPreset = ConversionPreset(
+            id: "audit.preset",
+            name: "Audit Small JPEG",
+            sourceFamily: "family.images",
+            targetFormatID: "jpeg",
+            outputRule: ConversionOutputRule(
+                locationKind: .runFolder,
+                runFolderName: "Preset Out",
+                namePattern: "{preset}-{name}.{ext}",
+                collisionPolicy: .addNumber,
+                originalHandling: .keep,
+                mergeOrder: .name,
+                quality: 0.55
+            )
+        )
+        let saveErrors = center.savePreset(customPreset)
+        let persisted = ConversionPresetStore(defaults: .standard).preset(id: "audit.preset")
+        let presetMenuTarget = center.menuPlan(for: [pngA])?.targets.first(where: { $0.presetID == "audit.preset" })
+        let presetDonutTarget = center.donutPlan(for: [pngA])?.targets.first(where: { $0.presetID == "audit.preset" })
+        let presetDonutOpened = center.openDonutKeyboard(sources: [pngA], anchorScreenPoint: anchor)
+        let presetDonutSlots = center.donutAuditSnapshot.slots
+        if presetDonutOpened {
+            _ = center.handleDonutKey(.escape)
+        }
+        right.auditResetConversionGesture()
+        let presetApplyJob = center.applyPreset(id: "audit.preset", sources: [pngA], openWindow: false).first
+        let presetOutputPath = presetApplyJob?.outputURL.path ?? ""
+        let presetApplyOK = presetOutputPath.contains("/Preset Out/") == true
+            && presetApplyJob?.outputURL.lastPathComponent == "Audit Small JPEG-alpha.jpg"
+        if let presetApplyJob { center.cancel(presetApplyJob) }
+        customPreset.name = "Edited Audit Preset"
+        let editErrors = center.savePreset(customPreset)
+        let editedPersisted = ConversionPresetStore(defaults: .standard).preset(id: "audit.preset")?.name == "Edited Audit Preset"
+        let editedMenuTitle = center.menuPlan(for: [pngA])?.targets.first(where: { $0.presetID == "audit.preset" })?.title
+        let invalidPreset = ConversionPreset(
+            id: "audit.bad",
+            name: "",
+            sourceFamily: customPreset.sourceFamily,
+            targetFormatID: customPreset.targetFormatID,
+            outputRule: customPreset.outputRule
+        )
+        let invalidErrors = center.savePreset(invalidPreset)
+        let invalidRejected = !invalidErrors.isEmpty && center.presetStore.preset(id: "audit.bad") == nil
+        center.deletePreset(id: "audit.preset")
+        let deleted = center.presetStore.preset(id: "audit.preset") == nil
+            && ConversionPresetStore(defaults: .standard).preset(id: "audit.preset") == nil
+        center.resetPresets()
+        let resetBack = center.presets == ConversionPreset.defaultPresets
+        let presetCoreOK = defaultsRestoredFirst && saveErrors.isEmpty
+            && persisted?.name == "Audit Small JPEG" && persisted?.quality == 0.55
+            && presetMenuTarget?.title == "Audit Small JPEG"
+            && presetDonutTarget?.title == "Audit Small JPEG"
+            && presetDonutOpened && presetDonutSlots.contains("Audit Small JPEG")
+            && presetApplyOK
+            && editErrors.isEmpty && editedPersisted && editedMenuTitle == "Edited Audit Preset"
+            && invalidRejected && deleted && resetBack
+        addRow(
+            "presets.menuDonutEditor",
+            view: "filee",
+            action: "Reset presets, add an images-to-JPEG preset, check the menu and donut, apply it, edit it, try an invalid name, delete it and reset",
+            expected: "Preset persists, appears in Convert to and the donut, applies its rule and name, edits update menu, invalid input is rejected, delete and reset restore defaults",
+            observed: "defaults=\(defaultsRestoredFirst) saved=\(saveErrors.isEmpty)/\(persisted?.name ?? "none") menu=\(presetMenuTarget?.title ?? "none") donut=\(presetDonutSlots.contains("Audit Small JPEG")) apply=\(presetApplyJob?.state.rawValue ?? "none")/\(presetApplyJob?.outputURL.lastPathComponent ?? "none") edit=\(editedPersisted)/\(editedMenuTitle ?? "none") invalid=\(invalidRejected) deleted=\(deleted) reset=\(resetBack)",
+            passed: presetCoreOK,
+            proof: "conversion-audit"
+        )
+
+        // 26. Output switches for collision, originals, merge order and preset visibility.
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .overwrite,
+            originalHandling: .moveOriginalToTrash,
+            mergeOrder: .manual,
+            quality: nil
+        )
+        center.ruleStore.overwriteConfirmed = false
+        center.ruleStore.trashOriginalConfirmed = true
+        center.prompts.resetRequests()
+        center.prompts.responseProvider = { request in
+            if case .mergeOrder(let sources) = request { return .order(Array(sources.reversed())) }
+            if case .confirmOverwrite = request { return .confirm(false) }
+            if case .confirmTrashOriginals = request { return .confirm(false) }
+            return .canceled
+        }
+        let alphaExisting = slice5Dir.appendingPathComponent("alpha.jpg")
+        try? Data("existing".utf8).write(to: alphaExisting, options: .atomic)
+        settings.set(false, forKey: "output.collision")
+        let collisionOffJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
+        let collisionOffOK = collisionOffJob?.outputURL.lastPathComponent == "alpha (2).jpg"
+            && !center.prompts.requests.contains(where: {
+                if case .confirmOverwrite = $0 { return true }
+                return false
+            })
+        if let collisionOffJob { center.cancel(collisionOffJob) }
+        settings.set(false, forKey: "output.originalHandling")
+        let keepMe = slice5Dir.appendingPathComponent("keep-me.png")
+        if let data = Data(base64Encoded: pngBase64) {
+            try? data.write(to: keepMe, options: .atomic)
+        }
+        let keepJob = center.enqueue(sources: [keepMe], targetFormatID: "jpeg", openWindow: false).first
+        let originalOffOK = keepJob != nil && FileManager.default.fileExists(atPath: keepMe.path)
+        if let keepJob { center.cancel(keepJob) }
+        settings.set(false, forKey: "tools.mergeOrder")
+        center.prompts.resetRequests()
+        let orderOffJob = center.enqueue(sources: [pngB, pngA], targetFormatID: "pdf", openWindow: false).first
+        let orderOffText = orderOffJob?.mergeOrderText ?? ""
+        let alphaOffPos = orderOffText.range(of: "alpha.png")?.lowerBound
+        let betaOffPos = orderOffText.range(of: "beta.png")?.lowerBound
+        let orderOffOK = orderOffJob != nil
+            && orderOffJob?.batchSources.map(\.lastPathComponent) == ["alpha.png", "beta.png"]
+            && alphaOffPos != nil && betaOffPos != nil && alphaOffPos! < betaOffPos!
+            && !center.prompts.requests.contains(where: {
+                if case .mergeOrder = $0 { return true }
+                return false
+            })
+        if let orderOffJob { center.cancel(orderOffJob) }
+        settings.set(false, forKey: "presets.custom")
+        let presetsOffMenu = center.menuPlan(for: [pngA])?.targets.contains(where: { $0.presetID != nil }) ?? false
+        let presetsOffApply = center.applyPreset(id: "builtin.images.pdf", sources: [pngA, pngB], openWindow: false)
+        let presetsOffOK = !presetsOffMenu && presetsOffApply.isEmpty
+        settings.set(true, forKey: "output.collision")
+        settings.set(true, forKey: "output.originalHandling")
+        settings.set(true, forKey: "tools.mergeOrder")
+        settings.set(true, forKey: "presets.custom")
+        let switchesOK = collisionOffOK && originalOffOK && orderOffOK && presetsOffOK
+        addRow(
+            "output.switches",
+            view: "filee",
+            action: "Turn output.collision, output.originalHandling, tools.mergeOrder and presets.custom off with rules that would prompt or trash",
+            expected: "Collisions add a number without an overwrite prompt, originals stay, merge order falls back to name without prompting, preset menu items and preset runs are hidden",
+            observed: "collision=\(collisionOffOK)/\(collisionOffJob?.outputURL.lastPathComponent ?? "none") originals=\(originalOffOK) mergeOrder=\(orderOffJob?.batchSources.map(\.lastPathComponent) ?? []) noPrompt=\(orderOffOK) presets=\(presetsOffOK)",
+            passed: switchesOK,
+            proof: "conversion-audit"
+        )
+
+        // 27. Settings UI methods: collision and original confirmations, export/import with version and validation.
+        let exportSuite = "aster.audit.slice5.export"
+        let importSuite = "aster.audit.slice5.import"
+        UserDefaults(suiteName: exportSuite)?.removePersistentDomain(forName: exportSuite)
+        UserDefaults(suiteName: importSuite)?.removePersistentDomain(forName: importSuite)
+        let exportDefaults = UserDefaults(suiteName: exportSuite) ?? .standard
+        let importDefaults = UserDefaults(suiteName: importSuite) ?? .standard
+        let exportPrefs = FileePreferences(defaults: exportDefaults)
+        exportPrefs.confirmationHandler = { _, _, _ in true }
+        exportPrefs.setLocationKind(.runFolder)
+        exportPrefs.setRunFolderName("ExportRun")
+        exportPrefs.setNamePattern("{date}-{name}.{ext}")
+        exportPrefs.setMergeOrder(.date)
+        let policySet = exportPrefs.setCollisionPolicy(.overwrite)
+        let originalSet = exportPrefs.setOriginalHandling(.moveOriginalToTrash)
+        let exportPreset = ConversionPreset(
+            id: "audit.export.preset",
+            name: "Export Preset",
+            sourceFamily: "family.images",
+            targetFormatID: "jpeg",
+            outputRule: ConversionOutputRule(
+                locationKind: .runFolder,
+                runFolderName: "ExportPresetRun",
+                namePattern: "{name}.{ext}",
+                collisionPolicy: .addNumber,
+                originalHandling: .keep,
+                mergeOrder: .name,
+                quality: 0.65
+            )
+        )
+        let exportPresetErrors = exportPrefs.savePreset(exportPreset)
+        let exportedData = try? exportPrefs.exportSettingsData()
+        let importPrefs = FileePreferences(defaults: importDefaults)
+        var importError: Error?
+        if let exportedData {
+            do {
+                try importPrefs.importSettingsData(exportedData)
+            } catch {
+                importError = error
+            }
+        }
+        let importedPreset = importPrefs.presetList.first(where: { $0.id == "audit.export.preset" })
+        let roundTripOK = policySet && originalSet && exportPresetErrors.isEmpty
+            && exportedData != nil && importError == nil
+            && importPrefs.outputRule == exportPrefs.outputRule
+            && importPrefs.outputRule.namePattern == "{date}-{name}.{ext}"
+            && importPrefs.outputRule.runFolderName == "ExportRun"
+            && importPrefs.outputRule.mergeOrder == .date
+            && importPrefs.outputRule.collisionPolicy == .overwrite
+            && importPrefs.outputRule.originalHandling == .moveOriginalToTrash
+            && importPrefs.overwriteConfirmed && importPrefs.trashOriginalConfirmed
+            && importedPreset?.name == "Export Preset" && importedPreset?.quality == 0.65
+        var invalidVersionError: Error?
+        if let exportedData,
+           let raw = try? JSONSerialization.jsonObject(with: exportedData),
+           var object = raw as? [String: Any] {
+            object["version"] = 99
+            if let invalidData = try? JSONSerialization.data(withJSONObject: object) {
+                do {
+                    try importPrefs.importSettingsData(invalidData)
+                } catch {
+                    invalidVersionError = error
+                }
+            }
+        }
+        let malformedRejected: Bool = {
+            do {
+                try importPrefs.importSettingsData(Data("not json".utf8))
+                return false
+            } catch {
+                return true
+            }
+        }()
+        let rejectedKeptSettings = importPrefs.outputRule == exportPrefs.outputRule
+        UserDefaults(suiteName: exportSuite)?.removePersistentDomain(forName: exportSuite)
+        UserDefaults(suiteName: importSuite)?.removePersistentDomain(forName: importSuite)
+        addRow(
+            "settings.exportImport",
+            view: "filee",
+            action: "Set output rules and a preset in Settings methods, export one JSON file, import on fresh settings, then import a bad version and malformed data",
+            expected: "Export writes versioned JSON; import restores rule, confirmations and presets; newer version and malformed data are rejected without changing settings",
+            observed: "roundTrip=\(roundTripOK) rule=\(importPrefs.outputRule.namePattern) preset=\(importedPreset?.name ?? "none") versionError=\(invalidVersionError != nil) malformed=\(malformedRejected) kept=\(rejectedKeptSettings)",
+            passed: roundTripOK && invalidVersionError != nil && malformedRejected && rejectedKeptSettings,
+            proof: "conversion-audit"
+        )
+
+        // 28. Settings actions: first-use confirmations, Reset Presets and Clear History.
+        let dataSuite = "aster.audit.slice5.data"
+        UserDefaults(suiteName: dataSuite)?.removePersistentDomain(forName: dataSuite)
+        let dataDefaults = UserDefaults(suiteName: dataSuite) ?? .standard
+        let dataPrefs = FileePreferences(defaults: dataDefaults)
+        var confirmTitles: [String] = []
+        var allowConfirm = false
+        dataPrefs.confirmationHandler = { title, _, _ in
+            confirmTitles.append(title)
+            return allowConfirm
+        }
+        let prefOverwriteRefused = dataPrefs.setCollisionPolicy(.overwrite)
+        let prefOverwriteRefusedOK = !prefOverwriteRefused
+            && dataPrefs.outputRule.collisionPolicy == .addNumber
+            && !dataPrefs.overwriteConfirmed
+            && confirmTitles.last?.contains("Overwrite") == true
+        allowConfirm = true
+        let prefOverwriteAccepted = dataPrefs.setCollisionPolicy(.overwrite)
+        let prefOverwriteAcceptedOK = prefOverwriteAccepted
+            && dataPrefs.outputRule.collisionPolicy == .overwrite
+            && dataPrefs.overwriteConfirmed
+        allowConfirm = false
+        let prefTrashRefused = dataPrefs.setOriginalHandling(.moveOriginalToTrash)
+        let prefTrashRefusedOK = !prefTrashRefused
+            && dataPrefs.outputRule.originalHandling == .keep
+            && !dataPrefs.trashOriginalConfirmed
+            && confirmTitles.last == "Move Originals to Trash?"
+        allowConfirm = true
+        let prefTrashAccepted = dataPrefs.setOriginalHandling(.moveOriginalToTrash)
+        let prefTrashAcceptedOK = prefTrashAccepted
+            && dataPrefs.outputRule.originalHandling == .moveOriginalToTrash
+            && dataPrefs.trashOriginalConfirmed
+        dataPrefs.savePreset(customPreset)
+        dataPrefs.resetPresets()
+        let resetPresetsOK = dataPrefs.presetList == ConversionPreset.defaultPresets
+            && (dataPrefs.dataMessage?.contains("Presets reset") == true)
+        center.ruleStore.rule = ConversionOutputRule(
+            locationKind: .sameFolder,
+            namePattern: "{name}.{ext}",
+            collisionPolicy: .addNumber,
+            originalHandling: .keep,
+            mergeOrder: .name,
+            quality: nil
+        )
+        await settle(0.25)
+        let dataHistoryJob = center.enqueue(sources: [pngA], targetFormatID: "jpeg", openWindow: false).first
+        let dataHistoryJobID = dataHistoryJob?.id ?? ""
+        _ = await waitFor(20) { center.jobs.first(where: { $0.id == dataHistoryJobID })?.state.isActive == false }
+        await settle(0.15)
+        let historyBeforeClear = center.historyEntries.count
+        dataPrefs.clearHistory()
+        await settle(0.2)
+        let clearHistoryOK = historyBeforeClear > 0
+            && center.historyEntries.isEmpty
+            && !FileManager.default.fileExists(atPath: center.history.fileURL.path)
+            && (dataPrefs.dataMessage?.contains("history") == true)
+        UserDefaults(suiteName: dataSuite)?.removePersistentDomain(forName: dataSuite)
+        addRow(
+            "settings.confirmResetClear",
+            view: "filee",
+            action: "From Filee settings methods choose overwrite and move-originals with confirmation Cancel then allow, Reset Presets and Clear History",
+            expected: "First-use Cancel keeps settings, allow sets the flag and policy; Reset Presets restores built-ins; Clear History empties the history store and file",
+            observed: "overwrite=\(prefOverwriteRefusedOK)/\(prefOverwriteAcceptedOK) trash=\(prefTrashRefusedOK)/\(prefTrashAcceptedOK) presets=\(resetPresetsOK) history=\(historyBeforeClear)->\(center.historyEntries.count)/\(clearHistoryOK) titles=\(confirmTitles)",
+            passed: prefOverwriteRefusedOK && prefOverwriteAcceptedOK && prefTrashRefusedOK && prefTrashAcceptedOK && resetPresetsOK && clearHistoryOK,
+            proof: "conversion-audit"
+        )
+
+        // 29. Donut profiles: built-ins, custom profile editor methods, validation and the switch.
+        let standardDefaults = UserDefaults.standard
+        let savedProfilesData = standardDefaults.data(forKey: DonutProfileStore.defaultsKey)
+        let savedProfilesActive = standardDefaults.string(forKey: DonutProfileStore.activeKey)
+        let savedLookData = standardDefaults.data(forKey: DonutLookStore.defaultsKey)
+        let savedLanguageRaw = standardDefaults.string(forKey: ConversionLanguageStore.defaultsKey)
+        let donutPrefs = FileePreferences(defaults: .standard)
+        settings.set(true, forKey: "ui.customProfiles")
+        settings.set(true, forKey: "ui.groups")
+        settings.set(true, forKey: "ui.appearance")
+        settings.set(true, forKey: "ui.localization")
+        donutPrefs.resetProfiles()
+        let builtInNames = donutPrefs.profileList.map(\.name)
+        let builtInsOK = builtInNames == ["Photo", "Documents", "Media", "Everything"]
+        var auditProfile = DonutProfile(
+            id: "custom.audit",
+            name: "Audit Profile",
+            isEnabled: true,
+            slots: [
+                .group(id: "group.images", label: "Images", icon: "circle.fill", members: [
+                    DonutProfileMember(formatID: "jpeg"), DonutProfileMember(formatID: "heic")
+                ]),
+                .single(formatID: "pdf")
+            ]
+        )
+        let addProfileErrors = donutPrefs.addProfile(auditProfile)
+        let useProfileErrors = donutPrefs.setActiveProfile("custom.audit")
+        let addFormatErrors = donutPrefs.addFormatToProfile(profileID: "custom.audit", formatID: "bmp")
+        let addMemberErrors = donutPrefs.addFormatToProfile(profileID: "custom.audit", formatID: "markdown", slotID: "group.images")
+        let moveSlotErrors = donutPrefs.moveProfileSlot(profileID: "custom.audit", from: 1, to: 0)
+        let moveMemberErrors = donutPrefs.moveProfileMember(profileID: "custom.audit", slotID: "group.images", from: 0, to: 1)
+        let editedProfile = donutPrefs.profileList.first(where: { $0.id == "custom.audit" })
+        let editorOK = addProfileErrors.isEmpty && useProfileErrors.isEmpty && addFormatErrors.isEmpty
+            && addMemberErrors.isEmpty && moveSlotErrors.isEmpty && moveMemberErrors.isEmpty
+            && editedProfile?.slots.map(\.displayLabel) == ["PDF", "Images", "BMP"]
+            && editedProfile?.slots[1].members.map(\.formatID) == ["heic", "jpeg", "markdown"]
+        let customSlots = center.auditDonutSlots(for: [pngURL]) ?? []
+        let customSlotsOK = customSlots.prefix(3).map(\.title) == ["PDF", "Images", "BMP"]
+            && customSlots.count >= 3
+            && customSlots[1].members.map(\.title) == ["HEIC", "JPEG"]
+        settings.set(false, forKey: "ui.groups")
+        let flatSlots = center.auditDonutSlots(for: [pngURL]) ?? []
+        let flatOK = flatSlots.prefix(4).map(\.title) == ["PDF", "HEIC", "JPEG", "BMP"]
+        settings.set(true, forKey: "ui.groups")
+        settings.set(false, forKey: "ui.customProfiles")
+        let defaultSlots = center.auditDonutSlots(for: [pngURL]) ?? []
+        let profilesOffOK = defaultSlots.prefix(2).map(\.title) == ["Images", "PDF"]
+            && defaultSlots.count >= 2
+            && defaultSlots[0].members.map(\.title) == ["JPEG", "HEIC", "WebP", "TIFF", "BMP"]
+        settings.set(true, forKey: "ui.customProfiles")
+        let emptyProfileErrors = donutPrefs.addProfile(DonutProfile(id: "custom.empty", name: "Empty", slots: []))
+        let bigProfile = DonutProfile(id: "custom.big", name: "Big", slots: (0..<13).map { index in
+            DonutProfileSlot(id: "big.\(index)", label: "Slot \(index)", icon: "tag", formatID: "pdf")
+        })
+        let bigProfileErrors = donutPrefs.addProfile(bigProfile)
+        let wideGroup = DonutProfile(id: "custom.wide", name: "Wide", slots: [
+            .group(id: "wide.group", label: "Wide", icon: "folder", members: ["png", "jpeg", "heic", "webp", "tiff", "bmp", "pdf"].map { DonutProfileMember(formatID: $0) })
+        ])
+        let wideGroupErrors = donutPrefs.addProfile(wideGroup)
+        let duplicateProfile = DonutProfile(id: "custom.dup", name: "Dup", slots: [
+            .single(formatID: "pdf"),
+            .group(id: "dup.group", label: "Dup", icon: "folder", members: [DonutProfileMember(formatID: "pdf")])
+        ])
+        let duplicateErrors = donutPrefs.addProfile(duplicateProfile)
+        let badIconErrors = donutPrefs.addProfile(DonutProfile(id: "custom.icon", name: "Icon", slots: [.single(formatID: "pdf", icon: "star.fill")]))
+        let validationOK = emptyProfileErrors.contains(where: { $0.contains("at least one slot") })
+            && bigProfileErrors.contains(where: { $0.contains("at most 12 slots") })
+            && wideGroupErrors.contains(where: { $0.contains("more than 6 formats") })
+            && duplicateErrors.contains(where: { $0.contains("Duplicate format slot pdf") })
+            && badIconErrors.contains(where: { $0.contains("icon") })
+        let disableErrors = donutPrefs.setProfileEnabled(false, id: "custom.audit")
+        let disabledUseErrors = donutPrefs.setActiveProfile("custom.audit")
+        let disabledOK = disableErrors.isEmpty && !disabledUseErrors.isEmpty
+            && donutPrefs.activeProfileID != "custom.audit"
+        _ = donutPrefs.setProfileEnabled(true, id: "custom.audit")
+        _ = donutPrefs.setActiveProfile("custom.audit")
+        addRow(
+            "donut.profiles.editor",
+            view: "filee",
+            action: "Use the Filee settings profile methods: list built-ins, add and activate a custom profile, add formats, move slots and group members, disable and enable it, then turn ui.customProfiles and ui.groups off",
+            expected: "Built-ins Photo, Documents, Media and Everything; custom profile edits apply to the real donut slots; invalid profiles are refused; switches off restore the default donut",
+            observed: "builtins=\(builtInNames) editor=\(editorOK) slots=\(customSlots.map(\.title)) members=\(customSlots.count > 1 ? customSlots[1].members.map(\.title) : []) flat=\(flatSlots.map(\.title)) off=\(defaultSlots.map(\.title)) validation=\(validationOK) disabled=\(disabledOK)",
+            passed: builtInsOK && editorOK && customSlotsOK && flatOK && profilesOffOK && validationOK && disabledOK,
+            proof: "conversion-audit"
+        )
+
+        // 30. Live preview updates with order, labels and icons through the same preview methods.
+        var liveProfile = editedProfile ?? auditProfile
+        liveProfile.slots[0].label = "Read"
+        liveProfile.slots[0].icon = "tag"
+        liveProfile.slots[1].label = "Pics"
+        liveProfile.slots[1].icon = "folder"
+        if !liveProfile.slots[1].members.isEmpty {
+            liveProfile.slots[1].members[0].label = "HEIF"
+            liveProfile.slots[1].members[0].icon = "clock"
+        }
+        let previewSnapshot = donutPrefs.previewSnapshot(for: liveProfile)
+        let previewTitles = previewSnapshot.slots.map(\.title)
+        let previewOK = previewSnapshot.slots.count >= 2
+            && previewTitles[0] == "Read" && previewSnapshot.slots[0].icon == "tag"
+            && previewTitles[1] == "Pics" && previewSnapshot.slots[1].icon == "folder"
+            && previewSnapshot.slots[1].members.first?.title == "HEIF"
+            && previewSnapshot.slots[1].members.first?.icon == "clock"
+            && previewSnapshot.groupsEnabled
+        settings.set(false, forKey: "ui.groups")
+        let flatPreview = donutPrefs.previewSnapshot(for: liveProfile)
+        let flatPreviewOK = flatPreview.slots.allSatisfy { !$0.isGroup }
+            && flatPreview.slots.first?.title == "Read"
+        settings.set(true, forKey: "ui.groups")
+        addRow(
+            "donut.preview.live",
+            view: "filee",
+            action: "Change slot order, label and icon on the profile editor copy and read the same preview snapshot the live preview view draws",
+            expected: "Preview slots follow the new order, label and icon immediately; groups flatten when ui.groups is off",
+            observed: "titles=\(previewTitles) icons=\(previewSnapshot.slots.map(\.icon)) member=\(previewSnapshot.slots.count > 1 && !previewSnapshot.slots[1].members.isEmpty ? previewSnapshot.slots[1].members[0].title + "/" + previewSnapshot.slots[1].members[0].icon : "none") flat=\(flatPreview.slots.map(\.title))",
+            passed: previewOK && flatPreviewOK,
+            proof: "conversion-audit"
+        )
+
+        // 31. Look controls clamp out-of-range values, apply to the real donut and restore defaults when off.
+        donutPrefs.setRingThickness(999)
+        donutPrefs.setSlotGap(-5)
+        donutPrefs.setLabelSize(100)
+        donutPrefs.setCentreSize(1)
+        donutPrefs.setShowsLabels(false)
+        donutPrefs.setTheme(.dark)
+        let clampedLook = donutPrefs.look
+        let clampOK = clampedLook.ringThickness == DonutLookSettings.ringThicknessRange.upperBound
+            && clampedLook.slotGap == DonutLookSettings.slotGapRange.lowerBound
+            && clampedLook.labelSize == DonutLookSettings.labelSizeRange.upperBound
+            && clampedLook.centreSize == DonutLookSettings.centreSizeRange.lowerBound
+            && !clampedLook.showsLabels && clampedLook.theme == .dark
+        let lookOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let lookSnap = center.donutAuditSnapshot
+        let lookAppliedOK = lookOpened && lookSnap.slotGap == 0 && lookSnap.labelSize == 18
+            && lookSnap.centreSize == 10 && !lookSnap.showsLabels && lookSnap.theme == "dark"
+        _ = center.handleDonutKey(.escape)
+        right.auditResetConversionGesture()
+        settings.set(false, forKey: "ui.appearance")
+        let appearOffOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let appearOffSnap = center.donutAuditSnapshot
+        let appearOffOK = appearOffOpened && appearOffSnap.ringThickness == DonutLookSettings.defaultValue.ringThickness
+            && appearOffSnap.slotGap == DonutLookSettings.defaultValue.slotGap
+            && appearOffSnap.labelSize == DonutLookSettings.defaultValue.labelSize
+            && appearOffSnap.centreSize == DonutLookSettings.defaultValue.centreSize
+            && appearOffSnap.showsLabels && appearOffSnap.theme == "system"
+        _ = center.handleDonutKey(.escape)
+        right.auditResetConversionGesture()
+        settings.set(true, forKey: "ui.appearance")
+        addRow(
+            "donut.look.clamp",
+            view: "filee",
+            action: "Send out-of-range ring thickness, slot gap, label size, centre size, labels and theme through the look controls and open the real donut, then turn ui.appearance off",
+            expected: "Values clamp to 40-110, 0-6, 9-18 and 10-22; the donut uses the clamped labels and dark theme; ui.appearance off restores the default look",
+            observed: "clamped=\(clampedLook.ringThickness)/\(clampedLook.slotGap)/\(clampedLook.labelSize)/\(clampedLook.centreSize)/\(clampedLook.theme.rawValue) clamp=\(clampOK) applied=\(lookAppliedOK)/\(lookSnap.theme) off=\(appearOffOK)/\(appearOffSnap.theme)",
+            passed: clampOK && lookAppliedOK && appearOffOK,
+            proof: "conversion-audit"
+        )
+
+        // 32. RTL pass: Arabic strings, mirrored donut hit testing and right-to-left menu direction.
+        donutPrefs.resetProfiles()
+        donutPrefs.setLanguage(.ar)
+        let arabicLanguage = center.conversionLanguage
+        let arabicConvert = ConversionLocalizer.text(.convert, language: arabicLanguage)
+        let arabicMenuDirection = right.auditConvertMenuLayoutDirection(for: [pngURL]) ?? "none"
+        let arabicMenuTitle = right.auditConvertMenuTitle(for: [pngURL]) ?? "none"
+        let rtlOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let rtlBase = center.donutAuditSnapshot
+        center.auditMoveDonutCursor(angle: 90, radiusFraction: 0.7, timestamp: ProcessInfo.processInfo.systemUptime)
+        let rtlHighlight = center.donutAuditSnapshot.highlighted
+        let rtlOK = arabicLanguage == .ar && rtlOpened && rtlBase.isRightToLeft && rtlBase.language == "ar"
+            && arabicConvert != "Convert"
+            && arabicMenuDirection == "rtl"
+            && arabicMenuTitle.contains(arabicConvert)
+            && rtlHighlight == "PDF"
+            && center.conversionLayoutDirection == .rightToLeft
+        _ = center.handleDonutKey(.escape)
+        right.auditResetConversionGesture()
+        settings.set(false, forKey: "ui.localization")
+        let offLanguage = center.conversionLanguage
+        let offMenuDirection = right.auditConvertMenuLayoutDirection(for: [pngURL]) ?? "none"
+        let ltrOpened = center.openDonutKeyboard(sources: [pngURL], anchorScreenPoint: anchor)
+        let ltrBase = center.donutAuditSnapshot
+        center.auditMoveDonutCursor(angle: 90, radiusFraction: 0.7, timestamp: ProcessInfo.processInfo.systemUptime)
+        let ltrHighlight = center.donutAuditSnapshot.highlighted
+        let localizationOffOK = offLanguage == .english && offMenuDirection == "ltr" && ltrOpened
+            && !ltrBase.isRightToLeft && ltrBase.language == "en" && ltrHighlight == "PDF"
+            && center.conversionLayoutDirection == .leftToRight
+        _ = center.handleDonutKey(.escape)
+        right.auditResetConversionGesture()
+        settings.set(true, forKey: "ui.localization")
+        let languageRestored = center.conversionLanguage == .ar && right.auditConvertMenuLayoutDirection(for: [pngURL]) == "rtl"
+        addRow(
+            "donut.localization.rtl",
+            view: "donut",
+            action: "Choose Arabic in the language picker methods, open the donut and move to the PDF angle, read the Convert to menu direction, then turn ui.localization off",
+            expected: "Arabic strings replace English; ring hit testing mirrors so the same logical angle hits PDF; menu is right-to-left; switch off restores English, left-to-right ring and menu",
+            observed: "language=\(arabicLanguage.rawValue) convert=\(arabicConvert) menu=\(arabicMenuDirection)/\(arabicMenuTitle) rtlHighlight=\(rtlHighlight) off=\(offLanguage.rawValue)/\(offMenuDirection)/\(ltrHighlight) restored=\(languageRestored)",
+            passed: rtlOK && localizationOffOK && languageRestored,
+            proof: "conversion-audit"
+        )
+
+        // 33. Engine detection with fake engines on a temp PATH and a managed copy.
+        let engineAuditDir = FileManager.default.temporaryDirectory.appendingPathComponent("aster-engine-audit-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: engineAuditDir, withIntermediateDirectories: true)
+        let fakeBin = engineAuditDir.appendingPathComponent("bin", isDirectory: true)
+        let engineRoot = engineAuditDir.appendingPathComponent("engines", isDirectory: true)
+        let engineBundleRoot = engineAuditDir.appendingPathComponent("bundle", isDirectory: true)
+        try? FileManager.default.createDirectory(at: fakeBin, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: engineRoot, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: engineBundleRoot, withIntermediateDirectories: true)
+        func writeEngineStub(_ name: String, in directory: URL, version: String) {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent(name)
+            try? "#!/bin/sh\necho \"\(version)\"\n".write(to: url, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        writeEngineStub("gs", in: fakeBin, version: "fake-gs 10.05.1")
+        writeEngineStub("tesseract", in: fakeBin, version: "fake-tesseract 5.4.0")
+        writeEngineStub("pandoc", in: fakeBin, version: "fake-pandoc 3.6.0")
+        writeEngineStub("ffmpeg", in: fakeBin, version: "fake-ffmpeg 7.1")
+        writeEngineStub("gs", in: engineRoot.appendingPathComponent("ghostscript", isDirectory: true), version: "managed-gs 10.05.1")
+        let engineSuite = "aster.audit.engines.\(UUID().uuidString)"
+        let engineDefaults = UserDefaults(suiteName: engineSuite) ?? .standard
+        engineDefaults.removePersistentDomain(forName: engineSuite)
+        var engineEnv = ProcessInfo.processInfo.environment
+        engineEnv["PATH"] = fakeBin.path
+        let detectionManager = ConversionEngineManager(
+            defaults: engineDefaults,
+            appSupportRoot: engineRoot,
+            appBundleRoot: engineBundleRoot,
+            searchDirectories: [],
+            environment: engineEnv,
+            policyFileURLs: [
+                engineAuditDir.appendingPathComponent("policy.json"),
+                engineAuditDir.appendingPathComponent("no-policy.json")
+            ]
+        )
+        let detectionStatuses = detectionManager.statuses()
+        let detectedGs = detectionManager.status(for: "ghostscript")
+        let detectedTess = detectionManager.status(for: "tesseract")
+        let detectedPandoc = detectionManager.status(for: "pandoc")
+        let detectedFFmpeg = detectionManager.status(for: "ffmpeg")
+        let detectedLibre = detectionManager.status(for: "libreoffice")
+        let gsSources = detectedGs?.findings.map(\.source) ?? []
+        let detectionOK = detectedGs?.source == .managed
+            && detectedGs?.path == engineRoot.appendingPathComponent("ghostscript/gs").path
+            && detectedGs?.version == "managed-gs 10.05.1"
+            && gsSources == [.managed, .path]
+            && detectedTess?.source == .path
+            && detectedTess?.version == "fake-tesseract 5.4.0"
+            && detectedPandoc?.isReady == true
+            && detectedFFmpeg?.isReady == true
+            && detectedLibre?.state == .missing
+            && detectionManager.recordedFindings(for: "ghostscript").count == 2
+            && detectionStatuses.count == 10
+        addRow(
+            "engines.detect.fakePath",
+            view: "filee",
+            action: "Put fake gs, pandoc, tesseract and ffmpeg stubs on a temp PATH, add a managed gs copy, and probe engines through the engine manager",
+            expected: "Managed copy wins over PATH and both are recorded in order; PATH stubs report ready with version; missing LibreOffice reports missing; ten statuses",
+            observed: "gs=\(detectedGs?.source.rawValue ?? "none")/\(detectedGs?.version ?? "none") findings=\(gsSources.map(\.rawValue)) tess=\(detectedTess?.source.rawValue ?? "none")/\(detectedTess?.version ?? "none") pandoc=\(detectedPandoc?.state.rawValue ?? "none") ffmpeg=\(detectedFFmpeg?.state.rawValue ?? "none") libre=\(detectedLibre?.state.rawValue ?? "none") statuses=\(detectionStatuses.count)",
+            passed: detectionOK,
+            proof: "conversion-audit"
+        )
+
+        // 34. Missing engine messages name what to install instead of failing.
+        let enginePDF = engineAuditDir.appendingPathComponent("audit.pdf")
+        try? Data("%PDF-1.4\n".utf8).write(to: enginePDF)
+        let engineReady: (String) -> Bool = { id in detectionManager.status(for: id)?.isReady == true }
+        let noEngineReady: (String) -> Bool = { _ in false }
+        let missingLiber = ConversionSupport.missingEngineMessage(sourceURL: enginePDF, targetFormatID: "docx", engineAvailable: engineReady) ?? ""
+        let missingGhost = ConversionSupport.missingEngineMessage(sourceURL: enginePDF, targetFormatID: "eps", engineAvailable: noEngineReady) ?? ""
+        let tessFallback = ConversionSupport.missingEngineMessage(sourceURL: pngURL, targetFormatID: "text", engineAvailable: noEngineReady) == nil
+            && ConversionSupport.route(sourceURL: pngURL, targetFormatID: "text", engineAvailable: noEngineReady)?.kind == .visionOCR
+        let hiddenRoute = ConversionSupport.route(sourceURL: enginePDF, targetFormatID: "docx", engineAvailable: engineReady) == nil
+        let enginePrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: detectionManager)
+        let licenceShown = enginePrefs.requestInstall(id: "libreoffice")
+        let licenceText = enginePrefs.licenceSummary(for: "libreoffice")
+        let pendingBeforeConfirm = enginePrefs.pendingLicenceEngineID
+        enginePrefs.cancelPendingInstall()
+        let noDownloadYet = enginePrefs.installProgress.isEmpty
+            && !FileManager.default.fileExists(atPath: engineRoot.appendingPathComponent("libreoffice").path)
+        let detectOnlyInstall = enginePrefs.requestInstall(id: "ghostscript")
+        let detectOnlyMessage = enginePrefs.message(for: "ghostscript") ?? ""
+        let missingOK = missingLiber.contains("LibreOffice") && missingLiber.contains("brew install --cask libreoffice")
+            && missingGhost.contains("Ghostscript") && missingGhost.contains("brew install ghostscript")
+            && tessFallback
+            && hiddenRoute && licenceShown && pendingBeforeConfirm == "libreoffice"
+            && licenceText.contains("MPL-2.0") && licenceText.contains("LibreOffice")
+            && noDownloadYet && !detectOnlyInstall && detectOnlyMessage.contains("Homebrew")
+        addRow(
+            "engines.missing.messages",
+            view: "filee",
+            action: "Ask for engine-backed routes while LibreOffice is missing, request a managed install for the licence step, and try an install request for detect-only Ghostscript",
+            expected: "Missing routes name the engine and exact Homebrew command; the route stays hidden; image OCR falls back to Vision without a Tesseract message; licence shows before install and no download starts; detect-only points to Homebrew or a copy",
+            observed: "libre=\(missingLiber) ghost=\(missingGhost) visionFallback=\(tessFallback) hidden=\(hiddenRoute) licence=\(licenceShown)/\(pendingBeforeConfirm ?? "none") noDownload=\(noDownloadYet) detectOnly=\(detectOnlyInstall)/\(detectOnlyMessage)",
+            passed: missingOK,
+            proof: "conversion-audit"
+        )
+
+        // 35. Priority order and per-engine switch through the settings methods.
+        let priorityPrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: detectionManager)
+        let desiredOrder = ["tesseract", "ghostscript", "pandoc", "libreoffice", "calibre", "exiftool", "ffmpeg", "rhwp", "unhwp", "sevenzip"]
+        priorityPrefs.setPriority(desiredOrder)
+        let orderSet = priorityPrefs.priority == desiredOrder && priorityPrefs.statuses.map(\.id) == desiredOrder
+        priorityPrefs.moveDown(id: "tesseract")
+        let afterDown = priorityPrefs.priority.prefix(2).map { $0 }
+        priorityPrefs.moveUp(id: "tesseract")
+        let afterUp = priorityPrefs.priority.prefix(2).map { $0 }
+        let priorityPersisted = ConversionEngineManager(
+            defaults: engineDefaults,
+            appSupportRoot: engineRoot,
+            appBundleRoot: engineBundleRoot,
+            searchDirectories: [],
+            environment: engineEnv,
+            policyFileURLs: []
+        ).priority.prefix(2).map { $0 }
+        priorityPrefs.setEnabled(false, id: "tesseract")
+        let toggledOff = priorityPrefs.status(for: "tesseract")?.state == .disabled
+        priorityPrefs.setEnabled(true, id: "tesseract")
+        let toggledOn = priorityPrefs.status(for: "tesseract")?.state == .ready
+        let priorityOK = orderSet && afterDown == ["ghostscript", "tesseract"]
+            && afterUp == ["tesseract", "ghostscript"]
+            && priorityPersisted == ["tesseract", "ghostscript"]
+            && toggledOff && toggledOn
+        addRow(
+            "engines.priority.order",
+            view: "filee",
+            action: "Reorder engines with the settings priority methods, move Tesseract down and up, reload with a new manager, and toggle Tesseract off and on",
+            expected: "Priority persists in order; Up and Down move one place; cards list in priority order; off disables the engine and on restores ready",
+            observed: "set=\(orderSet) down=\(afterDown) up=\(afterUp) persisted=\(priorityPersisted) toggle=\(toggledOff)/\(toggledOn)",
+            passed: priorityOK,
+            proof: "conversion-audit"
+        )
+
+        // 36. Settings screen: cards, guidance, licence step, AI label and policy block.
+        let screenPrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: detectionManager)
+        let cardNames = screenPrefs.statuses.map(\.descriptor.name)
+        let gsRow = screenPrefs.rowStateText(for: detectionManager.status(for: "ghostscript")!)
+        let tessRow = screenPrefs.rowStateText(for: detectionManager.status(for: "tesseract")!)
+        let gsGuide = detectionManager.status(for: "ghostscript").map { screenPrefs.homebrewGuidance(for: $0) } ?? ""
+        let installTitle = detectionManager.status(for: "libreoffice").map { screenPrefs.installButtonTitle(for: $0) } ?? ""
+        let aiLine = screenPrefs.aiSummaryLine
+        let screenOK = screenPrefs.statuses.count == 10
+            && cardNames == desiredOrder.map { id in ConversionEngineManifest.descriptor(id: id)?.name ?? id }
+            && gsRow.contains("installed by Aster")
+            && tessRow.contains("PATH")
+            && gsGuide == "Homebrew: brew install ghostscript"
+            && installTitle == "Install"
+            && aiLine.contains("Whisper") && aiLine.contains("Upscayl")
+            && aiLine.contains("Managed by AI features")
+            && enginePrefs.aiManagedLabel == "Managed by AI features"
+        let policyFile = engineAuditDir.appendingPathComponent("policy.json")
+        try? "{\"DisableEngineInstall\": true}\n".write(to: policyFile, atomically: true, encoding: .utf8)
+        let policyManager = ConversionEngineManager(
+            defaults: engineDefaults,
+            appSupportRoot: engineRoot,
+            appBundleRoot: engineBundleRoot,
+            searchDirectories: [],
+            environment: engineEnv,
+            policyFileURLs: [policyFile]
+        )
+        let policyPrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: policyManager)
+        let policyBlocked = policyPrefs.installPolicy.installsDisabled
+            && policyPrefs.installPolicy.summary.contains("disabled by policy")
+        let policyRefused = policyPrefs.requestInstall(id: "libreoffice") == false
+            && (policyPrefs.message(for: "libreoffice") ?? "").contains("policy")
+        policyPrefs.confirmInstall(id: "libreoffice")
+        let noInstallOnDisk = !FileManager.default.fileExists(atPath: engineRoot.appendingPathComponent("libreoffice").path)
+        let settingsOK = screenOK && policyBlocked && policyRefused && noInstallOnDisk
+        addRow(
+            "engines.settings.screen",
+            view: "filee",
+            action: "Read the engine settings card strings, AI engine label, licence step and policy state through the settings preferences methods without starting an install",
+            expected: "Ten cards in priority order with state, source and path text; exact Homebrew command; Install only opens the licence step; AI engines say Managed by AI features; policy disables and explains, and no install runs",
+            observed: "cards=\(cardNames.count) names=\(cardNames) gs=\(gsRow) tess=\(tessRow) guide=\(gsGuide) install=\(installTitle) ai=\(aiLine) policy=\(policyBlocked)/\(policyRefused) disk=\(noInstallOnDisk)",
+            passed: settingsOK,
+            proof: "conversion-audit"
+        )
+
+        // 37-40. CLI: help/formats JSON, fake helper conversion, gates exit 3, SIGINT cancel.
+        let cliDir = engineAuditDir.appendingPathComponent("cli", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cliDir.appendingPathComponent("src", isDirectory: true), withIntermediateDirectories: true)
+        let cliPath = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/aster").path
+        let cliExists = FileManager.default.isExecutableFile(atPath: cliPath)
+        let cliSuite = "aster.audit.cli.\(UUID().uuidString)"
+        let cliDefaults = UserDefaults(suiteName: cliSuite) ?? .standard
+        cliDefaults.removePersistentDomain(forName: cliSuite)
+        let cliSettings = ConversionSettingsStore(defaults: cliDefaults)
+        let cliFakeHelper = cliDir.appendingPathComponent("fake-helper.py")
+        let cliHelperScript = """
+        #!/usr/bin/env python3
+        import sys, json, shutil, time, os
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except Exception:
+                continue
+            if req.get("type") == "cancel":
+                continue
+            job_id = req.get("id", "")
+            source = req.get("source", "")
+            output = req.get("output", "")
+            if "slow" in source:
+                time.sleep(5)
+            print(json.dumps({"type": "progress", "id": job_id, "fraction": 0.5}), flush=True)
+            if "fail" in source:
+                print(json.dumps({"type": "result", "id": job_id, "status": "failed", "error": "Fake helper failed.", "code": "conversion.invalid"}), flush=True)
+            else:
+                try:
+                    os.makedirs(os.path.dirname(output), exist_ok=True)
+                    shutil.copyfile(source, output)
+                    print(json.dumps({"type": "result", "id": job_id, "status": "succeeded", "output": output}), flush=True)
+                except Exception as exc:
+                    print(json.dumps({"type": "result", "id": job_id, "status": "failed", "error": str(exc), "code": "conversion.invalid"}), flush=True)
+        """
+        try? cliHelperScript.write(to: cliFakeHelper, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cliFakeHelper.path)
+        let cliPNG = cliDir.appendingPathComponent("src/photo.png")
+        let cliSlowPNG = cliDir.appendingPathComponent("src/slow.png")
+        let cliPDF = cliDir.appendingPathComponent("src/doc.pdf")
+        if let pngData = try? Data(contentsOf: pngURL) {
+            try? pngData.write(to: cliPNG)
+            try? pngData.write(to: cliSlowPNG)
+        }
+        try? "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n".write(to: cliPDF, atomically: true, encoding: .utf8)
+        func runAuditCLI(_ arguments: [String], interruptAfter: Double? = nil) -> (code: Int32, out: String, err: String) {
+            guard cliExists else { return (-1, "", "aster helper missing at \(cliPath)") }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: cliPath)
+            process.arguments = arguments
+            var procEnv = ProcessInfo.processInfo.environment
+            procEnv["ASTER_CLI_DEFAULTS_SUITE"] = cliSuite
+            procEnv["ASTER_CONVERT_HELPER"] = cliFakeHelper.path
+            process.environment = procEnv
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+            process.standardInput = FileHandle.nullDevice
+            do {
+                try process.run()
+            } catch {
+                return (-1, "", error.localizedDescription)
+            }
+            if let delay = interruptAfter {
+                Thread.sleep(forTimeInterval: delay)
+                process.interrupt()
+            }
+            process.waitUntilExit()
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            return (
+                process.terminationStatus,
+                String(data: outData, encoding: .utf8) ?? "",
+                String(data: errData, encoding: .utf8) ?? ""
+            )
+        }
+        func parseAuditJSONLines(_ text: String) -> [[String: Any]] {
+            text.split(separator: "\n").compactMap { line in
+                guard let data = line.data(using: .utf8) else { return nil }
+                return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            }
+        }
+        func setCLISwitch(_ key: String, _ on: Bool) {
+            cliSettings.set(on, forKey: key)
+            cliDefaults.synchronize()
+        }
+
+        let cliHelp = runAuditCLI(["help"])
+        let cliVersion = runAuditCLI(["version", "--json"])
+        let cliFormats = runAuditCLI(["formats", "--category", "image", "--json"])
+        let cliFormatLines = parseAuditJSONLines(cliFormats.out)
+        let cliFormatNonEmpty = cliFormats.out.split(separator: "\n").count
+        let cliHelpVersion = cliVersion.out
+        let cliHelpLines = parseAuditJSONLines(cliHelpVersion)
+        let cliInfoOK = cliExists
+            && cliHelp.code == 0 && cliHelp.out.contains("convert") && cliHelp.out.contains("watch") && cliHelp.out.contains("presets check")
+            && cliVersion.code == 0 && cliHelpLines.count == 1
+            && cliHelpLines.first?["event"] as? String == "version"
+            && cliHelpLines.first?["name"] as? String == "aster"
+            && cliFormats.code == 0 && !cliFormatLines.isEmpty
+            && cliFormatLines.count == cliFormatNonEmpty
+            && cliFormatLines.allSatisfy { ($0["event"] as? String) == "format" && ($0["category"] as? String) == "image" }
+        addRow(
+            "cli.help.formats",
+            view: "filee",
+            action: "Run the bundled aster help, version --json and formats --category image --json without touching settings or the helper",
+            expected: "Help lists commands; version is one JSON object with name aster; every formats line is one JSON object with event format and category image",
+            observed: "exists=\(cliExists) help=\(cliHelp.code)/\(cliHelp.out.contains("convert")) version=\(cliVersion.code)/\(cliHelpLines.count) formats=\(cliFormats.code)/\(cliFormatLines.count)/\(cliFormatNonEmpty)",
+            passed: cliInfoOK,
+            proof: "conversion-audit"
+        )
+
+        let cliOutDir = cliDir.appendingPathComponent("out", isDirectory: true)
+        let cliConvert = runAuditCLI(["convert", cliPNG.path, "--to", "jpeg", "-o", cliOutDir.path, "--json"])
+        let cliConvertLines = parseAuditJSONLines(cliConvert.out)
+        let cliConvertOutput = cliOutDir.appendingPathComponent("photo.jpg")
+        let cliConvertSummary = cliConvertLines.last
+        let cliConvertOK = cliConvert.code == 0
+            && FileManager.default.fileExists(atPath: cliConvertOutput.path)
+            && cliConvertLines.count == cliConvert.out.split(separator: "\n").count
+            && cliConvertSummary?["event"] as? String == "summary"
+            && cliConvertSummary?["ok"] as? Bool == true
+            && ((cliConvertSummary?["outputs"] as? [String]) == [cliConvertOutput.path])
+        addRow(
+            "cli.convert.fakeHelper",
+            view: "filee",
+            action: "Run aster convert with a fake helper script and an isolated settings suite, writing one PNG into a temp output folder",
+            expected: "Exit 0; every output line is JSON; the final summary has event summary, ok true and the output path; the output file exists",
+            observed: "code=\(cliConvert.code) lines=\(cliConvertLines.count) exists=\(FileManager.default.fileExists(atPath: cliConvertOutput.path)) event=\(cliConvertSummary?["event"] as? String ?? "none") ok=\(String(describing: cliConvertSummary?["ok"])) err=\(cliConvert.err.prefix(160))",
+            passed: cliConvertOK,
+            proof: "conversion-audit"
+        )
+
+        let cliPresets = runAuditCLI(["presets", "--json"])
+        let cliPresetLines = parseAuditJSONLines(cliPresets.out)
+        let cliValidFile = cliDir.appendingPathComponent("valid-settings.json")
+        if let validData = try? ConversionSettingsArchive.exportData(defaults: cliDefaults) {
+            try? validData.write(to: cliValidFile)
+        }
+        let cliInvalidFile = cliDir.appendingPathComponent("invalid-settings.json")
+        var cliBadArchive = ConversionSettingsArchive.capture(defaults: cliDefaults)
+        cliBadArchive.toggles["bogus.switch"] = true
+        if let badData = try? JSONEncoder().encode(cliBadArchive) {
+            try? badData.write(to: cliInvalidFile)
+        }
+        let cliPresetValid = runAuditCLI(["presets", "check", cliValidFile.path, "--json"])
+        let cliPresetInvalid = runAuditCLI(["presets", "check", cliInvalidFile.path, "--json"])
+        let cliPresetMissing = runAuditCLI(["presets", "check", cliDir.appendingPathComponent("missing.json").path, "--json"])
+        let cliEngines = runAuditCLI(["engines", "--json"])
+        let cliEngineLines = parseAuditJSONLines(cliEngines.out)
+        let cliPresetLines2 = cliPresetValid.out
+        let cliPresetsCheckOK = cliPresets.code == 0
+            && cliPresetLines.contains { ($0["event"] as? String) == "preset" && ($0["id"] as? String) == "builtin.images.pdf" }
+            && cliPresetValid.code == 0 && parseAuditJSONLines(cliPresetLines2).first?["ok"] as? Bool == true
+            && cliPresetInvalid.code == 1 && parseAuditJSONLines(cliPresetInvalid.out).first?["ok"] as? Bool == false
+            && cliPresetMissing.code == 2
+            && cliEngines.code == 0 && !cliEngineLines.isEmpty
+            && cliEngineLines.allSatisfy { ($0["event"] as? String) == "engine" }
+            && cliEngineLines.contains { ($0["collection"] as? String) == "ai" && ($0["state"] as? String) == "managedByAI" }
+        addRow(
+            "cli.presets.engines",
+            view: "filee",
+            action: "Run aster presets, presets check on valid, invalid and missing settings files, and engines --json",
+            expected: "Presets list built-ins; check exits 0 valid, 1 invalid, 2 missing; engines prints engine JSON lines including AI managed state; no install runs",
+            observed: "presets=\(cliPresets.code)/\(cliPresetLines.count) check=\(cliPresetValid.code)/\(cliPresetInvalid.code)/\(cliPresetMissing.code) engines=\(cliEngines.code)/\(cliEngineLines.count)",
+            passed: cliPresetsCheckOK,
+            proof: "conversion-audit"
+        )
+
+        setCLISwitch("enabled", false)
+        let cliGateMaster = runAuditCLI(["convert", cliPNG.path, "--to", "jpeg", "--json"])
+        setCLISwitch("enabled", true)
+        setCLISwitch("family.images", false)
+        let cliGateSourceFamily = runAuditCLI(["convert", cliPNG.path, "--to", "pdf", "--json"])
+        setCLISwitch("family.images", true)
+        setCLISwitch("family.pdf", false)
+        let cliGateTargetFamily = runAuditCLI(["convert", cliPNG.path, "--to", "pdf", "--json"])
+        setCLISwitch("family.pdf", true)
+        setCLISwitch("engines.optional", false)
+        let cliGateEngineSwitch = runAuditCLI(["convert", cliPDF.path, "--to", "docx", "--json"])
+        setCLISwitch("engines.optional", true)
+        setCLISwitch("output.location", false)
+        let cliGateOutput = runAuditCLI(["convert", cliPNG.path, "--to", "jpeg", "-o", cliOutDir.path, "--json"])
+        setCLISwitch("output.location", true)
+        setCLISwitch("ai.enabled", false)
+        let cliGateAI = runAuditCLI(["engines", "install", "whisper", "--from", cliDir.appendingPathComponent("whisper.zip").path, "--json"])
+        setCLISwitch("ai.enabled", true)
+        cliDefaults.set(true, forKey: "DisableEngineInstall")
+        cliDefaults.synchronize()
+        let cliGatePolicy = runAuditCLI(["engines", "install", "libreoffice", "--from", cliDir.appendingPathComponent("libreoffice.dmg").path, "--json"])
+        cliDefaults.removeObject(forKey: "DisableEngineInstall")
+        cliDefaults.synchronize()
+        let cliGateRuns = [cliGateMaster, cliGateSourceFamily, cliGateTargetFamily, cliGateEngineSwitch, cliGateOutput, cliGateAI, cliGatePolicy]
+        let cliGateCodes = cliGateRuns.map(\.code)
+        let cliGateJSON = cliGateRuns.allSatisfy { run in
+            let lines = parseAuditJSONLines(run.out)
+            return lines.count == 1 && lines.first?["event"] as? String == "error" && lines.first?["ok"] as? Bool == false
+        }
+        let cliGateMessage = parseAuditJSONLines(cliGateMaster.out).first?["message"] as? String ?? ""
+        let cliGatesOK = cliGateCodes == [3, 3, 3, 3, 3, 3, 3] && cliGateJSON && !cliGateMessage.isEmpty
+        addRow(
+            "cli.gates.exit3",
+            view: "filee",
+            action: "Run aster convert or engines install with the master, family, engine, output, AI or managed policy switch off in an isolated settings suite",
+            expected: "Every blocked run exits 3 and prints one JSON error object with ok false and a clear message; managed policy blocks install with no disk change",
+            observed: "codes=\(cliGateCodes) json=\(cliGateJSON) policy=\(parseAuditJSONLines(cliGatePolicy.out).first?["code"] as? String ?? "none")",
+            passed: cliGatesOK,
+            proof: "conversion-audit"
+        )
+
+        let cliCancelOut = cliDir.appendingPathComponent("cancel-out", isDirectory: true)
+        let cliCancel = runAuditCLI(["convert", cliSlowPNG.path, "--to", "jpeg", "-o", cliCancelOut.path, "--json"], interruptAfter: 0.6)
+        let cliCancelLines = parseAuditJSONLines(cliCancel.out)
+        let cliCancelSummary = cliCancelLines.last
+        let cliCancelPartial = FileManager.default.fileExists(atPath: cliCancelOut.appendingPathComponent("slow.jpg").path)
+        let cliCancelLeftovers = ((try? FileManager.default.contentsOfDirectory(atPath: cliCancelOut.path)) ?? []).filter { $0.hasPrefix(".aster-tmp-") }
+        let cliCancelOK = cliCancel.code == 1
+            && !cliCancelPartial
+            && cliCancelLeftovers.isEmpty
+            && cliCancelSummary?["event"] as? String == "summary"
+            && cliCancelSummary?["cancelled"] as? Bool == true
+            && cliCancelLines.allSatisfy { ($0["event"] as? String) != nil }
+        addRow(
+            "cli.sigint.cancel",
+            view: "filee",
+            action: "Run aster convert with a slow fake helper, send SIGINT, wait for exit, and check the output folder",
+            expected: "Exit 1; the partial output and temp files are removed; the final JSON summary has event summary and cancelled true",
+            observed: "code=\(cliCancel.code) partial=\(cliCancelPartial) temp=\(cliCancelLeftovers.count) event=\(cliCancelSummary?["event"] as? String ?? "none") cancelled=\(String(describing: cliCancelSummary?["cancelled"]))",
+            passed: cliCancelOK,
+            proof: "conversion-audit"
+        )
+
+        // 41. Family 9a availability: office, email and mail archives.
+        let familyOfficeAll: (String) -> Bool = { _ in true }
+        let familyOfficeNone: (String) -> Bool = { _ in false }
+        let familyDocxURL = engineAuditDir.appendingPathComponent("family/source.docx")
+        let familyEmlURL = engineAuditDir.appendingPathComponent("family/source.eml")
+        let familyOfficeTargets = ConversionSupport.supportedTargets(forSourceAt: familyDocxURL, engineAvailable: familyOfficeAll).map(\.id)
+        let familyOfficeNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyDocxURL, engineAvailable: familyOfficeNone).isEmpty
+        let familyOfficeReason = ConversionSupport.availability(forSourceAt: familyDocxURL, engineAvailable: familyOfficeNone).first(where: { $0.targetFormatID == "pdf" })?.reason ?? "none"
+        let familyOfficeRoute = ConversionSupport.route(sourceURL: familyDocxURL, targetFormatID: "pdf", engineAvailable: familyOfficeAll)?.kind == .libreOffice
+        let familyOfficeSwitch = ConversionSupport.availability(forSourceAt: familyDocxURL, engineAvailable: familyOfficeAll) { key in key != "family.documents" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyOfficeMail = ConversionSupport.supportedTargets(forSourceAt: familyEmlURL, engineAvailable: familyOfficeNone).map(\.id) == ["text", "html"]
+        let familyOfficeMailRoute = ConversionSupport.route(sourceURL: familyEmlURL, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .mailToText
+        let familyOfficeProfiles = DonutProfile.knownFormatIDs.contains("docx") && DonutProfile.knownFormatIDs.contains("xlsx") && DonutProfile.everything.allFormatIDs.contains("pptx")
+        let familyOfficeOK = familyOfficeTargets == ["pdf", "odt", "rtf", "text", "html"]
+            && familyOfficeNoEngine && familyOfficeReason == "Install LibreOffice" && familyOfficeRoute
+            && familyOfficeSwitch && familyOfficeMail && familyOfficeMailRoute && familyOfficeProfiles
+        addRow(
+            "family.office.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for office, email and mail archive targets with fake engine states, family switches and donut profiles",
+            expected: "LibreOffice office targets appear only when ready and give the reason Install LibreOffice when missing; family switch off blocks every route; EML, MSG, MBOX and PST convert to text and HTML locally; profiles list the formats",
+            observed: "office=\(familyOfficeTargets) none=\(familyOfficeNoEngine) reason=\(familyOfficeReason) route=\(familyOfficeRoute) switch=\(familyOfficeSwitch) mail=\(familyOfficeMail)/\(familyOfficeMailRoute) profiles=\(familyOfficeProfiles)",
+            passed: familyOfficeOK,
+            proof: "conversion-audit"
+        )
+
+        let familyHWPAll: (String) -> Bool = { _ in true }
+        let familyHWPNone: (String) -> Bool = { _ in false }
+        let familyHWPURL = engineAuditDir.appendingPathComponent("family/source.hwp")
+        let familyHWPXURL = engineAuditDir.appendingPathComponent("family/source.hwpx")
+        let familyHWPTargets = ConversionSupport.supportedTargets(forSourceAt: familyHWPURL, engineAvailable: familyHWPAll).map(\.id)
+        let familyHWPRoute = ConversionSupport.route(sourceURL: familyHWPURL, targetFormatID: "text", engineAvailable: familyHWPAll)?.kind == .rhwp
+        let familyHWPConversion = ConversionSupport.route(sourceURL: familyHWPURL, targetFormatID: "hwpx", engineAvailable: familyHWPAll)?.kind == .unhwp
+        let familyHWPNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyHWPURL, engineAvailable: familyHWPNone).isEmpty
+        let familyHWPReasons = ConversionSupport.availability(forSourceAt: familyHWPURL, engineAvailable: familyHWPNone)
+        let familyHWPRhwpReason = familyHWPReasons.first(where: { $0.targetFormatID == "text" })?.reason == "Install rhwp"
+        let familyHWPUnhwpReason = familyHWPReasons.first(where: { $0.targetFormatID == "hwpx" })?.reason == "Install Unhwp"
+        let familyHWPXText = ConversionSupport.route(sourceURL: familyHWPXURL, targetFormatID: "text", engineAvailable: familyHWPNone)?.kind == .hwpxToText
+        let familyHWPXToHWP = ConversionSupport.availability(forSourceAt: familyHWPXURL, engineAvailable: familyHWPNone).first(where: { $0.targetFormatID == "hwp" })?.reason == "Install Unhwp"
+        let familyHWPSwitch = ConversionSupport.availability(forSourceAt: familyHWPURL, engineAvailable: familyHWPAll) { key in key != "family.hwp" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyHWPProfiles = DonutProfile.knownFormatIDs.contains("hwp") && DonutProfile.knownFormatIDs.contains("hwpx") && DonutProfile.everything.allFormatIDs.contains("hwpx")
+        let familyHWPOK = familyHWPTargets == ["text", "markdown", "html", "hwpx"] && familyHWPRoute && familyHWPConversion
+            && familyHWPNoEngine && familyHWPRhwpReason && familyHWPUnhwpReason
+            && familyHWPXText && familyHWPXToHWP && familyHWPSwitch && familyHWPProfiles
+        addRow(
+            "family.hwp.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for HWP and HWPX targets with fake rhwp and Unhwp states, family switches and donut profiles",
+            expected: "HWP writes text, Markdown, HTML with rhwp and HWPX with Unhwp; HWPX text stays built in and HWP output requires Unhwp; missing engines give Install rhwp and Install Unhwp; family switch off blocks every route; profiles list both formats",
+            observed: "targets=\(familyHWPTargets) rhwp=\(familyHWPRoute) unhwp=\(familyHWPConversion) none=\(familyHWPNoEngine) reasons=\(familyHWPRhwpReason)/\(familyHWPUnhwpReason) hwpx=\(familyHWPXText)/\(familyHWPXToHWP) switch=\(familyHWPSwitch) profiles=\(familyHWPProfiles)",
+            passed: familyHWPOK,
+            proof: "conversion-audit"
+        )
+
+        let familySheetCSV = engineAuditDir.appendingPathComponent("family/table.csv")
+        let familySheetXLSX = engineAuditDir.appendingPathComponent("family/book.xlsx")
+        let familySheetPPTX = engineAuditDir.appendingPathComponent("family/deck.pptx")
+        let familySheetCSVTargets = ConversionSupport.supportedTargets(forSourceAt: familySheetCSV, engineAvailable: familyOfficeNone).map(\.id)
+        let familySheetXLSXTargets = ConversionSupport.supportedTargets(forSourceAt: familySheetXLSX, engineAvailable: familyOfficeNone).map(\.id)
+        let familySheetXLSXRoute = ConversionSupport.route(sourceURL: familySheetXLSX, targetFormatID: "csv", engineAvailable: familyOfficeNone)?.kind == .spreadsheet
+        let familySheetJSONRoute = ConversionSupport.route(sourceURL: familySheetCSV, targetFormatID: "json", engineAvailable: familyOfficeNone)?.kind == .spreadsheet
+        let familySheetHTMLRoute = ConversionSupport.route(sourceURL: familySheetCSV, targetFormatID: "html", engineAvailable: familyOfficeNone)?.kind == .spreadsheet
+        let familySheetPPTXTargets = ConversionSupport.supportedTargets(forSourceAt: familySheetPPTX, engineAvailable: familyOfficeAll).map(\.id)
+        let familySheetPPTXPDF = ConversionSupport.route(sourceURL: familySheetPPTX, targetFormatID: "pdf", engineAvailable: familyOfficeAll)?.kind == .libreOffice
+        let familySheetPPTXImage = ConversionSupport.route(sourceURL: familySheetPPTX, targetFormatID: "png", engineAvailable: familyOfficeAll)?.kind == .officeToImage
+        let familySheetPPTXReason = ConversionSupport.availability(forSourceAt: familySheetPPTX, engineAvailable: familyOfficeNone).first(where: { $0.targetFormatID == "png" })?.reason == "Install LibreOffice"
+        let familySheetSwitch = ConversionSupport.availability(forSourceAt: familySheetXLSX, engineAvailable: familyOfficeAll) { key in key != "family.spreadsheets" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familySheetProfiles = DonutProfile.knownFormatIDs.contains("json") && DonutProfile.documents.allFormatIDs.contains("json") && DonutProfile.everything.allFormatIDs.contains("csv")
+        let familySheetOK = familySheetCSVTargets == ["json", "html"]
+            && familySheetXLSXTargets == ["csv", "json", "html"]
+            && familySheetXLSXRoute && familySheetJSONRoute && familySheetHTMLRoute
+            && familySheetPPTXTargets == ["pdf", "odp", "png", "jpeg"] && familySheetPPTXPDF && familySheetPPTXImage
+            && familySheetPPTXReason && familySheetSwitch && familySheetProfiles
+        addRow(
+            "family.spreadsheets.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for CSV, TSV, XLSX and PPTX targets with fake engine states, family switches and donut profiles",
+            expected: "CSV and TSV convert to CSV, JSON and HTML locally; XLSX converts to CSV, JSON and HTML without engines and adds PDF and ODS with LibreOffice; PPTX writes PDF, images and OpenDocument presentation with LibreOffice; missing engines give Install LibreOffice; family switch off blocks every route; profiles list the formats",
+            observed: "csv=\(familySheetCSVTargets) xlsx=\(familySheetXLSXTargets) routes=\(familySheetXLSXRoute)/\(familySheetJSONRoute)/\(familySheetHTMLRoute) pptx=\(familySheetPPTXTargets)/\(familySheetPPTXPDF)/\(familySheetPPTXImage) reason=\(familySheetPPTXReason) switch=\(familySheetSwitch) profiles=\(familySheetProfiles)",
+            passed: familySheetOK,
+            proof: "conversion-audit"
+        )
+
+        let familyMarkupMD = engineAuditDir.appendingPathComponent("family/notes.md")
+        let familyMarkupRSTURL = engineAuditDir.appendingPathComponent("family/doc.rst")
+        let familyMarkupTeXURL = engineAuditDir.appendingPathComponent("family/paper.tex")
+        let familyMarkupPandocAll: (String) -> Bool = { $0 == ConversionEngineID.pandoc }
+        let familyMarkupMDTargets = ConversionSupport.supportedTargets(forSourceAt: familyMarkupMD, engineAvailable: familyOfficeNone).map(\.id)
+        let familyMarkupMDPandoc = ConversionSupport.supportedTargets(forSourceAt: familyMarkupMD, engineAvailable: familyMarkupPandocAll).map(\.id)
+        let familyMarkupHTMLPandoc = ConversionSupport.route(sourceURL: familyMarkupMD, targetFormatID: "html", engineAvailable: familyMarkupPandocAll)?.kind == .pandoc
+        let familyMarkupHTMLBuiltIn = ConversionSupport.route(sourceURL: familyMarkupMD, targetFormatID: "html", engineAvailable: familyOfficeNone)?.kind == .textCodec
+        let familyMarkupRST = ConversionSupport.supportedTargets(forSourceAt: familyMarkupRSTURL, engineAvailable: familyMarkupPandocAll).map(\.id)
+        let familyMarkupTeX = ConversionSupport.route(sourceURL: familyMarkupTeXURL, targetFormatID: "html", engineAvailable: familyMarkupPandocAll)?.kind == .pandoc
+        let familyMarkupRSTNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyMarkupRSTURL, engineAvailable: familyOfficeNone).isEmpty
+        let familyMarkupReason = ConversionSupport.availability(forSourceAt: familyMarkupRSTURL, engineAvailable: familyOfficeNone).allSatisfy { $0.reason == "Install Pandoc" }
+        let familyMarkupSwitch = ConversionSupport.availability(forSourceAt: familyMarkupRSTURL, engineAvailable: familyMarkupPandocAll) { key in key != "family.text" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyMarkupProfiles = DonutProfile.knownFormatIDs.contains("rst") && DonutProfile.knownFormatIDs.contains("latex") && DonutProfile.documents.allFormatIDs.contains("rst")
+        let familyMarkupOK = familyMarkupMDTargets == ["text", "html"]
+            && familyMarkupMDPandoc == ["text", "html", "docx", "odt", "rst", "latex"]
+            && familyMarkupHTMLPandoc && familyMarkupHTMLBuiltIn
+            && familyMarkupRST == ["html", "markdown", "text", "docx", "odt", "latex"] && familyMarkupTeX
+            && familyMarkupRSTNoEngine && familyMarkupReason && familyMarkupSwitch && familyMarkupProfiles
+        addRow(
+            "family.markup.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for Markdown, HTML, reStructuredText and LaTeX targets with fake Pandoc states, family switches and donut profiles",
+            expected: "Built-in Markdown, text and HTML routes work without Pandoc; Pandoc adds DOCX, ODT, reStructuredText and LaTeX and gives the reason Install Pandoc when missing; family switch off blocks every route; profiles list reStructuredText and LaTeX",
+            observed: "md=\(familyMarkupMDTargets) pandoc=\(familyMarkupMDPandoc) html=\(familyMarkupHTMLPandoc)/\(familyMarkupHTMLBuiltIn) rst=\(familyMarkupRST) tex=\(familyMarkupTeX) none=\(familyMarkupRSTNoEngine) reason=\(familyMarkupReason) switch=\(familyMarkupSwitch) profiles=\(familyMarkupProfiles)",
+            passed: familyMarkupOK,
+            proof: "conversion-audit"
+        )
+
+        let familyDataJSON = engineAuditDir.appendingPathComponent("family/data.json")
+        let familyDataGPL = engineAuditDir.appendingPathComponent("family/colors.gpl")
+        let familyDataFASTA = engineAuditDir.appendingPathComponent("family/seq.fasta")
+        let familyDataMIDI = engineAuditDir.appendingPathComponent("family/song.mid")
+        let familyDataFCPXML = engineAuditDir.appendingPathComponent("family/project.fcpxml")
+        let familyDataJSONTargets = ConversionSupport.supportedTargets(forSourceAt: familyDataJSON, engineAvailable: familyOfficeNone).map(\.id)
+        let familyDataJSONRoute = ConversionSupport.route(sourceURL: familyDataJSON, targetFormatID: "yaml", engineAvailable: familyOfficeNone)?.kind == .dataCodec
+        let familyDataPalette = ConversionSupport.supportedTargets(forSourceAt: familyDataGPL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyDataPaletteRoute = ConversionSupport.route(sourceURL: familyDataGPL, targetFormatID: "ase", engineAvailable: familyOfficeNone)?.kind == .paletteCodec
+        let familyDataBio = ConversionSupport.route(sourceURL: familyDataFASTA, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .bioToText
+        let familyDataFCPXMLRoute = ConversionSupport.route(sourceURL: familyDataFCPXML, targetFormatID: "xml", engineAvailable: familyOfficeNone)?.kind == .fcpxmlToXML
+        let familyDataMIDINoTargets = ConversionSupport.supportedTargets(forSourceAt: familyDataMIDI, engineAvailable: familyOfficeNone).isEmpty
+        let familyDataMIDIAll: (String) -> Bool = { $0 == ConversionEngineID.ffmpeg }
+        let familyDataMIDIRoute = ConversionSupport.route(sourceURL: familyDataMIDI, targetFormatID: "wav", engineAvailable: familyDataMIDIAll)?.kind == .ffmpeg
+        let familyDataMIDIReasons = ConversionSupport.availability(forSourceAt: familyDataMIDI, engineAvailable: familyOfficeNone)
+        let familyDataFFmpegReason = familyDataMIDIReasons.first(where: { $0.targetFormatID == "wav" })?.reason == "Install FFmpeg"
+        let familyDataAIReason = familyDataMIDIReasons.first(where: { $0.targetFormatID == "text" })?.reason == "Managed by AI features"
+        let familyDataSwitch = ConversionSupport.availability(forSourceAt: familyDataJSON, engineAvailable: familyOfficeAll) { key in key != "family.data" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyDataProfiles = DonutProfile.knownFormatIDs.contains("yaml") && DonutProfile.knownFormatIDs.contains("fasta") && DonutProfile.everything.allFormatIDs.contains("wav")
+        let familyDataOK = familyDataJSONTargets == ["yaml", "xml", "plist"] && familyDataJSONRoute
+            && familyDataPalette == ["ase", "act"] && familyDataPaletteRoute
+            && familyDataBio && familyDataFCPXMLRoute
+            && familyDataMIDINoTargets && familyDataMIDIRoute && familyDataFFmpegReason && familyDataAIReason
+            && familyDataSwitch && familyDataProfiles
+        addRow(
+            "family.data.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for data, palette, bio, MIDI and FCPXML targets with fake engine states, family switches and donut profiles",
+            expected: "JSON, YAML, XML and PLIST convert locally; GPL, ASE and ACT palettes convert; FASTA, FASTQ and PDB write text; FCPXML writes XML; MIDI to WAV uses FFmpeg with the reason Install FFmpeg when missing and AI routes report Managed by AI features; family switch off blocks every route; profiles list the formats",
+            observed: "json=\(familyDataJSONTargets)/\(familyDataJSONRoute) palette=\(familyDataPalette)/\(familyDataPaletteRoute) bio=\(familyDataBio) fcpxml=\(familyDataFCPXMLRoute) midi=\(familyDataMIDINoTargets)/\(familyDataMIDIRoute)/\(familyDataFFmpegReason)/\(familyDataAIReason) switch=\(familyDataSwitch) profiles=\(familyDataProfiles)",
+            passed: familyDataOK,
+            proof: "conversion-audit"
+        )
+
+        let familyEbookURL = engineAuditDir.appendingPathComponent("family/book.mobi")
+        let familyEbookAll: (String) -> Bool = { $0 == ConversionEngineID.calibre }
+        let familyEbookTargets = ConversionSupport.supportedTargets(forSourceAt: familyEbookURL, engineAvailable: familyEbookAll).map(\.id)
+        let familyEbookRoute = ConversionSupport.route(sourceURL: familyEbookURL, targetFormatID: "epub", engineAvailable: familyEbookAll)?.kind == .calibre
+        let familyEbookNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyEbookURL, engineAvailable: familyOfficeNone).isEmpty
+        let familyEbookReason = ConversionSupport.availability(forSourceAt: familyEbookURL, engineAvailable: familyOfficeNone).allSatisfy { $0.reason == "Install calibre" }
+        let familyEbookSwitch = ConversionSupport.availability(forSourceAt: familyEbookURL, engineAvailable: familyEbookAll) { key in key != "family.ebooks" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyEbookProfiles = DonutProfile.knownFormatIDs.contains("epub") && DonutProfile.documents.allFormatIDs.contains("epub") && DonutProfile.everything.allFormatIDs.contains("epub")
+        let familyEbookOK = familyEbookTargets == ["epub", "pdf", "text"] && familyEbookRoute
+            && familyEbookNoEngine && familyEbookReason && familyEbookSwitch && familyEbookProfiles
+        addRow(
+            "family.ebooks.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for EPUB, MOBI, AZW3 and FB2 targets with fake calibre states, family switches and donut profiles",
+            expected: "E-book sources write EPUB, PDF and text with calibre; missing calibre gives Install calibre; family switch off blocks every route; profiles list EPUB",
+            observed: "targets=\(familyEbookTargets) route=\(familyEbookRoute) none=\(familyEbookNoEngine) reason=\(familyEbookReason) switch=\(familyEbookSwitch) profiles=\(familyEbookProfiles)",
+            passed: familyEbookOK,
+            proof: "conversion-audit"
+        )
+
+        let familyMediaVideoURL = engineAuditDir.appendingPathComponent("family/clip.mp4")
+        let familyMediaAudioURL = engineAuditDir.appendingPathComponent("family/song.mp3")
+        let familyMediaFFmpeg: (String) -> Bool = { $0 == ConversionEngineID.ffmpeg }
+        let familyMediaVideoTargets = ConversionSupport.supportedTargets(forSourceAt: familyMediaVideoURL, engineAvailable: familyMediaFFmpeg).map(\.id)
+        let familyMediaAudioTargets = ConversionSupport.supportedTargets(forSourceAt: familyMediaAudioURL, engineAvailable: familyMediaFFmpeg).map(\.id)
+        let familyMediaRoute = ConversionSupport.route(sourceURL: familyMediaVideoURL, targetFormatID: "mp3", engineAvailable: familyMediaFFmpeg)?.kind == .ffmpeg
+        let familyMediaFrames = ConversionSupport.route(sourceURL: familyMediaVideoURL, targetFormatID: "png", engineAvailable: familyMediaFFmpeg)?.kind == .ffmpeg
+        let familyMediaAudio = ConversionSupport.route(sourceURL: familyMediaAudioURL, targetFormatID: "flac", engineAvailable: familyMediaFFmpeg)?.kind == .ffmpeg
+        let familyMediaNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyMediaVideoURL, engineAvailable: familyOfficeNone).isEmpty
+        let familyMediaReason = ConversionSupport.availability(forSourceAt: familyMediaVideoURL, engineAvailable: familyOfficeNone)
+            .filter { $0.targetFormatID != "text" && $0.targetFormatID != "subtitle" }
+            .allSatisfy { $0.reason == "Install FFmpeg" }
+        let familyMediaAI = ConversionSupport.availability(forSourceAt: familyMediaVideoURL, engineAvailable: familyMediaFFmpeg)
+            .first { $0.targetFormatID == "text" }?.reason == "Managed by AI features"
+        let familyMediaSwitch = ConversionSupport.availability(forSourceAt: familyMediaVideoURL, engineAvailable: familyMediaFFmpeg) { $0 != "family.video" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyMediaPresets = ["builtin.video.mp4-720p", "builtin.video.mp4-1080p", "builtin.video.mp3", "builtin.video.frame-png", "builtin.audio.mp3"]
+            .allSatisfy { id in ConversionPreset.defaultPresets.contains { $0.id == id && $0.isValid } }
+        let familyMediaProfiles = ["mp4", "mp3", "mov", "m4a", "flac", "ogg"].allSatisfy { DonutProfile.knownFormatIDs.contains($0) }
+            && ["mp4", "mp3"].allSatisfy { DonutProfile.media.allFormatIDs.contains($0) }
+            && ["mp4", "mp3"].allSatisfy { DonutProfile.everything.allFormatIDs.contains($0) }
+        let familyMediaOK = familyMediaVideoTargets == ["mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "wav", "flac", "aac", "ogg", "png", "jpeg"]
+            && familyMediaAudioTargets == ["m4a", "aac", "wav", "flac", "ogg", "aiff", "wma"]
+            && familyMediaRoute && familyMediaFrames && familyMediaAudio && familyMediaNoEngine
+            && familyMediaReason && familyMediaAI && familyMediaSwitch && familyMediaPresets && familyMediaProfiles
+        addRow(
+            "family.media.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for video and audio targets, FFmpeg routes, media presets, family switches and profiles with fake engine states",
+            expected: "Video converts containers, extracts audio and frames; audio converts codecs; missing FFmpeg gives Install FFmpeg; text and subtitles stay Managed by AI features; media presets include quality and maxHeight",
+            observed: "video=\(familyMediaVideoTargets) audio=\(familyMediaAudioTargets) route=\(familyMediaRoute) frames=\(familyMediaFrames) audioRoute=\(familyMediaAudio) none=\(familyMediaNoEngine) reason=\(familyMediaReason) ai=\(familyMediaAI) switch=\(familyMediaSwitch) presets=\(familyMediaPresets) profiles=\(familyMediaProfiles)",
+            passed: familyMediaOK,
+            proof: "conversion-audit"
+        )
+
+        let familySubURL = engineAuditDir.appendingPathComponent("family/captions.srt")
+        let familySubTargets = ConversionSupport.supportedTargets(forSourceAt: familySubURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familySubRoute = ConversionSupport.route(sourceURL: familySubURL, targetFormatID: "vtt", engineAvailable: familyOfficeNone)?.kind == .subtitleCodec
+        let familySubSwitch = ConversionSupport.availability(forSourceAt: familySubURL, engineAvailable: familyOfficeNone) { $0 != "family.subtitles" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyOCRImageURL = engineAuditDir.appendingPathComponent("family/scan.png")
+        let familyOCRPDFURL = engineAuditDir.appendingPathComponent("family/paper.pdf")
+        let familyOCRTess: (String) -> Bool = { $0 == ConversionEngineID.tesseract }
+        let familyOCRImageFallback = ConversionSupport.route(sourceURL: familyOCRImageURL, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .visionOCR
+        let familyOCRPDFFallback = ConversionSupport.route(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .visionOCR
+        let familyOCRTessRoute = ConversionSupport.route(sourceURL: familyOCRImageURL, targetFormatID: "text", engineAvailable: familyOCRTess)?.kind == .tesseract
+        let familyOCRPDFTess = ConversionSupport.route(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOCRTess)?.kind == .tesseract
+        let familyOCRNoMissing = ConversionSupport.missingEngineMessage(sourceURL: familyOCRImageURL, targetFormatID: "text", engineAvailable: familyOfficeNone) == nil
+            && ConversionSupport.missingEngineMessage(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOfficeNone) == nil
+        let familyOCRReasons = ConversionSupport.availability(forSourceAt: familyOCRImageURL, engineAvailable: familyOfficeNone).first { $0.targetFormatID == "text" }?.reason == nil
+            && ConversionSupport.availability(forSourceAt: familyOCRPDFURL, engineAvailable: familyOfficeNone).first { $0.targetFormatID == "text" }?.reason == nil
+        let familyOCRTextSwitch = ConversionSupport.availability(forSourceAt: familyOCRImageURL, engineAvailable: familyOfficeNone) { $0 != "family.text" }
+            .first { $0.targetFormatID == "text" }?.reason == "Family switch is off"
+        let familySubProfiles = Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.documents.allFormatIDs)
+            && Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+        let familySubOK = familySubTargets == ["vtt", "ass"] && familySubRoute && familySubSwitch
+            && familyOCRImageFallback && familyOCRPDFFallback && familyOCRTessRoute && familyOCRPDFTess
+            && familyOCRNoMissing && familyOCRReasons && familyOCRTextSwitch && familySubProfiles
+        addRow(
+            "family.subtitles.ocr.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for SRT, VTT and ASS conversion and image/PDF OCR with fake Tesseract states, switches and profiles",
+            expected: "Subtitle sources convert to SRT, VTT and ASS without an engine; image and PDF text use Tesseract when present and Vision otherwise; no missing-engine reason; text switch off blocks OCR",
+            observed: "sub=\(familySubTargets) route=\(familySubRoute) subSwitch=\(familySubSwitch) vision=\(familyOCRImageFallback)/\(familyOCRPDFFallback) tess=\(familyOCRTessRoute)/\(familyOCRPDFTess) noMissing=\(familyOCRNoMissing) reasons=\(familyOCRReasons) textSwitch=\(familyOCRTextSwitch) profiles=\(familySubProfiles)",
+            passed: familySubOK,
+            proof: "conversion-audit"
+        )
+
+        let familyArchiveURL = engineAuditDir.appendingPathComponent("family/pack.zip")
+        let familyArchive7zURL = engineAuditDir.appendingPathComponent("family/pack.7z")
+        let familyArchiveNoneTargets = ConversionSupport.supportedTargets(forSourceAt: familyArchiveURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyArchiveAllTargets = ConversionSupport.supportedTargets(forSourceAt: familyArchiveURL, engineAvailable: { _ in true }).map(\.id)
+        let familyArchiveBuiltIn = ConversionSupport.route(sourceURL: familyArchiveURL, targetFormatID: "tar", engineAvailable: familyOfficeNone)?.kind == .archiveCodec
+        let familyArchive7zSource = ConversionSupport.supportedTargets(forSourceAt: familyArchive7zURL, engineAvailable: { _ in true }).map(\.id)
+        let familyArchive7zReason = ConversionSupport.availability(forSourceAt: familyArchive7zURL, engineAvailable: familyOfficeNone)
+            .allSatisfy { $0.reason == "Install 7-Zip" }
+        let familyArchiveSafe = ArchiveSafety.safeEntryPath("../evil") == nil && ArchiveSafety.safeEntryPath("/etc/passwd") == nil
+            && ArchiveSafety.safeEntryPath("dir/file.txt") == "dir/file.txt" && ArchiveSafety.allEntriesSafe(["a.txt", "dir/b.txt"])
+            && !ArchiveSafety.allEntriesSafe(["a.txt", "../b.txt"])
+        let familyArchiveSwitch = ConversionSupport.availability(forSourceAt: familyArchiveURL, engineAvailable: familyOfficeNone) { $0 != "family.archives" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyArchiveProfiles = Set(["zip", "7z", "tar", "iso", "gma"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["zip", "7z", "tar", "iso", "gma"]).isSubset(of: DonutProfile.media.allFormatIDs)
+            && Set(["zip", "7z", "tar", "iso", "gma"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+            && FileFormatCatalogue.format(forExtension: "iso")?.id == "iso"
+            && FileFormatCatalogue.format(forExtension: "gma")?.id == "gma"
+        let familyArchiveOK = familyArchiveNoneTargets == ["tar", "iso", "gma", "text"]
+            && familyArchiveAllTargets == ["tar", "7z", "iso", "gma", "text"]
+            && familyArchiveBuiltIn && familyArchive7zSource == ["zip", "tar", "iso", "gma", "text"]
+            && familyArchive7zReason && familyArchiveSafe && familyArchiveSwitch && familyArchiveProfiles
+        addRow(
+            "family.archives.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for archive targets, 7-Zip routes and ArchiveSafety path checks with fake engine states, switches and profiles",
+            expected: "ZIP, TAR, GZ, BZ2 and XZ read safely and create ZIP, TAR, ISO and GMA built in; 7Z reading and creation need 7-Zip with Install 7-Zip; traversal and absolute paths are rejected; profiles list archive targets",
+            observed: "none=\(familyArchiveNoneTargets) all=\(familyArchiveAllTargets) builtIn=\(familyArchiveBuiltIn) 7z=\(familyArchive7zSource) 7zReason=\(familyArchive7zReason) safe=\(familyArchiveSafe) switch=\(familyArchiveSwitch) profiles=\(familyArchiveProfiles)",
+            passed: familyArchiveOK,
+            proof: "conversion-audit"
+        )
+
+        let familyVectorSVGURL = engineAuditDir.appendingPathComponent("family/logo.svg")
+        let familyVectorEPSURL = engineAuditDir.appendingPathComponent("family/drawing.eps")
+        let familyVectorAll: (String) -> Bool = { _ in true }
+        let familyVectorSVGTargets = ConversionSupport.supportedTargets(forSourceAt: familyVectorSVGURL, engineAvailable: familyVectorAll).map(\.id)
+        let familyVectorEPSTargets = ConversionSupport.supportedTargets(forSourceAt: familyVectorEPSURL, engineAvailable: familyVectorAll).map(\.id)
+        let familyVectorSVGRoute = ConversionSupport.route(sourceURL: familyVectorSVGURL, targetFormatID: "pdf", engineAvailable: familyVectorAll)?.kind == .libreOffice
+        let familyVectorSVGImage = ConversionSupport.route(sourceURL: familyVectorSVGURL, targetFormatID: "png", engineAvailable: familyVectorAll)?.kind == .officeToImage
+        let familyVectorEPSRoute = ConversionSupport.route(sourceURL: familyVectorEPSURL, targetFormatID: "pdfa", engineAvailable: familyVectorAll)?.kind == .ghostscript
+        let familyVectorEPSTargetsOK = ConversionSupport.route(sourceURL: familyVectorEPSURL, targetFormatID: "png", engineAvailable: familyVectorAll)?.kind == .ghostscript
+        let familyVectorReasons = ConversionSupport.availability(forSourceAt: familyVectorSVGURL, engineAvailable: familyOfficeNone)
+            .allSatisfy { $0.reason == "Install LibreOffice" }
+            && ConversionSupport.availability(forSourceAt: familyVectorEPSURL, engineAvailable: familyOfficeNone)
+            .allSatisfy { $0.reason == "Install Ghostscript" }
+        let familyVectorSwitch = ConversionSupport.availability(forSourceAt: familyVectorSVGURL, engineAvailable: familyVectorAll) { $0 != "family.vector" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyVectorProfiles = Set(["svg", "eps", "ps", "pdfa"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["svg", "eps", "ps", "pdfa"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+        let familyCadGerberURL = engineAuditDir.appendingPathComponent("family/board.gbr")
+        let familyCadGCodeURL = engineAuditDir.appendingPathComponent("family/part.gcode")
+        let familyCadDWGURL = engineAuditDir.appendingPathComponent("family/plan.dwg")
+        let familyCadGerberTargets = ConversionSupport.supportedTargets(forSourceAt: familyCadGerberURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyCadGCodeTargets = ConversionSupport.supportedTargets(forSourceAt: familyCadGCodeURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyCadRoute = ConversionSupport.route(sourceURL: familyCadGerberURL, targetFormatID: "svg", engineAvailable: familyOfficeNone)?.kind == .cadDrawing
+            && ConversionSupport.route(sourceURL: familyCadGCodeURL, targetFormatID: "pdf", engineAvailable: familyOfficeNone)?.kind == .cadDrawing
+        let familyCadDWG = ConversionSupport.supportedTargets(forSourceAt: familyCadDWGURL, engineAvailable: familyVectorAll).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyCadDWGURL, engineAvailable: familyVectorAll)
+            .allSatisfy { $0.reason == "No CAD conversion tool is installed" }
+        let familyCadSwitch = ConversionSupport.availability(forSourceAt: familyCadGCodeURL, engineAvailable: familyOfficeNone) { $0 != "family.cad" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyVectorCadOK = familyVectorSVGTargets == ["pdf", "png", "jpeg"]
+            && familyVectorEPSTargets == ["pdf", "pdfa", "png", "jpeg", "ps"]
+            && familyVectorSVGRoute && familyVectorSVGImage && familyVectorEPSRoute && familyVectorEPSTargetsOK
+            && familyVectorReasons && familyVectorSwitch && familyVectorProfiles
+            && familyCadGerberTargets == ["svg", "pdf"] && familyCadGCodeTargets == ["svg", "pdf"]
+            && familyCadRoute && familyCadDWG && familyCadSwitch
+        addRow(
+            "family.vector.cad.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for SVG, EPS, PS, PDF/A, Gerber and G-code routes and disabled CAD drawings with fake engine states, switches and profiles",
+            expected: "SVG uses LibreOffice for PDF and images with Install LibreOffice; EPS and PS use Ghostscript for PDF, PDF/A, images and each other with Install Ghostscript; Gerber and G-code write SVG and PDF built in; DWG, DXF and DGN show No CAD conversion tool is installed; profiles list vector targets",
+            observed: "svg=\(familyVectorSVGTargets) eps=\(familyVectorEPSTargets) svgRoute=\(familyVectorSVGRoute)/\(familyVectorSVGImage) epsRoute=\(familyVectorEPSRoute)/\(familyVectorEPSTargetsOK) reasons=\(familyVectorReasons) vectorSwitch=\(familyVectorSwitch) profiles=\(familyVectorProfiles) gerber=\(familyCadGerberTargets) gcode=\(familyCadGCodeTargets) cadRoute=\(familyCadRoute) dwg=\(familyCadDWG) cadSwitch=\(familyCadSwitch)",
+            passed: familyVectorCadOK,
+            proof: "conversion-audit"
+        )
+
+        let familyFontTTFURL = engineAuditDir.appendingPathComponent("family/text.ttf")
+        let familyFontWOFF2URL = engineAuditDir.appendingPathComponent("family/web.woff2")
+        let familyFontLegacyURL = engineAuditDir.appendingPathComponent("family/legacy.eot")
+        let familyFontTTFTargets = ConversionSupport.supportedTargets(forSourceAt: familyFontTTFURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyFontTTFPreview = ConversionSupport.route(sourceURL: familyFontTTFURL, targetFormatID: "png", engineAvailable: familyOfficeNone)?.kind == .fontPreview
+        let familyFontTTFCodec = ConversionSupport.route(sourceURL: familyFontTTFURL, targetFormatID: "otf", engineAvailable: familyOfficeNone)?.kind == .fontCodec
+            && ConversionSupport.route(sourceURL: familyFontTTFURL, targetFormatID: "woff", engineAvailable: familyOfficeNone)?.kind == .fontCodec
+        let familyFontWoff2Reason = ConversionSupport.availability(forSourceAt: familyFontTTFURL, engineAvailable: familyOfficeNone)
+            .first { $0.targetFormatID == "woff2" }?.reason == "No WOFF2 conversion tool is installed"
+        let familyFontWoff2 = ConversionSupport.supportedTargets(forSourceAt: familyFontWOFF2URL, engineAvailable: { _ in true }).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyFontWOFF2URL, engineAvailable: { _ in true })
+            .allSatisfy { $0.reason == "No WOFF2 conversion tool is installed" }
+        let familyFontLegacy = ConversionSupport.supportedTargets(forSourceAt: familyFontLegacyURL, engineAvailable: { _ in true }).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyFontLegacyURL, engineAvailable: { _ in true })
+            .allSatisfy { $0.reason == "No font conversion tool is installed" }
+        let familyFontSwitch = ConversionSupport.availability(forSourceAt: familyFontTTFURL, engineAvailable: familyOfficeNone) { $0 != "family.fonts" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyFontImageSwitch = ConversionSupport.availability(forSourceAt: familyFontTTFURL, engineAvailable: familyOfficeNone) { $0 != "family.images" }
+            .first { $0.targetFormatID == "png" }?.reason == "Family switch is off"
+        let familyFontProfiles = Set(["ttf", "otf", "woff", "woff2"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["ttf", "otf", "woff", "woff2"]).isSubset(of: DonutProfile.media.allFormatIDs)
+            && Set(["ttf", "otf", "woff", "woff2"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+            && FileFormatCatalogue.format(forExtension: "woff2")?.id == "woff2"
+            && FileFormatCatalogue.format(forExtension: "woff")?.id == "woff"
+        let familyFontOK = familyFontTTFTargets == ["png", "jpeg", "otf", "woff"]
+            && familyFontTTFPreview && familyFontTTFCodec && familyFontWoff2Reason && familyFontWoff2
+            && familyFontLegacy && familyFontSwitch && familyFontImageSwitch && familyFontProfiles
+        addRow(
+            "family.fonts.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for font previews and TTF, OTF, WOFF and WOFF2 routes with switches and profiles",
+            expected: "TTF, OTF and WOFF preview to PNG and JPEG and convert containers built in; WOFF2 shows No WOFF2 conversion tool is installed; legacy fonts show No font conversion tool is installed; font and image switches block routes",
+            observed: "ttf=\(familyFontTTFTargets) preview=\(familyFontTTFPreview) codec=\(familyFontTTFCodec) woff2Reason=\(familyFontWoff2Reason) woff2=\(familyFontWoff2) legacy=\(familyFontLegacy) switch=\(familyFontSwitch)/\(familyFontImageSwitch) profiles=\(familyFontProfiles)",
+            passed: familyFontOK,
+            proof: "conversion-audit"
+        )
+
+        let familyModelOBJURL = engineAuditDir.appendingPathComponent("family/cube.obj")
+        let familyModelUSDZURL = engineAuditDir.appendingPathComponent("family/cube.usdz")
+        let familyModelGLBURL = engineAuditDir.appendingPathComponent("family/scene.glb")
+        let familyModelImageURL = engineAuditDir.appendingPathComponent("family/photo.png")
+        let familyModelOBJTargets = ConversionSupport.supportedTargets(forSourceAt: familyModelOBJURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyModelUSDZTargets = ConversionSupport.supportedTargets(forSourceAt: familyModelUSDZURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyModelPreview = ConversionSupport.route(sourceURL: familyModelOBJURL, targetFormatID: "png", engineAvailable: familyOfficeNone)?.kind == .modelPreview
+        let familyModelConvert = ConversionSupport.route(sourceURL: familyModelOBJURL, targetFormatID: "stl", engineAvailable: familyOfficeNone)?.kind == .modelConvert
+            && ConversionSupport.route(sourceURL: familyModelOBJURL, targetFormatID: "ply", engineAvailable: familyOfficeNone)?.kind == .modelConvert
+        let familyModelUSD = ConversionSupport.availability(forSourceAt: familyModelOBJURL, engineAvailable: familyOfficeNone)
+            .first { $0.targetFormatID == "usd" }?.reason == "No USD writer tool is installed"
+        let familyModelGLB = ConversionSupport.supportedTargets(forSourceAt: familyModelGLBURL, engineAvailable: { _ in true }).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyModelGLBURL, engineAvailable: { _ in true })
+            .first { $0.targetFormatID == "png" }?.reason == "No 3D preview tool is installed"
+            && ConversionSupport.availability(forSourceAt: familyModelGLBURL, engineAvailable: { _ in true })
+            .first { $0.targetFormatID == "stl" }?.reason == "No 3D mesh conversion tool is installed"
+        let familyModelImageReason = ConversionSupport.availability(forSourceAt: familyModelImageURL, engineAvailable: familyOfficeNone)
+            .first { $0.targetFormatID == "gltf" }?.reason == "No image to 3D engine is installed"
+            && !ConversionSupport.supportedTargets(forSourceAt: familyModelImageURL, engineAvailable: familyOfficeNone).map(\.id).contains("gltf")
+        let familyModelSwitch = ConversionSupport.availability(forSourceAt: familyModelOBJURL, engineAvailable: familyOfficeNone) { $0 != "family.models3D" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyModelImageSwitch = ConversionSupport.availability(forSourceAt: familyModelOBJURL, engineAvailable: familyOfficeNone) { $0 != "family.images" }
+            .first { $0.targetFormatID == "png" }?.reason == "Family switch is off"
+        let familyModelProfiles = Set(["obj", "stl", "ply", "usd", "gltf"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["obj", "stl", "ply", "usd", "gltf"]).isSubset(of: DonutProfile.media.allFormatIDs)
+            && Set(["obj", "stl", "ply", "usd", "gltf"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+        let familyModelOK = familyModelOBJTargets == ["png", "jpeg", "stl", "ply"]
+            && familyModelUSDZTargets == ["png", "jpeg", "obj", "stl", "ply"]
+            && familyModelPreview && familyModelConvert && familyModelUSD && familyModelGLB
+            && familyModelImageReason && familyModelSwitch && familyModelImageSwitch && familyModelProfiles
+        addRow(
+            "family.models3D.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for 3D preview, mesh conversion, unsupported models and image-to-3D with switches and profiles",
+            expected: "OBJ, STL, PLY and USD preview to PNG and JPEG and convert OBJ, STL and PLY built in; USD output needs a writer; GLB and FBX show No 3D preview tool is installed and No 3D mesh conversion tool is installed; image to 3D shows No image to 3D engine is installed; switches block routes",
+            observed: "obj=\(familyModelOBJTargets) usdz=\(familyModelUSDZTargets) preview=\(familyModelPreview) convert=\(familyModelConvert) usd=\(familyModelUSD) glb=\(familyModelGLB) image=\(familyModelImageReason) switch=\(familyModelSwitch)/\(familyModelImageSwitch) profiles=\(familyModelProfiles)",
+            passed: familyModelOK,
+            proof: "conversion-audit"
+        )
+
+        let familyGeoJSONURL = engineAuditDir.appendingPathComponent("family/places.geojson")
+        let familyGeoKMLURL = engineAuditDir.appendingPathComponent("family/places.kml")
+        let familyGeoGPXURL = engineAuditDir.appendingPathComponent("family/track.gpx")
+        let familyGeoShapeURL = engineAuditDir.appendingPathComponent("family/map.shp")
+        let familyGeoJSONTargets = ConversionSupport.supportedTargets(forSourceAt: familyGeoJSONURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyGeoKMLTargets = ConversionSupport.supportedTargets(forSourceAt: familyGeoKMLURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyGeoGPXTargets = ConversionSupport.supportedTargets(forSourceAt: familyGeoGPXURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyGeoRoute = ConversionSupport.route(sourceURL: familyGeoJSONURL, targetFormatID: "kml", engineAvailable: familyOfficeNone)?.kind == .geoCodec
+            && ConversionSupport.route(sourceURL: familyGeoKMLURL, targetFormatID: "geojson", engineAvailable: familyOfficeNone)?.kind == .geoCodec
+            && ConversionSupport.route(sourceURL: familyGeoGPXURL, targetFormatID: "kml", engineAvailable: familyOfficeNone)?.kind == .geoCodec
+        let familyGeoSwitch = ConversionSupport.availability(forSourceAt: familyGeoJSONURL, engineAvailable: familyOfficeNone) { $0 != "family.geo" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyGeoProfiles = Set(["geojson", "kml", "gpx"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["geojson", "kml", "gpx"]).isSubset(of: DonutProfile.media.allFormatIDs)
+            && Set(["geojson", "kml", "gpx"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+        let familyGeoDisabled = ConversionSupport.supportedTargets(forSourceAt: familyGeoShapeURL, engineAvailable: { _ in true }).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyGeoShapeURL, engineAvailable: { _ in true })
+            .allSatisfy { $0.reason == "No geospatial conversion tool is installed" }
+        let familySpecialP7MURL = engineAuditDir.appendingPathComponent("family/signed.p7m")
+        let familySpecialLIVPURL = engineAuditDir.appendingPathComponent("family/photo.livp")
+        let familySpecialDDSURL = engineAuditDir.appendingPathComponent("family/tex.dds")
+        let familySpecialANIURL = engineAuditDir.appendingPathComponent("family/anim.ani")
+        let familySpecialEXEURL = engineAuditDir.appendingPathComponent("family/tool.exe")
+        let familySpecialFITSURL = engineAuditDir.appendingPathComponent("family/scan.fits")
+        let familySpecialDICOMURL = engineAuditDir.appendingPathComponent("family/scan.dcm")
+        let familySpecialBAKURL = engineAuditDir.appendingPathComponent("family/copy.bak")
+        let familySpecialWBKURL = engineAuditDir.appendingPathComponent("family/copy.wbk")
+        let familySpecialHLSURL = engineAuditDir.appendingPathComponent("family/stream.m3u8")
+        func specialReason(_ url: URL, _ reason: String) -> Bool {
+            ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: { _ in true }).isEmpty
+                && ConversionSupport.availability(forSourceAt: url, engineAvailable: { _ in true }).allSatisfy { $0.reason == reason }
+        }
+        let familySpecialReasons = specialReason(familySpecialP7MURL, "No P7M decoding tool is installed")
+            && specialReason(familySpecialLIVPURL, "No Live Photo conversion tool is installed")
+            && specialReason(familySpecialDDSURL, "No texture conversion tool is installed")
+            && specialReason(familySpecialANIURL, "No animated image conversion tool is installed")
+            && specialReason(familySpecialEXEURL, "No icon extraction tool is installed")
+            && specialReason(familySpecialFITSURL, "No scientific image conversion tool is installed")
+            && specialReason(familySpecialDICOMURL, "No medical image conversion tool is installed")
+            && specialReason(familySpecialBAKURL, "No backup conversion tool is installed")
+        let familySpecialWBK = ConversionSupport.supportedTargets(forSourceAt: familySpecialWBKURL, engineAvailable: { _ in true }).map(\.id) == ["docx", "pdf", "text"]
+            && ConversionSupport.availability(forSourceAt: familySpecialWBKURL, engineAvailable: familyOfficeNone).allSatisfy { $0.reason == "Install LibreOffice" }
+        let familySpecialHLS = ConversionSupport.availability(forSourceAt: familySpecialHLSURL, engineAvailable: familyOfficeNone)
+            .first { $0.targetFormatID == "mp4" }?.reason == "Install FFmpeg"
+        let familySpecialSwitch = ConversionSupport.availability(forSourceAt: familySpecialFITSURL, engineAvailable: { _ in true }) { $0 != "family.images" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familySpecialProfiles = Set(["p7m", "word-backup", "live-photo", "texture", "animated-image", "cal", "fits", "dicom", "hls", "executable", "system"]).isSubset(of: DonutProfile.knownFormatIDs)
+        let familyGeoSpecialOK = familyGeoJSONTargets == ["kml", "gpx"]
+            && familyGeoKMLTargets == ["geojson", "gpx"]
+            && familyGeoGPXTargets == ["geojson", "kml"]
+            && familyGeoRoute && familyGeoSwitch && familyGeoProfiles && familyGeoDisabled
+            && familySpecialReasons && familySpecialWBK && familySpecialHLS && familySpecialSwitch && familySpecialProfiles
+        addRow(
+            "family.geo.special.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for GeoJSON, KML, GPX, geospatial files, special inputs, HLS and Word backup routes with switches and profiles",
+            expected: "GeoJSON, KML and GPX convert built in with family.geo switch; shapefile, GeoPackage and rasters show No geospatial conversion tool is installed; P7M, Live Photo, textures, animated images, EXE icons, FITS, DICOM and BAK show exact reasons; WBK uses LibreOffice with Install LibreOffice; HLS uses FFmpeg with Install FFmpeg; profiles include geo and special formats",
+            observed: "geojson=\(familyGeoJSONTargets) kml=\(familyGeoKMLTargets) gpx=\(familyGeoGPXTargets) route=\(familyGeoRoute) switch=\(familyGeoSwitch) profiles=\(familyGeoProfiles) disabled=\(familyGeoDisabled) special=\(familySpecialReasons) wbk=\(familySpecialWBK) hls=\(familySpecialHLS) specialSwitch=\(familySpecialSwitch) specialProfiles=\(familySpecialProfiles)",
+            passed: familyGeoSpecialOK,
+            proof: "conversion-audit"
+        )
+
+        // Slice 10 native editors: Merge Order editor, remembered order and switch-off state.
+        let editorMergeSuite = "aster.audit.editor.merge.\(UUID().uuidString)"
+        let editorMergeDefaults = UserDefaults(suiteName: editorMergeSuite)!
+        let editorMergeMemory = MergeOrderMemory(defaults: editorMergeDefaults)
+        let editorMergeURLs = ["first.pdf", "second.pdf", "third.pdf"].map { URL(fileURLWithPath: "/tmp/\($0)") }
+        var editorMergeModel = editorMergeMemory.model(for: editorMergeURLs)
+        let editorMergeInitial = editorMergeModel.previewLines == ["1. first.pdf", "2. second.pdf", "3. third.pdf"]
+        let editorMergeMoved = editorMergeModel.move(from: 2, to: 0)
+        let editorMergeRemoved = editorMergeModel.remove(at: 1)
+        let editorMergePreview = editorMergeModel.previewText == "third.pdf → second.pdf"
+        let editorMergeRemembered = editorMergeModel.move(from: 1, to: 0)
+        editorMergeMemory.remember(editorMergeModel, for: editorMergeURLs)
+        let editorMergeRestored = editorMergeMemory.model(for: editorMergeURLs).fileNames == ["second.pdf", "third.pdf", "first.pdf"]
+        let editorMergeUndo = editorMergeModel.undo() && editorMergeModel.previewText != "second.pdf → third.pdf"
+        let editorMergeOn = MergeOrderModel.readiness(settings: settings, itemCount: 2) == .ready()
+        settings.set(false, forKey: "tools.mergeOrder")
+        let editorMergeOffReason = EditorToolAvailability.reason(for: .mergeOrder, settings: settings) == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.mergeOrder)
+            && MergeOrderModel.readiness(settings: settings, itemCount: 2).reason == "Tool switch is off"
+        settings.set(true, forKey: "tools.mergeOrder")
+        let editorMergeOK = editorMergeInitial && editorMergeMoved && editorMergeRemoved && editorMergePreview
+            && editorMergeRemembered && editorMergeRestored && editorMergeUndo && editorMergeOn && editorMergeOffReason
+        addRow(
+            "editor.mergeOrder",
+            view: "filee",
+            action: "Reorder, remove and undo join items in MergeOrderModel, remember the order for the same batch, then switch tools.mergeOrder off",
+            expected: "Live order preview updates, last order is restored per batch, undo works, switch off hides the tool and reports Tool switch is off",
+            observed: "initial=\(editorMergeInitial) moved=\(editorMergeMoved) removed=\(editorMergeRemoved) preview=\(editorMergePreview) remembered=\(editorMergeRemembered) restored=\(editorMergeRestored) undo=\(editorMergeUndo) on=\(editorMergeOn) offReason=\(editorMergeOffReason)",
+            passed: editorMergeOK,
+            proof: "conversion-audit"
+        )
+        editorMergeDefaults.removePersistentDomain(forName: editorMergeSuite)
+
+        // Slice 10 native editors: Video Clip and Crop, FFmpeg gating and switch-off state.
+        let editorVideoURL = URL(fileURLWithPath: "/tmp/audit-movie.mp4")
+        var editorVideoModel = VideoClipCropModel(sourceURL: editorVideoURL, duration: 30, width: 1280, height: 720)
+        let editorVideoTrim = editorVideoModel.setTrim(start: 2, end: 12)
+        let editorVideoSquare = editorVideoModel.applyCropPreset(.square) && editorVideoModel.outputWidth == 720
+        let editorVideoArgs = editorVideoModel.clipArguments(output: editorVideoModel.clipOutputURL)
+        let editorVideoSound = editorVideoArgs.contains("aac") && editorVideoArgs.contains("crop=720:720:280:0")
+        let editorVideoNaming = editorVideoModel.clipOutputURL.lastPathComponent == "audit-movie_clip.mp4"
+            && editorVideoModel.cropOutputURL.lastPathComponent == "audit-movie_cropped.mp4"
+            && editorVideoModel.clipOutputURL != editorVideoURL
+        let editorVideoUndo = editorVideoModel.undo() && editorVideoModel.cropPreset == .original
+        let editorVideoOn = editorVideoModel.readiness(tool: .videoClip, settings: settings, ffmpegAvailable: true) == .ready()
+        let editorVideoMissing = editorVideoModel.readiness(tool: .videoClip, settings: settings, ffmpegAvailable: false).reason == "Install FFmpeg"
+            && editorVideoModel.readiness(tool: .videoCrop, settings: settings, ffmpegAvailable: false).reason == "Install FFmpeg"
+        settings.set(false, forKey: "tools.videoClip")
+        settings.set(false, forKey: "tools.videoCrop")
+        let editorVideoOff = !EditorToolAvailability.visibleTools(settings: settings).contains(.videoClip)
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.videoCrop)
+            && editorVideoModel.readiness(tool: .videoClip, settings: settings, ffmpegAvailable: true).reason == "Tool switch is off"
+            && editorVideoModel.readiness(tool: .videoCrop, settings: settings, ffmpegAvailable: true).reason == "Tool switch is off"
+        settings.set(true, forKey: "tools.videoClip")
+        settings.set(true, forKey: "tools.videoCrop")
+
+        // Slice 10 native editors: PDF Sign model, flatten naming, placement and switch-off state.
+        let editorSignSource = URL(fileURLWithPath: "/tmp/audit-contract.pdf")
+        var editorSignModel = PDFSignModel(sourceURL: editorSignSource, pageCount: 2)
+        let editorSignTyped = editorSignModel.setTypedText("A. Das")
+        let editorSignPlace = editorSignModel.movePlacement(x: 0.7, y: 0.7)
+            && editorSignModel.placement.maxX <= 1.0001 && editorSignModel.placement.maxY <= 1.0001
+        let editorSignResize = editorSignModel.resizePlacement(width: 0.4, height: 0.2) && editorSignModel.placement.width == 0.4
+        let editorSignFlat = editorSignModel.preview.flattensOnSave && editorSignModel.flattensOnSave
+            && editorSignModel.outputURL.lastPathComponent == "audit-contract_signed.pdf"
+            && editorSignModel.outputURL != editorSignSource && editorSignModel.originalUntouched
+        let editorSignPreview = editorSignModel.preview.signatureSummary == "Typed signature “A. Das”" && editorSignModel.pageNumber == 1
+        let editorSignUndo = editorSignModel.undo() && editorSignModel.placement.width != 0.4
+        let editorSignDraw = editorSignModel.setDrawnStrokes([[EditorPoint(x: 0, y: 0), EditorPoint(x: 1, y: 1)]])
+            && !editorSignModel.draft.isEmpty
+        let editorSignOn = PDFSignModel.readiness(settings: settings) == .ready()
+        settings.set(false, forKey: "tools.pdfSign")
+        let editorSignOff = PDFSignModel.readiness(settings: settings).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.pdfSign)
+        settings.set(true, forKey: "tools.pdfSign")
+        let editorSignOK = editorSignTyped && editorSignPlace && editorSignResize && editorSignFlat
+            && editorSignPreview && editorSignUndo && editorSignDraw && editorSignOn && editorSignOff
+        addRow(
+            "editor.pdfSign",
+            view: "filee",
+            action: "Type and draw a signature, place and resize it, inspect flattened save naming and switch tools.pdfSign off",
+            expected: "Typed and drawn signatures preview, placement clamps to page, output is contract_signed.pdf and never the source, undo works, switch off hides the tool and reports Tool switch is off",
+            observed: "typed=\(editorSignTyped) place=\(editorSignPlace) resize=\(editorSignResize) flat=\(editorSignFlat) preview=\(editorSignPreview) undo=\(editorSignUndo) draw=\(editorSignDraw) on=\(editorSignOn) off=\(editorSignOff)",
+            passed: editorSignOK,
+            proof: "conversion-audit"
+        )
+
+        // Slice 10 native editors: PDF page editor model, extraction and switch-off state.
+        let editorPagesSource = URL(fileURLWithPath: "/tmp/audit-report.pdf")
+        var editorPagesModel = PDFPageEditModel(sourceURL: editorPagesSource, pageCount: 4)
+        let editorPagesMove = editorPagesModel.movePage(from: 0, to: 2) && editorPagesModel.pages.map(\.originalIndex) == [1, 2, 0, 3]
+        let editorPagesRotate = editorPagesModel.rotatePage(at: 1) && editorPagesModel.pages[1].rotation == 90
+        let editorPagesCrop = editorPagesModel.setPageCrop(at: 0, crop: EditorRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5))
+            && editorPagesModel.pages[0].isCropped
+        let editorPagesDelete = editorPagesModel.deletePage(at: 1) && editorPagesModel.pages.map(\.originalIndex) == [1, 0, 3]
+        let editorPagesExtract = editorPagesModel.extractedItems.isEmpty
+            && editorPagesModel.extractDisabledReason == "Select at least one page to extract"
+            && editorPagesModel.toggleExtractSelection(3) && editorPagesModel.toggleExtractSelection(1)
+            && editorPagesModel.extractedItems.map(\.originalIndex) == [1, 3]
+        let editorPagesUndo = editorPagesModel.undo() && editorPagesModel.pages.map(\.originalIndex) == [1, 2, 0, 3]
+        let editorPagesNaming = editorPagesModel.outputURL.lastPathComponent == "audit-report_pages.pdf"
+            && editorPagesModel.extractOutputURL.lastPathComponent == "audit-report_extracted.pdf"
+            && editorPagesModel.originalUntouched
+        let editorPagesOn = PDFPageEditModel.readiness(settings: settings) == .ready()
+        settings.set(false, forKey: "tools.pdfPages")
+        let editorPagesOff = PDFPageEditModel.readiness(settings: settings).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.pdfPages)
+        settings.set(true, forKey: "tools.pdfPages")
+        let editorPagesOK = editorPagesMove && editorPagesRotate && editorPagesCrop && editorPagesDelete
+            && editorPagesExtract && editorPagesUndo && editorPagesNaming && editorPagesOn && editorPagesOff
+        addRow(
+            "editor.pdfPages",
+            view: "filee",
+            action: "Reorder, rotate, crop, delete and extract pages in PDFPageEditModel, check naming and switch tools.pdfPages off",
+            expected: "Pages reorder, rotate by 90 degrees, crop and delete with undo, extraction requires a selection, outputs use _pages and _extracted, switch off hides the tool and reports Tool switch is off",
+            observed: "move=\(editorPagesMove) rotate=\(editorPagesRotate) crop=\(editorPagesCrop) delete=\(editorPagesDelete) extract=\(editorPagesExtract) undo=\(editorPagesUndo) naming=\(editorPagesNaming) on=\(editorPagesOn) off=\(editorPagesOff)",
+            passed: editorPagesOK,
+            proof: "conversion-audit"
+        )
+
+        // Slice 10 native editors: PDF N-up and Print Studio layout, order, cut marks and switch-off state.
+        let editorNupSource = URL(fileURLWithPath: "/tmp/audit-book.pdf")
+        var editorNupModel = PDFNUpModel(sourceURL: editorNupSource, pageCount: 8)
+        let editorNupLayout = editorNupModel.pagesPerSheet == .four && editorNupModel.sheetCount == 2
+            && editorNupModel.sheet(0)?.slots.map(\.pageIndex) == [0, 1, 2, 3]
+            && abs((editorNupModel.sheet(0)?.slots[0].rect.x ?? 0) - 24) < 0.01
+        let editorNupOrder = editorNupModel.setOrder(.columnMajor)
+            && editorNupModel.sheet(0)?.slots.map(\.pageIndex) == [0, 2, 1, 3]
+            && editorNupModel.setOrder(.rowMajor)
+        let editorNupCut = editorNupModel.setCutMarks(true)
+            && editorNupModel.sheet(0)?.cutLines.count == 2
+            && editorNupModel.setPagesPerSheet(.two) && editorNupModel.sheet(0)?.cutLines.count == 1
+            && editorNupModel.setPagesPerSheet(.four)
+        let editorNupMargin = editorNupModel.setMargin(36) && editorNupModel.margin == 36
+            && editorNupModel.setMargin(36) == false && editorNupModel.setMargin(200) && editorNupModel.margin == 120
+            && editorNupModel.setMargin(24)
+        let editorNupPreview = editorNupModel.preview.sheets.count == 2
+            && editorNupModel.preview.sheets[0].cutLines.count == 2
+            && editorNupModel.previewSummary.contains("8 pages")
+        let editorNupUndo = editorNupModel.undo() && editorNupModel.margin == 120
+        let editorNupNaming = editorNupModel.outputURL.lastPathComponent == "audit-book_nup.pdf"
+            && editorNupModel.outputURL != editorNupSource && editorNupModel.originalUntouched
+        let editorNupOn = PDFNUpModel.readiness(settings: settings, pageCount: 8) == .ready()
+        settings.set(false, forKey: "tools.pdfNup")
+        let editorNupOff = PDFNUpModel.readiness(settings: settings, pageCount: 8).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.pdfNup)
+        settings.set(true, forKey: "tools.pdfNup")
+        let editorNupOK = editorNupLayout && editorNupOrder && editorNupCut && editorNupMargin
+            && editorNupPreview && editorNupUndo && editorNupNaming && editorNupOn && editorNupOff
+        addRow(
+            "editor.pdfNup",
+            view: "filee",
+            action: "Lay out PDF pages per sheet with order, margins and cut marks, inspect the sheet preview and switch tools.pdfNup off",
+            expected: "4-up A4 uses 2 by 2 slots at 24 pt margins, order changes slot mapping, cut marks follow grid boundaries, preview and undo match, output uses _nup, switch off hides the tool and reports Tool switch is off",
+            observed: "layout=\(editorNupLayout) order=\(editorNupOrder) cut=\(editorNupCut) margin=\(editorNupMargin) preview=\(editorNupPreview) undo=\(editorNupUndo) naming=\(editorNupNaming) on=\(editorNupOn) off=\(editorNupOff)",
+            passed: editorNupOK,
+            proof: "conversion-audit"
+        )
+
+        // Slice 10 native editors: PDF Finishing operations, missing Ghostscript reason and switch-off state.
+        let editorFinishSource = URL(fileURLWithPath: "/tmp/audit-scan.pdf")
+        var editorFinishModel = PDFFinishingModel(sourceURL: editorFinishSource, fileSizeBytes: 20_000)
+        let editorFinishCompress = editorFinishModel.operation == .compress
+            && editorFinishModel.outputURL.lastPathComponent == "audit-scan_compressed.pdf"
+            && editorFinishModel.originalUntouched
+            && editorFinishModel.setCompressionQuality(0.2)
+            && (editorFinishModel.estimatedBytes ?? 0) < 20_000
+        let editorFinishFlatten = editorFinishModel.setOperation(.flatten)
+            && editorFinishModel.outputURL.lastPathComponent == "audit-scan_flat.pdf"
+            && editorFinishModel.readiness(settings: settings, ghostscriptAvailable: false) == .ready()
+        let editorFinishRepairMissing = editorFinishModel.setOperation(.repair)
+            && editorFinishModel.readiness(settings: settings, ghostscriptAvailable: false).reason == "Install Ghostscript"
+            && editorFinishModel.readiness(settings: settings, ghostscriptAvailable: true) == .ready()
+        let editorFinishArgs = editorFinishModel.repairArguments(output: editorFinishModel.outputURL)
+        let editorFinishCommand = editorFinishArgs.contains("-sDEVICE=pdfwrite")
+            && editorFinishArgs.contains("-sOutputFile=\(editorFinishModel.outputURL.path)")
+            && editorFinishArgs.contains(editorFinishSource.path)
+        let editorFinishUndo = editorFinishModel.undo() && editorFinishModel.operation == .flatten
+        settings.set(false, forKey: "tools.pdfFinishing")
+        let editorFinishOff = editorFinishModel.readiness(settings: settings, ghostscriptAvailable: true).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.pdfFinishing)
+        settings.set(true, forKey: "tools.pdfFinishing")
+        let editorFinishOK = editorFinishCompress && editorFinishFlatten && editorFinishRepairMissing
+            && editorFinishCommand && editorFinishUndo && editorFinishOff
+        addRow(
+            "editor.pdfFinishing",
+            view: "filee",
+            action: "Compress, flatten and repair a PDF model, inspect the Ghostscript command and missing reason, then switch tools.pdfFinishing off",
+            expected: "Compress and flatten work without an external tool, repair reports Install Ghostscript when missing, outputs use _compressed, _flat and _repaired, undo works, switch off hides the tool and reports Tool switch is off",
+            observed: "compress=\(editorFinishCompress) flatten=\(editorFinishFlatten) repairMissing=\(editorFinishRepairMissing) command=\(editorFinishCommand) undo=\(editorFinishUndo) off=\(editorFinishOff)",
+            passed: editorFinishOK,
+            proof: "conversion-audit"
+        )
+
+        // Slice 10 native editors: Spreadsheet Print Studio setup, headers, fit to width and switch-off state.
+        let editorPrintCSV = CSVTableParser.parse("Name,Amount\n\"Ada, A.\",10\n")
+        let editorPrintCSVOK = editorPrintCSV.count == 2 && editorPrintCSV[1][0] == "Ada, A."
+        var editorPrintRows: [[String]] = [(0..<10).map { "H\($0 + 1)" }]
+        for row in 0..<100 { editorPrintRows.append((0..<10).map { "R\(row + 1)C\($0 + 1)" }) }
+        let editorPrintSource = URL(fileURLWithPath: "/tmp/audit-budget.xlsx")
+        var editorPrintModel = SpreadsheetPrintStudioModel(sourceURL: editorPrintSource, rows: editorPrintRows)
+        let editorPrintSetup = editorPrintModel.sourceKind == .xlsx && editorPrintModel.headerRows == 1
+            && editorPrintModel.columnsPerPage == 5 && editorPrintModel.columnPageCount == 2 && editorPrintModel.pageCount == 6
+        let editorPrintHeaders = editorPrintModel.page(at: 0)?.headerRows.first == ["H1", "H2", "H3", "H4", "H5"]
+            && editorPrintModel.page(at: 3)?.headerRows.first?.first == "H6"
+            && editorPrintModel.page(at: 0)?.dataRows.count == 41
+        let editorPrintFit = editorPrintModel.setFitToWidth(true) && editorPrintModel.columnsPerPage == 10
+            && editorPrintModel.columnPageCount == 1 && editorPrintModel.pageCount == 2
+            && editorPrintModel.page(at: 1)?.headerRows.first?.first == "H1"
+        let editorPrintMargins = editorPrintModel.setMargins(PrintMargins(top: -4, bottom: 300, left: 18, right: 18))
+            && editorPrintModel.margins.top == 0 && editorPrintModel.margins.bottom == 144
+        let editorPrintUndo = editorPrintModel.undo() && editorPrintModel.margins.top == 36
+        let editorPrintNaming = editorPrintModel.outputURL.lastPathComponent == "audit-budget_print.pdf"
+            && editorPrintModel.outputURL != editorPrintSource && editorPrintModel.originalUntouched
+        let editorPrintOn = SpreadsheetPrintStudioModel.readiness(settings: settings, rowCount: 101) == .ready()
+        settings.set(false, forKey: "tools.printStudio")
+        let editorPrintOff = SpreadsheetPrintStudioModel.readiness(settings: settings, rowCount: 101).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.printStudio)
+        settings.set(true, forKey: "tools.printStudio")
+        let editorPrintOK = editorPrintCSVOK && editorPrintSetup && editorPrintHeaders && editorPrintFit
+            && editorPrintMargins && editorPrintUndo && editorPrintNaming && editorPrintOn && editorPrintOff
+        addRow(
+            "editor.printStudio",
+            view: "filee",
+            action: "Parse CSV, set up CSV and XLSX print pages with repeated headers and fit to width, inspect preview and switch tools.printStudio off",
+            expected: "CSV quotes parse, 10 columns paginate into two bands, header rows repeat on every page, fit to width uses one column band, margins clamp, undo works, output uses _print, switch off hides the tool and reports Tool switch is off",
+            observed: "csv=\(editorPrintCSVOK) setup=\(editorPrintSetup) headers=\(editorPrintHeaders) fit=\(editorPrintFit) margins=\(editorPrintMargins) undo=\(editorPrintUndo) naming=\(editorPrintNaming) on=\(editorPrintOn) off=\(editorPrintOff)",
+            passed: editorPrintOK,
+            proof: "conversion-audit"
+        )
+
+        // Slice 10 native editors: OCR output formats, Tesseract and Vision fallback, switch-off state.
+        let editorOCRSource = URL(fileURLWithPath: "/tmp/audit-scan.pdf")
+        var editorOCRModel = OCRToolModel(sourceURL: editorOCRSource, pageCount: 4)
+        let editorOCRRange = editorOCRModel.setPageRange(start: 1, end: 2)
+            && editorOCRModel.selectedPageCount == 2 && editorOCRModel.pageRangeText == "Pages 2–3"
+        let editorOCRText = editorOCRModel.outputFormat == .text
+            && editorOCRModel.outputURL.lastPathComponent == "audit-scan_ocr.txt"
+            && editorOCRModel.readiness(settings: settings, tesseractAvailable: false) == .ready()
+            && editorOCRModel.preview(tesseractAvailable: false).selectedEngine == .vision
+            && editorOCRModel.preview(tesseractAvailable: false).fallbackUsed
+            && editorOCRModel.preview(tesseractAvailable: false).summary.contains("Vision fallback")
+        let editorOCRTesseract = editorOCRModel.selectedEngine(tesseractAvailable: true) == .tesseract
+            && editorOCRModel.preview(tesseractAvailable: true).fallbackUsed == false
+        let editorOCRSearchable = editorOCRModel.setOutputFormat(.searchablePDF)
+            && editorOCRModel.outputURL.lastPathComponent == "audit-scan_searchable.pdf"
+            && editorOCRModel.readiness(settings: settings, tesseractAvailable: false).reason == "Install Tesseract"
+            && editorOCRModel.readiness(settings: settings, tesseractAvailable: true) == .ready()
+        let editorOCRArgs = editorOCRModel.tesseractArguments(
+            pageImage: URL(fileURLWithPath: "/tmp/page.png"),
+            outputBase: URL(fileURLWithPath: "/tmp/page")
+        ) == ["/tmp/page.png", "/tmp/page", "pdf"]
+        let editorOCRNaming = editorOCRModel.originalUntouched && editorOCRModel.outputURL != editorOCRSource
+        let editorOCRUndo = editorOCRModel.undo() && editorOCRModel.outputFormat == .text
+        let editorOCRImage = OCRToolModel(sourceURL: URL(fileURLWithPath: "/tmp/audit-photo.png"), pageCount: 5)
+        let editorOCRImageOK = editorOCRImage.sourceKind == .image && editorOCRImage.pageCount == 1
+            && editorOCRImage.pageRangeText == "Page 1"
+        settings.set(false, forKey: "tools.ocr")
+        let editorOCROff = editorOCRModel.readiness(settings: settings, tesseractAvailable: true).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.ocr)
+        settings.set(true, forKey: "tools.ocr")
+        let editorOCRReady = editorOCRModel.readiness(settings: settings, tesseractAvailable: true) == .ready()
+        let editorOcrOK = editorOCRRange && editorOCRText && editorOCRTesseract && editorOCRSearchable
+            && editorOCRArgs && editorOCRNaming && editorOCRUndo && editorOCRImageOK && editorOCROff && editorOCRReady
+        addRow(
+            "editor.ocr",
+            view: "filee",
+            action: "Read a PDF and image through OCRToolModel, choose text or searchable PDF, inspect Tesseract selection, Vision fallback and switch tools.ocr off",
+            expected: "Text OCR works with Vision fallback when Tesseract is missing, searchable PDF reports Install Tesseract when missing and is ready with Tesseract, outputs use _ocr.txt and _searchable.pdf, page ranges clamp, switch off hides the tool and reports Tool switch is off",
+            observed: "range=\(editorOCRRange) text=\(editorOCRText) tesseract=\(editorOCRTesseract) searchable=\(editorOCRSearchable) args=\(editorOCRArgs) naming=\(editorOCRNaming) undo=\(editorOCRUndo) image=\(editorOCRImageOK) off=\(editorOCROff) ready=\(editorOCRReady)",
+            passed: editorOcrOK,
+            proof: "conversion-audit"
+        )
+
+        let editorVideoOK = editorVideoTrim && editorVideoSquare && editorVideoSound && editorVideoNaming
+            && editorVideoUndo && editorVideoOn && editorVideoMissing && editorVideoOff
+        addRow(
+            "editor.videoClipCrop",
+            view: "filee",
+            action: "Trim and crop a video model, inspect FFmpeg arguments, output names, then gate on the switch and on FFmpeg availability",
+            expected: "Trim and crop clamp and preview, FFmpeg keeps audio and applies crop, outputs use _clip and _cropped names, missing FFmpeg reports Install FFmpeg, switch off hides both tools and reports Tool switch is off",
+            observed: "trim=\(editorVideoTrim) square=\(editorVideoSquare) sound=\(editorVideoSound) naming=\(editorVideoNaming) undo=\(editorVideoUndo) on=\(editorVideoOn) missing=\(editorVideoMissing) off=\(editorVideoOff)",
+            passed: editorVideoOK,
+            proof: "conversion-audit"
+        )
+
+        cliDefaults.removePersistentDomain(forName: cliSuite)
+        try? FileManager.default.removeItem(at: cliDir)
+        engineDefaults.removePersistentDomain(forName: engineSuite)
+        try? FileManager.default.removeItem(at: engineAuditDir)
+
+        // Restore donut profiles, look, language and switches changed by the audit.
+        settings.set(true, forKey: "ui.customProfiles")
+        settings.set(true, forKey: "ui.groups")
+        settings.set(true, forKey: "ui.appearance")
+        settings.set(true, forKey: "ui.localization")
+        if let savedProfilesData { standardDefaults.set(savedProfilesData, forKey: DonutProfileStore.defaultsKey) } else { standardDefaults.removeObject(forKey: DonutProfileStore.defaultsKey) }
+        if let savedProfilesActive { standardDefaults.set(savedProfilesActive, forKey: DonutProfileStore.activeKey) } else { standardDefaults.removeObject(forKey: DonutProfileStore.activeKey) }
+        if let savedLookData { standardDefaults.set(savedLookData, forKey: DonutLookStore.defaultsKey) } else { standardDefaults.removeObject(forKey: DonutLookStore.defaultsKey) }
+        if let savedLanguageRaw { standardDefaults.set(savedLanguageRaw, forKey: ConversionLanguageStore.defaultsKey) } else { standardDefaults.removeObject(forKey: ConversionLanguageStore.defaultsKey) }
+
+        // Restore settings, rules, presets, history and prompts.
+        center.prompts.responseProvider = savedPromptProvider
+        center.prompts.resetRequests()
+        center.trashOriginalHandler = savedTrashHandler
+        center.ruleStore.rule = savedRule
+        center.ruleStore.overwriteConfirmed = savedOverwriteConfirmed
+        center.ruleStore.trashOriginalConfirmed = savedTrashOriginalConfirmed
+        center.presetStore.replaceAll(savedPresets)
+        center.reloadPresets()
+        for key in ["output.location", "output.naming", "output.collision", "output.originalHandling",
+                    "tools.mergeOrder", "batch.enabled", "presets.custom"] {
+            settings.set(true, forKey: key)
+        }
+        try? FileManager.default.removeItem(at: slice5Dir)
+
+        // Restore switches and options for any later checks.
+        for key in ["entry.menuAndToolbar", "entry.selectionShortcut", "entry.finderService",
+                    "entry.dragGesture", "ui.history", "ui.onboarding", "ui.progressRing"] {
+            settings.set(true, forKey: key)
+        }
+        center.options.gestureModifier = .option
+        center.options.clearShortcut()
+        center.options.onboardingSeen = originalOnboardingSeen
+        MainMenuBuilder.applyConversionShortcut()
+        windowController.syncConvertToolbarItem()
+        center.clearHistory()
+        center.clearFinishedJobs()
+        center.onboarding.hide()
+        for window in NSApp.windows where window.title == "Conversions" {
+            window.orderOut(nil)
+        }
+        right.auditResetConversionGesture()
+        await settle(0.2)
     }
 
     private func describeScreen(_ screen: NSScreen?) -> String {

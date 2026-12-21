@@ -121,6 +121,9 @@ final class PaneTableView: NSTableView {
     var onQuickLookKey: (() -> Void)?
     var onEscapeKey: (() -> Void)?
     var onMouseDown: (() -> Void)?
+    var onConversionMouseDown: ((NSEvent) -> Bool)?
+    var onConversionMouseDragged: ((NSEvent) -> Bool)?
+    var onConversionMouseUp: ((NSEvent) -> Bool)?
     var onMenu: ((NSEvent) -> NSMenu?)?
     var onDropEnter: ((NSDraggingInfo) -> NSDragOperation)?
     var onDropUpdate: ((NSDraggingInfo) -> NSDragOperation)?
@@ -158,8 +161,19 @@ final class PaneTableView: NSTableView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if onConversionMouseDown?(event) == true { return }
         onMouseDown?()
         super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if onConversionMouseDragged?(event) == true { return }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if onConversionMouseUp?(event) == true { return }
+        super.mouseUp(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -293,6 +307,10 @@ final class FileItemRootView: NSView, NSDraggingSource {
     var onDoubleClick: ((NSEvent) -> Void)?
     var onMenu: ((NSEvent) -> NSMenu?)?
     var onDragEnded: (() -> Void)?
+    var onConversionMouseDown: ((NSEvent) -> Bool)?
+    var onConversionMouseDragged: ((NSEvent) -> Bool)?
+    var onConversionMouseUp: ((NSEvent) -> Bool)?
+    private var conversionArmed = false
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         bounds.contains(convert(point, from: superview)) ? self : nil
@@ -305,15 +323,32 @@ final class FileItemRootView: NSView, NSDraggingSource {
             onDoubleClick?(event)
             return
         }
+        if onConversionMouseDown?(event) == true {
+            conversionArmed = true
+            return
+        }
         onClick?(event)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if conversionArmed {
+            _ = onConversionMouseDragged?(event)
+            return
+        }
         onDrag?(event)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if conversionArmed {
+            conversionArmed = false
+            _ = onConversionMouseUp?(event)
+            return
+        }
         onMouseUp?(event)
+    }
+
+    func resetConversionState() {
+        conversionArmed = false
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -355,6 +390,15 @@ final class FileCollectionViewItem: NSCollectionViewItem {
     }
     var onDragEnded: (() -> Void)? {
         didSet { root.onDragEnded = onDragEnded }
+    }
+    var onConversionMouseDown: ((NSEvent) -> Bool)? {
+        didSet { root.onConversionMouseDown = onConversionMouseDown }
+    }
+    var onConversionMouseDragged: ((NSEvent) -> Bool)? {
+        didSet { root.onConversionMouseDragged = onConversionMouseDragged }
+    }
+    var onConversionMouseUp: ((NSEvent) -> Bool)? {
+        didSet { root.onConversionMouseUp = onConversionMouseUp }
     }
 
     override func loadView() {
@@ -425,6 +469,10 @@ final class FileCollectionViewItem: NSCollectionViewItem {
         onDoubleClick = nil
         onMenu = nil
         onDragEnded = nil
+        onConversionMouseDown = nil
+        onConversionMouseDragged = nil
+        onConversionMouseUp = nil
+        root.resetConversionState()
     }
 
     override var isSelected: Bool {
