@@ -118,6 +118,75 @@ final class SubtitleOCRTests: XCTestCase {
     }
 }
 
+final class FontFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9b-font-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testFontPreviewsAndContainersAreBuiltIn() {
+        for (name, targets) in [
+            ("text.ttf", ["png", "jpeg", "otf", "woff"]),
+            ("text.otf", ["png", "jpeg", "ttf", "woff"]),
+            ("text.woff", ["png", "jpeg", "ttf", "otf"])
+        ] {
+            let url = file(name)
+            XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: noEngines).map(\.id), targets, name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: "png", engineAvailable: noEngines)?.kind, .fontPreview, name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: targets[2], engineAvailable: noEngines)?.kind, .fontCodec, name)
+            XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: url), "family.fonts", name)
+            let reasons = ConversionSupport.availability(forSourceAt: url, engineAvailable: noEngines)
+            XCTAssertEqual(reasons.first { $0.targetFormatID == "woff2" }?.reason, "No WOFF2 conversion tool is installed", name)
+            XCTAssertNil(reasons.first { $0.targetFormatID == "png" }?.reason, name)
+            XCTAssertNil(ConversionSupport.route(sourceURL: url, targetFormatID: "woff2", engineAvailable: allEngines), name)
+        }
+        let ttc = file("family.ttc")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: ttc, engineAvailable: noEngines).map(\.id), ["png", "jpeg"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: ttc, targetFormatID: "png", engineAvailable: noEngines)?.kind, .fontPreview)
+    }
+
+    func testWOFF2AndLegacyFontsAreDisabledWithExactReasons() {
+        let woff2 = file("web.woff2")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: woff2, engineAvailable: allEngines).isEmpty)
+        let availability = ConversionSupport.availability(forSourceAt: woff2, engineAvailable: allEngines)
+        XCTAssertEqual(availability.map(\.targetFormatID), ["png", "jpeg", "ttf", "otf", "woff"])
+        XCTAssertTrue(availability.allSatisfy { $0.reason == "No WOFF2 conversion tool is installed" })
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: woff2), "family.fonts")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "woff2")?.id, "woff2")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "woff")?.id, "woff")
+
+        for name in ["legacy.eot", "legacy.fon", "legacy.pfb"] {
+            let url = file(name)
+            XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: allEngines).isEmpty, name)
+            let reasons = ConversionSupport.availability(forSourceAt: url, engineAvailable: allEngines)
+            XCTAssertEqual(reasons.map(\.targetFormatID), ["png", "jpeg", "ttf", "otf", "woff", "woff2"], name)
+            XCTAssertTrue(reasons.allSatisfy { $0.reason == "No font conversion tool is installed" }, name)
+        }
+    }
+
+    func testFontSwitchesAndProfiles() {
+        let ttf = file("text.ttf")
+        let fontOff = ConversionSupport.availability(forSourceAt: ttf, engineAvailable: noEngines) { $0 != "family.fonts" }
+        XCTAssertTrue(fontOff.allSatisfy { $0.reason == "Family switch is off" })
+        let imageOff = ConversionSupport.availability(forSourceAt: ttf, engineAvailable: noEngines) { $0 != "family.images" }
+        XCTAssertEqual(imageOff.first { $0.targetFormatID == "png" }?.reason, "Family switch is off")
+        XCTAssertEqual(imageOff.first { $0.targetFormatID == "jpeg" }?.reason, "Family switch is off")
+        XCTAssertNil(imageOff.first { $0.targetFormatID == "otf" }?.reason)
+        XCTAssertEqual(imageOff.first { $0.targetFormatID == "woff2" }?.reason, "No WOFF2 conversion tool is installed")
+        let woff2 = file("web.woff2")
+        let woff2Off = ConversionSupport.availability(forSourceAt: woff2, engineAvailable: allEngines) { $0 != "family.fonts" }
+        XCTAssertTrue(woff2Off.allSatisfy { $0.reason == "Family switch is off" })
+        XCTAssertTrue(Set(["ttf", "otf", "woff", "woff2"]).isSubset(of: DonutProfile.knownFormatIDs))
+        XCTAssertTrue(Set(["ttf", "otf", "woff", "woff2"]).isSubset(of: DonutProfile.media.allFormatIDs))
+        XCTAssertTrue(Set(["ttf", "otf", "woff", "woff2"]).isSubset(of: DonutProfile.everything.allFormatIDs))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+        }
+    }
+}
+
 final class VectorCadFamilyTests: XCTestCase {
     private func file(_ name: String) -> URL {
         URL(fileURLWithPath: "/tmp/aster-9b-vector-\(UUID().uuidString)/\(name)")

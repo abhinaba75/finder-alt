@@ -2552,6 +2552,43 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familyFontTTFURL = engineAuditDir.appendingPathComponent("family/text.ttf")
+        let familyFontWOFF2URL = engineAuditDir.appendingPathComponent("family/web.woff2")
+        let familyFontLegacyURL = engineAuditDir.appendingPathComponent("family/legacy.eot")
+        let familyFontTTFTargets = ConversionSupport.supportedTargets(forSourceAt: familyFontTTFURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyFontTTFPreview = ConversionSupport.route(sourceURL: familyFontTTFURL, targetFormatID: "png", engineAvailable: familyOfficeNone)?.kind == .fontPreview
+        let familyFontTTFCodec = ConversionSupport.route(sourceURL: familyFontTTFURL, targetFormatID: "otf", engineAvailable: familyOfficeNone)?.kind == .fontCodec
+            && ConversionSupport.route(sourceURL: familyFontTTFURL, targetFormatID: "woff", engineAvailable: familyOfficeNone)?.kind == .fontCodec
+        let familyFontWoff2Reason = ConversionSupport.availability(forSourceAt: familyFontTTFURL, engineAvailable: familyOfficeNone)
+            .first { $0.targetFormatID == "woff2" }?.reason == "No WOFF2 conversion tool is installed"
+        let familyFontWoff2 = ConversionSupport.supportedTargets(forSourceAt: familyFontWOFF2URL, engineAvailable: { _ in true }).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyFontWOFF2URL, engineAvailable: { _ in true })
+            .allSatisfy { $0.reason == "No WOFF2 conversion tool is installed" }
+        let familyFontLegacy = ConversionSupport.supportedTargets(forSourceAt: familyFontLegacyURL, engineAvailable: { _ in true }).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyFontLegacyURL, engineAvailable: { _ in true })
+            .allSatisfy { $0.reason == "No font conversion tool is installed" }
+        let familyFontSwitch = ConversionSupport.availability(forSourceAt: familyFontTTFURL, engineAvailable: familyOfficeNone) { $0 != "family.fonts" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyFontImageSwitch = ConversionSupport.availability(forSourceAt: familyFontTTFURL, engineAvailable: familyOfficeNone) { $0 != "family.images" }
+            .first { $0.targetFormatID == "png" }?.reason == "Family switch is off"
+        let familyFontProfiles = Set(["ttf", "otf", "woff", "woff2"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["ttf", "otf", "woff", "woff2"]).isSubset(of: DonutProfile.media.allFormatIDs)
+            && Set(["ttf", "otf", "woff", "woff2"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+            && FileFormatCatalogue.format(forExtension: "woff2")?.id == "woff2"
+            && FileFormatCatalogue.format(forExtension: "woff")?.id == "woff"
+        let familyFontOK = familyFontTTFTargets == ["png", "jpeg", "otf", "woff"]
+            && familyFontTTFPreview && familyFontTTFCodec && familyFontWoff2Reason && familyFontWoff2
+            && familyFontLegacy && familyFontSwitch && familyFontImageSwitch && familyFontProfiles
+        addRow(
+            "family.fonts.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for font previews and TTF, OTF, WOFF and WOFF2 routes with switches and profiles",
+            expected: "TTF, OTF and WOFF preview to PNG and JPEG and convert containers built in; WOFF2 shows No WOFF2 conversion tool is installed; legacy fonts show No font conversion tool is installed; font and image switches block routes",
+            observed: "ttf=\(familyFontTTFTargets) preview=\(familyFontTTFPreview) codec=\(familyFontTTFCodec) woff2Reason=\(familyFontWoff2Reason) woff2=\(familyFontWoff2) legacy=\(familyFontLegacy) switch=\(familyFontSwitch)/\(familyFontImageSwitch) profiles=\(familyFontProfiles)",
+            passed: familyFontOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

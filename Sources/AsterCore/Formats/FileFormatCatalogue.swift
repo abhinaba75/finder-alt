@@ -213,7 +213,8 @@ public enum FileFormatCatalogue {
         FileFormat(id: "ttf", name: "TrueType font", category: .font, extensions: ["ttf"], viewer: nil),
         FileFormat(id: "ttc", name: "TrueType collection", category: .font, extensions: ["ttc"], viewer: nil),
         FileFormat(id: "otf", name: "OpenType font", category: .font, extensions: ["otf"], viewer: nil),
-        FileFormat(id: "woff", name: "Web font", category: .font, extensions: ["woff", "woff2"], viewer: nil),
+        FileFormat(id: "woff", name: "Web font", category: .font, extensions: ["woff"], viewer: nil),
+        FileFormat(id: "woff2", name: "WOFF2 web font", category: .font, extensions: ["woff2"], viewer: nil),
         FileFormat(id: "legacy-font", name: "Legacy font", category: .font, extensions: ["eot", "fon", "pfb", "pfm", "dfont"], viewer: nil),
 
         // MARK: CAD

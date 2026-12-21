@@ -27,6 +27,8 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case archiveCodec
     case archiveSevenZip
     case cadDrawing
+    case fontPreview
+    case fontCodec
 }
 
 /// A supported conversion from one source file to one target format.
@@ -333,6 +335,31 @@ public enum ConversionSupport {
         } else if source.category == .cad, id == "gerber" || id == "gcode" || ["gbr", "ger", "gtl", "gbl", "gts", "gto", "gko", "drl", "gcode", "gco", "nc", "ngc"].contains(ext) {
             for target in ["svg", "pdf"] {
                 planned.append(PlannedTarget(formatID: target, kind: .cadDrawing, engineID: nil))
+            }
+        } else if source.category == .font {
+            let isWOFF2 = id == "woff2" || ext == "woff2"
+            let isSFNT = id == "ttf" || id == "otf" || id == "woff" || ["ttf", "otf", "woff"].contains(ext)
+            let isPreviewable = isSFNT || id == "ttc" || ext == "ttc" || id == "dfont" || ext == "dfont"
+            if isWOFF2 {
+                for target in ["png", "jpeg", "ttf", "otf", "woff"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .fontCodec, disabledReason: "No WOFF2 conversion tool is installed"))
+                }
+            } else if isSFNT {
+                for target in ["png", "jpeg"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .fontPreview, engineID: nil))
+                }
+                for target in ["ttf", "otf", "woff"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .fontCodec, engineID: nil))
+                }
+                planned.append(PlannedTarget(formatID: "woff2", kind: .fontCodec, disabledReason: "No WOFF2 conversion tool is installed"))
+            } else if isPreviewable {
+                for target in ["png", "jpeg"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .fontPreview, engineID: nil))
+                }
+            } else {
+                for target in ["png", "jpeg", "ttf", "otf", "woff", "woff2"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .fontCodec, disabledReason: "No font conversion tool is installed"))
+                }
             }
         } else if source.category == .image {
             planned = imageFormatIDs.map { PlannedTarget(formatID: $0, kind: .imageIO, engineID: nil) }

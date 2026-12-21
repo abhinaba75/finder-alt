@@ -163,7 +163,8 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
         "yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav", "epub",
         "mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "flac", "ogg", "aac", "aiff", "wma",
         "srt", "vtt", "ass",
-        "zip", "7z", "tar", "iso", "gma", "svg", "eps", "ps", "pdfa"
+        "zip", "7z", "tar", "iso", "gma", "svg", "eps", "ps", "pdfa",
+        "ttf", "otf", "woff", "woff2"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -377,6 +378,17 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "iso"),
                     DonutProfileMember(formatID: "gma")
                 ]
+            ),
+            .group(
+                id: "group.fonts",
+                label: "Fonts",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "ttf"),
+                    DonutProfileMember(formatID: "otf"),
+                    DonutProfileMember(formatID: "woff"),
+                    DonutProfileMember(formatID: "woff2")
+                ]
             )
         ]
     )
@@ -420,7 +432,8 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "odt"),
                     DonutProfileMember(formatID: "rtf"),
                     DonutProfileMember(formatID: "pptx"),
-                    DonutProfileMember(formatID: "odp")
+                    DonutProfileMember(formatID: "hwp"),
+                    DonutProfileMember(formatID: "hwpx")
                 ]
             ),
             .group(
@@ -435,38 +448,16 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                 ]
             ),
             .group(
-                id: "group.hangul",
-                label: "Hangul",
-                icon: "folder",
-                members: [
-                    DonutProfileMember(formatID: "hwp"),
-                    DonutProfileMember(formatID: "hwpx")
-                ]
-            ),
-            .group(
                 id: "group.data",
-                label: "Data",
+                label: "Data and books",
                 icon: "folder",
                 members: [
                     DonutProfileMember(formatID: "yaml"),
                     DonutProfileMember(formatID: "xml"),
                     DonutProfileMember(formatID: "plist"),
-                    DonutProfileMember(formatID: "gpl"),
-                    DonutProfileMember(formatID: "ase"),
-                    DonutProfileMember(formatID: "act")
-                ]
-            ),
-            .group(
-                id: "group.bio",
-                label: "Bio and media",
-                icon: "folder",
-                members: [
                     DonutProfileMember(formatID: "fasta"),
-                    DonutProfileMember(formatID: "fastq"),
-                    DonutProfileMember(formatID: "pdb"),
-                    DonutProfileMember(formatID: "fcpxml"),
-                    DonutProfileMember(formatID: "wav"),
-                    DonutProfileMember(formatID: "epub")
+                    DonutProfileMember(formatID: "epub"),
+                    DonutProfileMember(formatID: "wav")
                 ]
             ),
             .group(
@@ -513,6 +504,17 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "eps"),
                     DonutProfileMember(formatID: "ps"),
                     DonutProfileMember(formatID: "pdfa")
+                ]
+            ),
+            .group(
+                id: "group.fonts",
+                label: "Fonts",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "ttf"),
+                    DonutProfileMember(formatID: "otf"),
+                    DonutProfileMember(formatID: "woff"),
+                    DonutProfileMember(formatID: "woff2")
                 ]
             )
         ]
