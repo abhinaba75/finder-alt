@@ -67,7 +67,7 @@ enum ArchiveConverter {
         let name = source.lastPathComponent.lowercased()
         if ext == "7z" {
             let binary = try sevenZipBinary(engineManager)
-            let result = try run(binary, ["l", "-slt", source.path], isCancelled: isCancelled)
+            let result = try run(binary.path, ["l", "-slt", source.path], isCancelled: isCancelled)
             guard result.status == 0 else {
                 throw EngineError(code: ConversionErrorCode.invalid.rawValue, message: message("7-Zip", result.stderr))
             }
@@ -108,7 +108,7 @@ enum ArchiveConverter {
         let ext = source.pathExtension.lowercased()
         if ext == "7z" {
             let binary = try sevenZipBinary(engineManager)
-            let result = try run(binary, ["x", "-y", "-o\(work.path)", source.path], isCancelled: isCancelled)
+            let result = try run(binary.path, ["x", "-y", "-o\(work.path)", source.path], isCancelled: isCancelled)
             guard result.status == 0 else {
                 throw EngineError(code: ConversionErrorCode.invalid.rawValue, message: message("7-Zip", result.stderr))
             }
