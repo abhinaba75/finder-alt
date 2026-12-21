@@ -2324,18 +2324,18 @@ final class UIAuditRunner {
         )
 
         let familyMarkupMD = engineAuditDir.appendingPathComponent("family/notes.md")
-        let familyMarkupRST = engineAuditDir.appendingPathComponent("family/doc.rst")
-        let familyMarkupTeX = engineAuditDir.appendingPathComponent("family/paper.tex")
+        let familyMarkupRSTURL = engineAuditDir.appendingPathComponent("family/doc.rst")
+        let familyMarkupTeXURL = engineAuditDir.appendingPathComponent("family/paper.tex")
         let familyMarkupPandocAll: (String) -> Bool = { $0 == ConversionEngineID.pandoc }
         let familyMarkupMDTargets = ConversionSupport.supportedTargets(forSourceAt: familyMarkupMD, engineAvailable: familyOfficeNone).map(\.id)
         let familyMarkupMDPandoc = ConversionSupport.supportedTargets(forSourceAt: familyMarkupMD, engineAvailable: familyMarkupPandocAll).map(\.id)
         let familyMarkupHTMLPandoc = ConversionSupport.route(sourceURL: familyMarkupMD, targetFormatID: "html", engineAvailable: familyMarkupPandocAll)?.kind == .pandoc
         let familyMarkupHTMLBuiltIn = ConversionSupport.route(sourceURL: familyMarkupMD, targetFormatID: "html", engineAvailable: familyOfficeNone)?.kind == .textCodec
-        let familyMarkupRST = ConversionSupport.supportedTargets(forSourceAt: familyMarkupRST, engineAvailable: familyMarkupPandocAll).map(\.id)
-        let familyMarkupTeX = ConversionSupport.route(sourceURL: familyMarkupTeX, targetFormatID: "html", engineAvailable: familyMarkupPandocAll)?.kind == .pandoc
-        let familyMarkupRSTNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyMarkupRST, engineAvailable: familyOfficeNone).isEmpty
-        let familyMarkupReason = ConversionSupport.availability(forSourceAt: familyMarkupRST, engineAvailable: familyOfficeNone).allSatisfy { $0.reason == "Install Pandoc" }
-        let familyMarkupSwitch = ConversionSupport.availability(forSourceAt: familyMarkupRST, engineAvailable: familyMarkupPandocAll) { key in key != "family.text" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyMarkupRST = ConversionSupport.supportedTargets(forSourceAt: familyMarkupRSTURL, engineAvailable: familyMarkupPandocAll).map(\.id)
+        let familyMarkupTeX = ConversionSupport.route(sourceURL: familyMarkupTeXURL, targetFormatID: "html", engineAvailable: familyMarkupPandocAll)?.kind == .pandoc
+        let familyMarkupRSTNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyMarkupRSTURL, engineAvailable: familyOfficeNone).isEmpty
+        let familyMarkupReason = ConversionSupport.availability(forSourceAt: familyMarkupRSTURL, engineAvailable: familyOfficeNone).allSatisfy { $0.reason == "Install Pandoc" }
+        let familyMarkupSwitch = ConversionSupport.availability(forSourceAt: familyMarkupRSTURL, engineAvailable: familyMarkupPandocAll) { key in key != "family.text" }.allSatisfy { $0.reason == "Family switch is off" }
         let familyMarkupProfiles = DonutProfile.knownFormatIDs.contains("rst") && DonutProfile.knownFormatIDs.contains("latex") && DonutProfile.documents.allFormatIDs.contains("rst")
         let familyMarkupOK = familyMarkupMDTargets == ["text", "html"]
             && familyMarkupMDPandoc == ["text", "html", "docx", "odt", "rst", "latex"]
