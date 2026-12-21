@@ -67,6 +67,13 @@ enum MainMenuBuilder {
         menu.addItem(item("Open", #selector(WorkspaceWindowController.openSelection(_:)), key: "o"))
         menu.addItem(item("Quick Look", #selector(WorkspaceWindowController.quickLookSelection(_:)), key: "y"))
         menu.addItem(item("Convert Selection…", #selector(WorkspaceWindowController.convertSelection(_:)), key: ""))
+        let toolsItem = NSMenuItem(title: "Tools", action: nil, keyEquivalent: "")
+        let toolsMenu = NSMenu(title: "Tools")
+        let mergeOrderItem = item("Edit Merge Order…", #selector(WorkspaceWindowController.editMergeOrder(_:)), key: "")
+        mergeOrderItem.representedObject = EditorToolID.mergeOrder.toggleKey
+        toolsMenu.addItem(mergeOrderItem)
+        toolsItem.submenu = toolsMenu
+        menu.addItem(toolsItem)
         menu.addItem(item("Eject", #selector(WorkspaceWindowController.ejectVolume(_:)), key: "e"))
         menu.addItem(.separator())
 
@@ -218,6 +225,21 @@ enum MainMenuBuilder {
             item.keyEquivalent = ""
             item.keyEquivalentModifierMask = []
         }
+        applyToolVisibility(settings: settings, menu: menu)
+    }
+
+    /// Hides tool menu entries whose switch is off, matching the 85 Filee
+    /// switches. The item is still validated in the workspace controller so a
+    /// stale menu cannot run a disabled tool.
+    static func applyToolVisibility(settings: ConversionSettingsStore, menu: NSMenu) {
+        for item in allItems(in: menu) {
+            guard let key = item.representedObject as? String, key.hasPrefix("tools.") else { continue }
+            item.isHidden = !settings.isMasterEnabled || !settings.isOn(key: key)
+        }
+    }
+
+    private static func allItems(in menu: NSMenu) -> [NSMenuItem] {
+        menu.items + menu.items.flatMap { $0.submenu.map { allItems(in: $0) } ?? [] }
     }
 
     static func findMenuItem(in menu: NSMenu, action: Selector) -> NSMenuItem? {

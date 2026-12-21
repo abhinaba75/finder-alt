@@ -2692,6 +2692,39 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // Slice 10 native editors: Merge Order editor, remembered order and switch-off state.
+        let editorMergeSuite = "aster.audit.editor.merge.\(UUID().uuidString)"
+        let editorMergeDefaults = UserDefaults(suiteName: editorMergeSuite)!
+        let editorMergeMemory = MergeOrderMemory(defaults: editorMergeDefaults)
+        let editorMergeURLs = ["first.pdf", "second.pdf", "third.pdf"].map { URL(fileURLWithPath: "/tmp/\($0)") }
+        var editorMergeModel = editorMergeMemory.model(for: editorMergeURLs)
+        let editorMergeInitial = editorMergeModel.previewLines == ["1. first.pdf", "2. second.pdf", "3. third.pdf"]
+        let editorMergeMoved = editorMergeModel.move(from: 2, to: 0)
+        let editorMergeRemoved = editorMergeModel.remove(at: 1)
+        let editorMergePreview = editorMergeModel.previewText == "third.pdf → second.pdf"
+        let editorMergeRemembered = editorMergeModel.move(from: 1, to: 0)
+        editorMergeMemory.remember(editorMergeModel, for: editorMergeURLs)
+        let editorMergeRestored = editorMergeMemory.model(for: editorMergeURLs).fileNames == ["second.pdf", "third.pdf", "first.pdf"]
+        let editorMergeUndo = editorMergeModel.undo() && editorMergeModel.previewText != "second.pdf → third.pdf"
+        let editorMergeOn = MergeOrderModel.readiness(settings: settings, itemCount: 2) == .ready()
+        settings.set(false, forKey: "tools.mergeOrder")
+        let editorMergeOffReason = EditorToolAvailability.reason(for: .mergeOrder, settings: settings) == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.mergeOrder)
+            && MergeOrderModel.readiness(settings: settings, itemCount: 2).reason == "Tool switch is off"
+        settings.set(true, forKey: "tools.mergeOrder")
+        let editorMergeOK = editorMergeInitial && editorMergeMoved && editorMergeRemoved && editorMergePreview
+            && editorMergeRemembered && editorMergeRestored && editorMergeUndo && editorMergeOn && editorMergeOffReason
+        addRow(
+            "editor.mergeOrder",
+            view: "filee",
+            action: "Reorder, remove and undo join items in MergeOrderModel, remember the order for the same batch, then switch tools.mergeOrder off",
+            expected: "Live order preview updates, last order is restored per batch, undo works, switch off hides the tool and reports Tool switch is off",
+            observed: "initial=\(editorMergeInitial) moved=\(editorMergeMoved) removed=\(editorMergeRemoved) preview=\(editorMergePreview) remembered=\(editorMergeRemembered) restored=\(editorMergeRestored) undo=\(editorMergeUndo) on=\(editorMergeOn) offReason=\(editorMergeOffReason)",
+            passed: editorMergeOK,
+            proof: "conversion-audit"
+        )
+        editorMergeDefaults.removePersistentDomain(forName: editorMergeSuite)
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

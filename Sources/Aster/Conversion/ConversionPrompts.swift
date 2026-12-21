@@ -122,19 +122,25 @@ final class ConversionPromptController {
     }
 }
 
-/// Small modal panel that lists the files of a joined output and lets the
-/// user move rows up or down before the batch starts.
+/// Modal panel that lists the files of a joined output before the batch starts.
+/// It reorders, removes items, shows a live order preview and remembers the
+/// last order for the same batch.
 @MainActor
 private final class MergeOrderPanelController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private let panel: NSPanel
     private let table = NSTableView()
-    private var sources: [URL]
+    private let previewLabel = NSTextField(labelWithString: "")
+    private let sources: [URL]
+    private var model: MergeOrderModel
+    private let memory = MergeOrderMemory()
     private var cancelled = false
 
     init(sources: [URL]) {
         self.sources = sources
+        let memory = MergeOrderMemory()
+        self.model = memory.model(for: sources)
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 430, height: 310),
+            contentRect: NSRect(x: 0, y: 0, width: 430, height: 360),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -148,10 +154,10 @@ private final class MergeOrderPanelController: NSObject, NSTableViewDataSource, 
     }
 
     private func buildContent() {
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 430, height: 310))
-        let label = NSTextField(labelWithString: "Arrange files in the order they will join.")
-        label.frame = NSRect(x: 16, y: 274, width: 398, height: 20)
-        label.font = .systemFont(ofSize: 13)
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 430, height: 360))
+        let label = NSTextField(labelWithString: "Arrange files in the order they will join. Remove files you do not want in the join.")
+        label.frame = NSRect(x: 16, y: 328, width: 398, height: 20)
+        label.font = .systemFont(ofSize: 12)
         content.addSubview(label)
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
@@ -167,24 +173,54 @@ private final class MergeOrderPanelController: NSObject, NSTableViewDataSource, 
         table.delegate = self
         table.setAccessibilityLabel("Merge order")
 
-        let scroll = NSScrollView(frame: NSRect(x: 16, y: 56, width: 398, height: 206))
+        let scroll = NSScrollView(frame: NSRect(x: 16, y: 92, width: 398, height: 220))
         scroll.borderType = .bezelBorder
         scroll.hasVerticalScroller = true
         scroll.documentView = table
         content.addSubview(scroll)
 
-        let up = button(title: "Move Up", action: #selector(moveUp), frame: NSRect(x: 16, y: 16, width: 88, height: 28))
-        let down = button(title: "Move Down", action: #selector(moveDown), frame: NSRect(x: 112, y: 16, width: 96, height: 28))
-        _ = button(title: "Cancel", action: #selector(cancelOrder), frame: NSRect(x: 238, y: 16, width: 80, height: 28))
-        let use = button(title: "Use Order", action: #selector(useOrder), frame: NSRect(x: 326, y: 16, width: 88, height: 28))
+        previewLabel.frame = NSRect(x: 16, y: 64, width: 398, height: 20)
+        previewLabel.font = .systemFont(ofSize: 11)
+        previewLabel.textColor = .secondaryLabelColor
+        previewLabel.lineBreakMode = .byTruncatingMiddle
+        previewLabel.setAccessibilityLabel("Order preview")
+        content.addSubview(previewLabel)
+
+        let up = button(title: "Move Up", action: #selector(moveUp), frame: NSRect(x: 16, y: 20, width: 82, height: 28))
+        let down = button(title: "Move Down", action: #selector(moveDown), frame: NSRect(x: 104, y: 20, width: 90, height: 28))
+        let remove = button(title: "Remove", action: #selector(removeSelected), frame: NSRect(x: 200, y: 20, width: 78, height: 28))
+        _ = button(title: "Cancel", action: #selector(cancelOrder), frame: NSRect(x: 284, y: 20, width: 62, height: 28))
+        let use = button(title: "Use Order", action: #selector(useOrder), frame: NSRect(x: 350, y: 20, width: 64, height: 28))
         use.keyEquivalent = "\r"
         _ = up
         _ = down
+        _ = remove
         content.addSubview(up)
         content.addSubview(down)
+        content.addSubview(remove)
         panel.contentView = content
-        if !sources.isEmpty {
+        reloadPreview()
+        if !model.items.isEmpty {
             table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        }
+    }
+
+    private func reloadPreview(selecting row: Int? = nil) {
+        table.reloadData()
+        previewLabel.stringValue = model.summary + ": " + model.previewText
+        removeButtonEnabled()
+        if let row, model.items.indices.contains(row) {
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        } else if !model.items.isEmpty {
+            let current = min(max(table.selectedRow, 0), model.items.count - 1)
+            table.selectRowIndexes(IndexSet(integer: current), byExtendingSelection: false)
+        }
+    }
+
+    private func removeButtonEnabled() {
+        for view in panel.contentView?.subviews ?? [] {
+            guard let button = view as? NSButton, button.title == "Remove" else { continue }
+            button.isEnabled = model.removeDisabledReason(at: max(table.selectedRow, 0)) == nil
         }
     }
 
@@ -204,11 +240,12 @@ private final class MergeOrderPanelController: NSObject, NSTableViewDataSource, 
         if cancelled || response == .cancel {
             return .canceled
         }
-        return .order(sources)
+        memory.remember(model, for: sources)
+        return .order(model.orderedURLs)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        sources.count
+        model.items.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -221,24 +258,26 @@ private final class MergeOrderPanelController: NSObject, NSTableViewDataSource, 
             cell.identifier = identifier
             cell.lineBreakMode = .byTruncatingMiddle
         }
-        cell.stringValue = sources[row].lastPathComponent
+        cell.stringValue = "\(row + 1). \(model.items[row].name)"
         return cell
     }
 
     @objc private func moveUp() {
         let row = table.selectedRow
-        guard row > 0, row < sources.count else { return }
-        sources = ConversionMergeOrdering.moving(sources, from: row, to: row - 1)
-        table.reloadData()
-        table.selectRowIndexes(IndexSet(integer: row - 1), byExtendingSelection: false)
+        guard model.moveUp(row) else { return }
+        reloadPreview(selecting: row - 1)
     }
 
     @objc private func moveDown() {
         let row = table.selectedRow
-        guard row >= 0, row < sources.count - 1 else { return }
-        sources = ConversionMergeOrdering.moving(sources, from: row, to: row + 2)
-        table.reloadData()
-        table.selectRowIndexes(IndexSet(integer: row + 1), byExtendingSelection: false)
+        guard model.moveDown(row) else { return }
+        reloadPreview(selecting: row + 1)
+    }
+
+    @objc private func removeSelected() {
+        let row = table.selectedRow
+        guard model.remove(at: row) else { return }
+        reloadPreview(selecting: min(row, model.items.count - 1))
     }
 
     @objc private func useOrder() {

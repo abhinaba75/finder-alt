@@ -40,6 +40,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var searchItem: NSSearchToolbarItem?
     private let pathBar = PathBarView(frame: .zero)
     private var viewOptionsController: ViewOptionsWindowController?
+    private var editorControllers: [EditorPanelController] = []
     private var activePaneCancellables = Set<AnyCancellable>()
     private var cancellables = Set<AnyCancellable>()
     private var chromeScheduled = false
@@ -678,6 +679,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     func windowWillClose(_ notification: Notification) {
+        editorControllers.removeAll()
         coordinator?.windowControllerWillClose(self)
     }
 
@@ -856,6 +858,21 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     @objc func convertFromToolbar(_ sender: Any?) {
         activePane.performConvertEntry()
+    }
+
+    @objc func editMergeOrder(_ sender: Any?) {
+        guard context.conversion.isSwitchOn(EditorToolID.mergeOrder.toggleKey) else { return }
+        let urls = activePane.model.selectedItems.map(\.url)
+        guard !urls.isEmpty else { return }
+        let view = MergeOrderEditorView(urls: urls)
+        presentEditor(title: "Merge Order", size: NSSize(width: 640, height: 440), view: AnyView(view))
+    }
+
+    private func presentEditor(title: String, size: NSSize, view: AnyView) {
+        let controller = EditorPanelController(title: title, size: size, view: view)
+        editorControllers.append(controller)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
     }
 
     @objc func moveSelectionToTrash(_ sender: Any?) {
@@ -1081,6 +1098,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return selectionCount > 0
         case #selector(newFolder(_:)):
             return !model.isVirtual
+        case #selector(editMergeOrder(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.mergeOrder.toggleKey)
 
         case #selector(ejectVolume(_:)):
             guard let volume = ejectableVolumeForActivePane() else {
