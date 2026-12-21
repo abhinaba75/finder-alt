@@ -83,7 +83,7 @@ struct PDFFinishingView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Picker("Operation", selection: Binding(
                                 get: { model.operation },
-                                set: { model.setOperation($0) }
+                                set: { _ = model.setOperation($0) }
                             )) {
                                 ForEach(PDFFinishingOperation.allCases, id: \.self) { value in
                                     Text(value.title).tag(value)
@@ -107,7 +107,7 @@ struct PDFFinishingView: View {
                                 Text("Quality")
                                 Slider(value: Binding(
                                     get: { model.compressionQuality },
-                                    set: { model.setCompressionQuality($0) }
+                                    set: { _ = model.setCompressionQuality($0) }
                                 ), in: 0.1...1.0)
                                 Text("\(Int(model.compressionQuality * 100))%")
                                     .font(.caption)
@@ -123,7 +123,7 @@ struct PDFFinishingView: View {
                                 Text("Resolution")
                                 Slider(value: Binding(
                                     get: { Double(model.flattenDPI) },
-                                    set: { model.setFlattenDPI(Int($0.rounded())) }
+                                    set: { _ = model.setFlattenDPI(Int($0.rounded())) }
                                 ), in: 72...300, step: 6)
                                 Text("\(model.flattenDPI) DPI")
                                     .font(.caption)

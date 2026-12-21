@@ -66,7 +66,7 @@ struct PDFNUpView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Picker("Pages per sheet", selection: Binding(
                                 get: { model.pagesPerSheet },
-                                set: { model.setPagesPerSheet($0) }
+                                set: { _ = model.setPagesPerSheet($0) }
                             )) {
                                 ForEach(PDFNUpPagesPerSheet.allCases, id: \.self) { value in
                                     Text("\(value.rawValue)-up (\(value.columns) × \(value.rows))").tag(value)
@@ -74,7 +74,7 @@ struct PDFNUpView: View {
                             }
                             Picker("Order", selection: Binding(
                                 get: { model.order },
-                                set: { model.setOrder($0) }
+                                set: { _ = model.setOrder($0) }
                             )) {
                                 ForEach(PDFNUpOrder.allCases, id: \.self) { value in
                                     Text(value.title).tag(value)
@@ -82,7 +82,7 @@ struct PDFNUpView: View {
                             }
                             Picker("Paper", selection: Binding(
                                 get: { model.sheetSize },
-                                set: { model.setSheetSize($0) }
+                                set: { _ = model.setSheetSize($0) }
                             )) {
                                 ForEach(PDFNUpSheetSize.allCases, id: \.self) { value in
                                     Text(value.title).tag(value)
@@ -92,7 +92,7 @@ struct PDFNUpView: View {
                                 Text("Margin")
                                 Slider(value: Binding(
                                     get: { model.margin },
-                                    set: { model.setMargin($0) }
+                                    set: { _ = model.setMargin($0) }
                                 ), in: 0...72)
                                 Text("\(Int(model.margin)) pt")
                                     .font(.caption)
@@ -101,7 +101,7 @@ struct PDFNUpView: View {
                             }
                             Toggle("Cut marks", isOn: Binding(
                                 get: { model.cutMarks },
-                                set: { model.setCutMarks($0) }
+                                set: { _ = model.setCutMarks($0) }
                             ))
                         }
                         .padding(.vertical, 4)
@@ -207,11 +207,13 @@ enum PDFNUpRenderer {
         guard preview.sheetCount > 0 else { return nil }
         let result = PDFDocument()
         let sheetSize = preview.sheetSize
+        let sheetWidth = CGFloat(sheetSize.x)
+        let sheetHeight = CGFloat(sheetSize.y)
         for sheet in preview.sheets {
-            let image = NSImage(size: NSSize(width: sheetSize.x, height: sheetSize.y))
+            let image = NSImage(size: NSSize(width: sheetWidth, height: sheetHeight))
             image.lockFocus()
             NSColor.white.setFill()
-            NSRect(x: 0, y: 0, width: sheetSize.x, height: sheetSize.y).fill()
+            NSRect(x: 0, y: 0, width: sheetWidth, height: sheetHeight).fill()
             for slot in sheet.slots {
                 guard let pageIndex = slot.pageIndex, let page = document.page(at: pageIndex) else { continue }
                 let bounds = page.bounds(for: .mediaBox)
@@ -219,10 +221,10 @@ enum PDFNUpRenderer {
                 let thumb = page.thumbnail(of: bounds.size, for: .mediaBox)
                 // Model coordinates are top-left; AppKit drawing is bottom-left.
                 let drawRect = NSRect(
-                    x: slot.rect.x,
-                    y: sheetSize.y - slot.rect.maxY,
-                    width: slot.rect.width,
-                    height: slot.rect.height
+                    x: CGFloat(slot.rect.x),
+                    y: sheetHeight - CGFloat(slot.rect.maxY),
+                    width: CGFloat(slot.rect.width),
+                    height: CGFloat(slot.rect.height)
                 )
                 let scale = min(drawRect.width / bounds.width, drawRect.height / bounds.height)
                 let fitted = NSSize(width: bounds.width * scale, height: bounds.height * scale)
@@ -239,8 +241,8 @@ enum PDFNUpRenderer {
                 for line in sheet.cutLines {
                     let path = NSBezierPath()
                     path.lineWidth = 0.5
-                    path.move(to: NSPoint(x: line.start.x, y: sheetSize.y - line.start.y))
-                    path.line(to: NSPoint(x: line.end.x, y: sheetSize.y - line.end.y))
+                    path.move(to: NSPoint(x: CGFloat(line.start.x), y: sheetHeight - CGFloat(line.start.y)))
+                    path.line(to: NSPoint(x: CGFloat(line.end.x), y: sheetHeight - CGFloat(line.end.y)))
                     path.stroke()
                 }
             }

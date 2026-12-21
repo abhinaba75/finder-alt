@@ -33,7 +33,7 @@ struct MergeOrderEditorView: View {
 
             HSplitView {
                 VStack(alignment: .leading, spacing: 0) {
-                    List(selection: $selectedIndex) {
+                    List {
                         ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
                             HStack {
                                 Text("\(index + 1).")
@@ -43,7 +43,8 @@ struct MergeOrderEditorView: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
-                            .tag(index)
+                            .contentShape(Rectangle())
+                            .onTapGesture { selectedIndex = index }
                         }
                     }
                     .listStyle(.bordered)

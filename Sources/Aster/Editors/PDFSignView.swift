@@ -103,7 +103,7 @@ struct PDFSignView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Picker("Kind", selection: Binding(
                                 get: { model.signatureKind },
-                                set: { model.setSignatureKind($0) }
+                                set: { _ = model.setSignatureKind($0) }
                             )) {
                                 ForEach(PDFSignatureKind.allCases, id: \.self) { kind in
                                     Text(kind.title).tag(kind)
@@ -114,11 +114,11 @@ struct PDFSignView: View {
                                 TextField("Type your name", text: $typedText)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: typedText) { _, newValue in
-                                        model.setTypedText(newValue)
+                                        _ = model.setTypedText(newValue)
                                     }
                             } else {
                                 SignaturePad(strokes: model.strokes) { strokes in
-                                    model.setDrawnStrokes(strokes)
+                                    _ = model.setDrawnStrokes(strokes)
                                 }
                                 .frame(height: 90)
                                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
@@ -136,20 +136,20 @@ struct PDFSignView: View {
                             HStack {
                                 Stepper("Page \(model.pageNumber) of \(model.pageCount)", value: Binding(
                                     get: { model.pageIndex },
-                                    set: { model.setPage($0); refreshPreview() }
+                                    set: { _ = model.setPage($0); refreshPreview() }
                                 ), in: 0...max(0, model.pageCount - 1))
                             }
                             slider(title: "X", value: model.placement.x, range: 0...max(0.05, 1 - model.placement.width)) { value in
-                                model.movePlacement(x: value, y: model.placement.y)
+                                _ = model.movePlacement(x: value, y: model.placement.y)
                             }
                             slider(title: "Y", value: model.placement.y, range: 0...max(0.05, 1 - model.placement.height)) { value in
-                                model.movePlacement(x: model.placement.x, y: value)
+                                _ = model.movePlacement(x: model.placement.x, y: value)
                             }
                             slider(title: "Width", value: model.placement.width, range: 0.06...1) { value in
-                                model.resizePlacement(width: value, height: model.placement.height)
+                                _ = model.resizePlacement(width: value, height: model.placement.height)
                             }
                             slider(title: "Height", value: model.placement.height, range: 0.04...1) { value in
-                                model.resizePlacement(width: model.placement.width, height: value)
+                                _ = model.resizePlacement(width: model.placement.width, height: value)
                             }
                         }
                         .padding(.vertical, 4)
@@ -256,6 +256,7 @@ struct PDFSignView: View {
 }
 
 /// Draws strokes on a canvas and reports normalized strokes in top-left space.
+@MainActor
 struct SignaturePad: NSViewRepresentable {
     let strokes: [[EditorPoint]]
     let onChange: ([[EditorPoint]]) -> Void
@@ -320,9 +321,9 @@ final class SignatureCanvasView: NSView {
             path.lineWidth = 2
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
-            path.move(to: NSPoint(x: stroke[0].x * bounds.width, y: stroke[0].y * bounds.height))
+            path.move(to: NSPoint(x: CGFloat(stroke[0].x) * bounds.width, y: CGFloat(stroke[0].y) * bounds.height))
             for point in stroke.dropFirst() {
-                path.line(to: NSPoint(x: point.x * bounds.width, y: point.y * bounds.height))
+                path.line(to: NSPoint(x: CGFloat(point.x) * bounds.width, y: CGFloat(point.y) * bounds.height))
             }
             path.stroke()
         }
@@ -358,10 +359,10 @@ enum PDFSignRenderer {
         // Model placement uses a top-left origin; AppKit drawing here uses a
         // bottom-left origin, so convert the Y position.
         let rect = NSRect(
-            x: placement.x * pageSize.width,
-            y: (1 - placement.maxY) * pageSize.height,
-            width: placement.width * pageSize.width,
-            height: placement.height * pageSize.height
+            x: CGFloat(placement.x) * pageSize.width,
+            y: CGFloat(1 - placement.maxY) * pageSize.height,
+            width: CGFloat(placement.width) * pageSize.width,
+            height: CGFloat(placement.height) * pageSize.height
         )
         switch signature.kind {
         case .typed:
@@ -392,9 +393,9 @@ enum PDFSignRenderer {
                 path.lineCapStyle = .round
                 path.lineJoinStyle = .round
                 let first = stroke[0]
-                path.move(to: NSPoint(x: rect.minX + first.x * rect.width, y: rect.maxY - first.y * rect.height))
+                path.move(to: NSPoint(x: rect.minX + CGFloat(first.x) * rect.width, y: rect.maxY - CGFloat(first.y) * rect.height))
                 for point in stroke.dropFirst() {
-                    path.line(to: NSPoint(x: rect.minX + point.x * rect.width, y: rect.maxY - point.y * rect.height))
+                    path.line(to: NSPoint(x: rect.minX + CGFloat(point.x) * rect.width, y: rect.maxY - CGFloat(point.y) * rect.height))
                 }
                 path.stroke()
             }

@@ -43,7 +43,7 @@ struct PDFPageEditorView: View {
             EditorReasonBanner(reason: readiness.reason)
 
             HSplitView {
-                List(selection: $selectedIndex) {
+                List {
                     ForEach(Array(model.previews.enumerated()), id: \.element.originalIndex) { index, preview in
                         HStack(spacing: 10) {
                             if let image = thumbnails[preview.originalIndex] {
@@ -66,7 +66,6 @@ struct PDFPageEditorView: View {
                             }
                             Spacer()
                         }
-                        .tag(index)
                         .contentShape(Rectangle())
                         .onTapGesture { selectedIndex = index }
                     }
@@ -126,27 +125,27 @@ struct PDFPageEditorView: View {
                                 HStack {
                                     Toggle("Selected page for extract", isOn: Binding(
                                         get: { model.selectedForExtract.contains(item.originalIndex) },
-                                        set: { _ in model.toggleExtractSelection(item.originalIndex) }
+                                        set: { _ in _ = model.toggleExtractSelection(item.originalIndex) }
                                     ))
                                     Spacer()
                                     Button("Apply to All") { model.cropAll(item.crop) }
                                         .controlSize(.small)
                                     Button("Full") {
-                                        model.setPageCrop(at: selectedIndex, crop: .unit)
+                                        _ = model.setPageCrop(at: selectedIndex, crop: .unit)
                                     }
                                     .controlSize(.small)
                                 }
                                 cropSlider(title: "Left", value: item.crop.minX, range: 0...0.8) { value in
-                                    model.setPageCrop(at: selectedIndex, crop: EditorRect(x: value, y: item.crop.y, width: min(item.crop.width, 1 - value), height: item.crop.height))
+                                    _ = model.setPageCrop(at: selectedIndex, crop: EditorRect(x: value, y: item.crop.y, width: min(item.crop.width, 1 - value), height: item.crop.height))
                                 }
                                 cropSlider(title: "Top", value: item.crop.minY, range: 0...0.8) { value in
-                                    model.setPageCrop(at: selectedIndex, crop: EditorRect(x: item.crop.x, y: value, width: item.crop.width, height: min(item.crop.height, 1 - value)))
+                                    _ = model.setPageCrop(at: selectedIndex, crop: EditorRect(x: item.crop.x, y: value, width: item.crop.width, height: min(item.crop.height, 1 - value)))
                                 }
                                 cropSlider(title: "Width", value: item.crop.width, range: 0.05...1) { value in
-                                    model.setPageCrop(at: selectedIndex, crop: EditorRect(x: item.crop.x, y: item.crop.y, width: value, height: item.crop.height))
+                                    _ = model.setPageCrop(at: selectedIndex, crop: EditorRect(x: item.crop.x, y: item.crop.y, width: value, height: item.crop.height))
                                 }
                                 cropSlider(title: "Height", value: item.crop.height, range: 0.05...1) { value in
-                                    model.setPageCrop(at: selectedIndex, crop: EditorRect(x: item.crop.x, y: item.crop.y, width: item.crop.width, height: value))
+                                    _ = model.setPageCrop(at: selectedIndex, crop: EditorRect(x: item.crop.x, y: item.crop.y, width: item.crop.width, height: value))
                                 }
                             }
                             .padding(.vertical, 4)
@@ -263,10 +262,10 @@ enum PDFPageEditorRenderer {
     private static func renderedImage(from thumbnail: NSImage, item: PDFPageEditItem, baseSize: NSSize) -> NSImage? {
         let crop = item.crop.clampedUnit(minimum: 0.05)
         let sourceRect = NSRect(
-            x: crop.x * baseSize.width,
-            y: (1 - crop.maxY) * baseSize.height,
-            width: max(1, crop.width * baseSize.width),
-            height: max(1, crop.height * baseSize.height)
+            x: CGFloat(crop.x) * baseSize.width,
+            y: CGFloat(1 - crop.maxY) * baseSize.height,
+            width: max(1, CGFloat(crop.width) * baseSize.width),
+            height: max(1, CGFloat(crop.height) * baseSize.height)
         )
         let cropped = NSImage(size: sourceRect.size)
         cropped.lockFocus()

@@ -100,7 +100,7 @@ struct VideoClipCropView: View {
                                 Text("In")
                                 Slider(value: Binding(
                                     get: { model.trimStart },
-                                    set: { model.setTrimStart($0) }
+                                    set: { _ = model.setTrimStart($0) }
                                 ), in: 0...max(0.2, model.duration - 0.1))
                                 Text(String(format: "%.1fs", model.trimStart))
                                     .monospacedDigit()
@@ -110,7 +110,7 @@ struct VideoClipCropView: View {
                                 Text("Out")
                                 Slider(value: Binding(
                                     get: { model.trimEnd },
-                                    set: { model.setTrimEnd($0) }
+                                    set: { _ = model.setTrimEnd($0) }
                                 ), in: 0.1...max(0.2, model.duration))
                                 Text(String(format: "%.1fs", model.trimEnd))
                                     .monospacedDigit()
@@ -121,7 +121,7 @@ struct VideoClipCropView: View {
                                 .foregroundStyle(.secondary)
                             Picker("Mode", selection: Binding(
                                 get: { model.clipMode },
-                                set: { model.setClipMode($0) }
+                                set: { _ = model.setClipMode($0) }
                             )) {
                                 ForEach(VideoClipMode.allCases, id: \.self) { mode in
                                     Text(mode.title).tag(mode)
@@ -136,7 +136,7 @@ struct VideoClipCropView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Picker("Preset", selection: Binding(
                                 get: { model.cropPreset },
-                                set: { model.applyCropPreset($0) }
+                                set: { _ = model.applyCropPreset($0) }
                             )) {
                                 ForEach(VideoCropPreset.presets, id: \.self) { preset in
                                     Text(preset.title).tag(preset)

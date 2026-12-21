@@ -11,7 +11,7 @@ struct SpreadsheetPrintStudioView: View {
     let center: ConversionCenter
 
     @State private var model: SpreadsheetPrintStudioModel
-    @State private var loadError: String?
+    @State private var loadError: String? = nil
     @State private var status: String?
 
     init(url: URL, center: ConversionCenter) {
@@ -77,7 +77,7 @@ struct SpreadsheetPrintStudioView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Picker("Paper", selection: Binding(
                                 get: { model.pageSize },
-                                set: { model.setPageSize($0) }
+                                set: { _ = model.setPageSize($0) }
                             )) {
                                 ForEach(PrintPageSize.allCases, id: \.self) { value in
                                     Text(value.title).tag(value)
@@ -85,7 +85,7 @@ struct SpreadsheetPrintStudioView: View {
                             }
                             Picker("Orientation", selection: Binding(
                                 get: { model.orientation },
-                                set: { model.setOrientation($0) }
+                                set: { _ = model.setOrientation($0) }
                             )) {
                                 ForEach(PrintOrientation.allCases, id: \.self) { value in
                                     Text(value.title).tag(value)
@@ -94,21 +94,21 @@ struct SpreadsheetPrintStudioView: View {
                             .pickerStyle(.segmented)
                             Stepper("Header rows: \(model.headerRows)", value: Binding(
                                 get: { model.headerRows },
-                                set: { model.setHeaderRows($0) }
+                                set: { _ = model.setHeaderRows($0) }
                             ), in: 0...max(0, model.rowCount))
                             Toggle("Fit to width", isOn: Binding(
                                 get: { model.fitToWidth },
-                                set: { model.setFitToWidth($0) }
+                                set: { _ = model.setFitToWidth($0) }
                             ))
                             Toggle("Grid lines", isOn: Binding(
                                 get: { model.gridLines },
-                                set: { model.setGridLines($0) }
+                                set: { _ = model.setGridLines($0) }
                             ))
                             HStack {
                                 Text("Scale")
                                 Slider(value: Binding(
                                     get: { model.scale },
-                                    set: { model.setScale($0) }
+                                    set: { _ = model.setScale($0) }
                                 ), in: 0.5...2.0)
                                 Text("\(Int(model.effectiveScale * 100))%")
                                     .font(.caption)
@@ -122,16 +122,16 @@ struct SpreadsheetPrintStudioView: View {
                     GroupBox("Margins") {
                         VStack(alignment: .leading, spacing: 6) {
                             marginRow("Top", value: model.margins.top) { value in
-                                var margins = model.margins; margins.top = value; model.setMargins(margins)
+                                var margins = model.margins; margins.top = value; _ = model.setMargins(margins)
                             }
                             marginRow("Bottom", value: model.margins.bottom) { value in
-                                var margins = model.margins; margins.bottom = value; model.setMargins(margins)
+                                var margins = model.margins; margins.bottom = value; _ = model.setMargins(margins)
                             }
                             marginRow("Left", value: model.margins.left) { value in
-                                var margins = model.margins; margins.left = value; model.setMargins(margins)
+                                var margins = model.margins; margins.left = value; _ = model.setMargins(margins)
                             }
                             marginRow("Right", value: model.margins.right) { value in
-                                var margins = model.margins; margins.right = value; model.setMargins(margins)
+                                var margins = model.margins; margins.right = value; _ = model.setMargins(margins)
                             }
                         }
                         .padding(.vertical, 4)
@@ -409,18 +409,20 @@ enum SpreadsheetPrintRenderer {
         let result = PDFDocument()
         let size = model.pageSizePoints
         let margins = model.margins.clamped
-        let cellWidth = SpreadsheetPrintStudioModel.columnWidth * model.effectiveScale
-        let cellHeight = SpreadsheetPrintStudioModel.rowHeight * model.effectiveScale
+        let sheetWidth = CGFloat(size.x)
+        let sheetHeight = CGFloat(size.y)
+        let cellWidth = CGFloat(SpreadsheetPrintStudioModel.columnWidth * model.effectiveScale)
+        let cellHeight = CGFloat(SpreadsheetPrintStudioModel.rowHeight * model.effectiveScale)
         let font = NSFont.systemFont(ofSize: max(6, min(11, cellHeight * 0.5)))
         let bold = NSFont.boldSystemFont(ofSize: font.pointSize)
         for page in model.pages {
-            let image = NSImage(size: NSSize(width: size.x, height: size.y))
+            let image = NSImage(size: NSSize(width: sheetWidth, height: sheetHeight))
             image.lockFocus()
             NSColor.white.setFill()
-            NSRect(x: 0, y: 0, width: size.x, height: size.y).fill()
-            var y = size.y - margins.top - cellHeight
+            NSRect(x: 0, y: 0, width: sheetWidth, height: sheetHeight).fill()
+            var y = sheetHeight - CGFloat(margins.top) - cellHeight
             func drawRow(_ row: [String], isHeader: Bool) {
-                var x = margins.left
+                var x = CGFloat(margins.left)
                 for cell in row {
                     let rect = NSRect(x: x, y: y, width: cellWidth, height: cellHeight)
                     let paragraph = NSMutableParagraphStyle()

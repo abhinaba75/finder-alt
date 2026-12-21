@@ -191,6 +191,8 @@ public struct EditorRect: Equatable, Codable, Sendable {
 
     public static let unit = EditorRect(x: 0, y: 0, width: 1, height: 1)
 
+    public var minX: Double { x }
+    public var minY: Double { y }
     public var maxX: Double { x + width }
     public var maxY: Double { y + height }
     public var center: EditorPoint { EditorPoint(x: x + width / 2, y: y + height / 2) }

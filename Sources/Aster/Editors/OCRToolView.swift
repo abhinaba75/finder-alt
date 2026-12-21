@@ -97,7 +97,7 @@ struct OCRToolView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Picker("Output", selection: Binding(
                                 get: { model.outputFormat },
-                                set: { model.setOutputFormat($0); resetRecognition() }
+                                set: { _ = model.setOutputFormat($0); resetRecognition() }
                             )) {
                                 ForEach(OCROutputFormat.allCases, id: \.self) { format in
                                     Text(format.title).tag(format)
@@ -108,11 +108,11 @@ struct OCRToolView: View {
                                 HStack {
                                     Stepper("From page \(model.pageStart + 1)", value: Binding(
                                         get: { model.pageStart },
-                                        set: { model.setPageRange(start: $0, end: max($0, model.pageEnd)); resetRecognition() }
+                                        set: { _ = model.setPageRange(start: $0, end: max($0, model.pageEnd)); resetRecognition() }
                                     ), in: 0...max(0, model.pageCount - 1))
                                     Stepper("To page \(model.pageEnd + 1)", value: Binding(
                                         get: { model.pageEnd },
-                                        set: { model.setPageRange(start: min(model.pageStart, $0), end: $0); resetRecognition() }
+                                        set: { _ = model.setPageRange(start: min(model.pageStart, $0), end: $0); resetRecognition() }
                                     ), in: 0...max(0, model.pageCount - 1))
                                 }
                             }

@@ -60,6 +60,7 @@ final class EditorPanelController: NSWindowController {
 }
 
 /// Shared status line used by editor panels to show the exact disabled reason.
+@MainActor
 struct EditorReasonBanner: View {
     let reason: String?
 
@@ -81,6 +82,7 @@ struct EditorReasonBanner: View {
 }
 
 /// Shared preview frame for an editor page or media snapshot.
+@MainActor
 struct EditorPreviewFrame<Content: View>: View {
     let title: String
     @ViewBuilder var content: () -> Content
