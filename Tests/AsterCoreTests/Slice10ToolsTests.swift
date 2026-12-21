@@ -157,6 +157,55 @@ final class Slice10ToolsTests: XCTestCase {
         XCTAssertFalse(EditorToolAvailability.visibleTools(settings: off).contains(.pdfSign))
     }
 
+    func testPDFPageEditModelReordersDeletesRotatesCropsExtractsAndUndoes() {
+        let source = URL(fileURLWithPath: "/tmp/report.pdf")
+        var model = PDFPageEditModel(sourceURL: source, pageCount: 4)
+        XCTAssertEqual(model.pages.count, 4)
+        XCTAssertTrue(model.previews[0].label.contains("Page 1"))
+        XCTAssertTrue(model.movePage(from: 0, to: 2))
+        XCTAssertEqual(model.pages.map(\.originalIndex), [1, 2, 0, 3])
+        XCTAssertTrue(model.rotatePage(at: 1))
+        XCTAssertEqual(model.pages[1].rotation, 90)
+        XCTAssertTrue(model.rotatePage(at: 1))
+        XCTAssertTrue(model.rotatePage(at: 1))
+        XCTAssertTrue(model.rotatePage(at: 1))
+        XCTAssertEqual(model.pages[1].rotation, 0)
+        XCTAssertTrue(model.setPageCrop(at: 0, crop: EditorRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5)))
+        XCTAssertEqual(model.pages[0].crop, EditorRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5))
+        XCTAssertTrue(model.cropAll(EditorRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6)))
+        XCTAssertTrue(model.pages.allSatisfy { $0.crop == EditorRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6) })
+        XCTAssertTrue(model.deletePage(at: 1))
+        XCTAssertEqual(model.pages.map(\.originalIndex), [1, 0, 3])
+        XCTAssertEqual(model.extractDisabledReason, "Select at least one page to extract")
+        XCTAssertTrue(model.toggleExtractSelection(3))
+        XCTAssertTrue(model.toggleExtractSelection(1))
+        XCTAssertEqual(model.extractedItems.map(\.originalIndex), [1, 3])
+        XCTAssertNil(model.extractDisabledReason)
+        XCTAssertTrue(model.undo())
+        XCTAssertEqual(model.pages.map(\.originalIndex), [1, 2, 0, 3])
+        XCTAssertTrue(model.undo())
+        XCTAssertEqual(model.pages.map(\.originalIndex), [1, 2, 0, 3])
+        XCTAssertTrue(model.deletePage(at: 0))
+        XCTAssertTrue(model.deletePage(at: 0))
+        XCTAssertTrue(model.deletePage(at: 0))
+        XCTAssertEqual(model.pages.count, 1)
+        XCTAssertEqual(model.deleteDisabledReason, "Keep at least one page")
+        XCTAssertFalse(model.deletePage(at: 0))
+        XCTAssertEqual(model.outputURL.lastPathComponent, "report_pages.pdf")
+        XCTAssertEqual(model.extractOutputURL.lastPathComponent, "report_extracted.pdf")
+        XCTAssertTrue(model.originalUntouched)
+        XCTAssertTrue(model.reset())
+        XCTAssertEqual(model.pages.count, 4)
+        XCTAssertTrue(model.selectedForExtract.isEmpty)
+    }
+
+    func testPDFPageEditorSwitchOffBlocksReadiness() {
+        let off = settings("tools.pdfPages")
+        XCTAssertEqual(PDFPageEditModel.readiness(settings: off), .blocked("Tool switch is off"))
+        XCTAssertFalse(EditorToolAvailability.visibleTools(settings: off).contains(.pdfPages))
+        XCTAssertEqual(PDFPageEditModel.readiness(settings: settings()), .ready())
+    }
+
     func testAllSlice10SwitchesExistInCatalogue() {
         for tool in EditorToolID.allCases {
             XCTAssertTrue(ConversionSettingsKeys.allToggles.contains { $0.key == tool.toggleKey }, tool.toggleKey)

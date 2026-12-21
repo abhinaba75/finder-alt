@@ -2779,6 +2779,39 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // Slice 10 native editors: PDF page editor model, extraction and switch-off state.
+        let editorPagesSource = URL(fileURLWithPath: "/tmp/audit-report.pdf")
+        var editorPagesModel = PDFPageEditModel(sourceURL: editorPagesSource, pageCount: 4)
+        let editorPagesMove = editorPagesModel.movePage(from: 0, to: 2) && editorPagesModel.pages.map(\.originalIndex) == [1, 2, 0, 3]
+        let editorPagesRotate = editorPagesModel.rotatePage(at: 1) && editorPagesModel.pages[1].rotation == 90
+        let editorPagesCrop = editorPagesModel.setPageCrop(at: 0, crop: EditorRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5))
+            && editorPagesModel.pages[0].isCropped
+        let editorPagesDelete = editorPagesModel.deletePage(at: 1) && editorPagesModel.pages.map(\.originalIndex) == [1, 0, 3]
+        let editorPagesExtract = editorPagesModel.extractedItems.isEmpty
+            && editorPagesModel.extractDisabledReason == "Select at least one page to extract"
+            && editorPagesModel.toggleExtractSelection(3) && editorPagesModel.toggleExtractSelection(1)
+            && editorPagesModel.extractedItems.map(\.originalIndex) == [1, 3]
+        let editorPagesUndo = editorPagesModel.undo() && editorPagesModel.pages.map(\.originalIndex) == [1, 2, 0, 3]
+        let editorPagesNaming = editorPagesModel.outputURL.lastPathComponent == "audit-report_pages.pdf"
+            && editorPagesModel.extractOutputURL.lastPathComponent == "audit-report_extracted.pdf"
+            && editorPagesModel.originalUntouched
+        let editorPagesOn = PDFPageEditModel.readiness(settings: settings) == .ready()
+        settings.set(false, forKey: "tools.pdfPages")
+        let editorPagesOff = PDFPageEditModel.readiness(settings: settings).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.pdfPages)
+        settings.set(true, forKey: "tools.pdfPages")
+        let editorPagesOK = editorPagesMove && editorPagesRotate && editorPagesCrop && editorPagesDelete
+            && editorPagesExtract && editorPagesUndo && editorPagesNaming && editorPagesOn && editorPagesOff
+        addRow(
+            "editor.pdfPages",
+            view: "filee",
+            action: "Reorder, rotate, crop, delete and extract pages in PDFPageEditModel, check naming and switch tools.pdfPages off",
+            expected: "Pages reorder, rotate by 90 degrees, crop and delete with undo, extraction requires a selection, outputs use _pages and _extracted, switch off hides the tool and reports Tool switch is off",
+            observed: "move=\(editorPagesMove) rotate=\(editorPagesRotate) crop=\(editorPagesCrop) delete=\(editorPagesDelete) extract=\(editorPagesExtract) undo=\(editorPagesUndo) naming=\(editorPagesNaming) on=\(editorPagesOn) off=\(editorPagesOff)",
+            passed: editorPagesOK,
+            proof: "conversion-audit"
+        )
+
         let editorVideoOK = editorVideoTrim && editorVideoSquare && editorVideoSound && editorVideoNaming
             && editorVideoUndo && editorVideoOn && editorVideoMissing && editorVideoOff
         addRow(
