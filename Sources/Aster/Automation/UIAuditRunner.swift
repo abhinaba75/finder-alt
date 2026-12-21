@@ -2923,6 +2923,49 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // Slice 10 native editors: OCR output formats, Tesseract and Vision fallback, switch-off state.
+        let editorOCRSource = URL(fileURLWithPath: "/tmp/audit-scan.pdf")
+        var editorOCRModel = OCRToolModel(sourceURL: editorOCRSource, pageCount: 4)
+        let editorOCRRange = editorOCRModel.setPageRange(start: 1, end: 2)
+            && editorOCRModel.selectedPageCount == 2 && editorOCRModel.pageRangeText == "Pages 2–3"
+        let editorOCRText = editorOCRModel.outputFormat == .text
+            && editorOCRModel.outputURL.lastPathComponent == "audit-scan_ocr.txt"
+            && editorOCRModel.readiness(settings: settings, tesseractAvailable: false) == .ready()
+            && editorOCRModel.preview(tesseractAvailable: false).selectedEngine == .vision
+            && editorOCRModel.preview(tesseractAvailable: false).fallbackUsed
+            && editorOCRModel.preview(tesseractAvailable: false).summary.contains("Vision fallback")
+        let editorOCRTesseract = editorOCRModel.selectedEngine(tesseractAvailable: true) == .tesseract
+            && editorOCRModel.preview(tesseractAvailable: true).fallbackUsed == false
+        let editorOCRSearchable = editorOCRModel.setOutputFormat(.searchablePDF)
+            && editorOCRModel.outputURL.lastPathComponent == "audit-scan_searchable.pdf"
+            && editorOCRModel.readiness(settings: settings, tesseractAvailable: false).reason == "Install Tesseract"
+            && editorOCRModel.readiness(settings: settings, tesseractAvailable: true) == .ready()
+        let editorOCRArgs = editorOCRModel.tesseractArguments(
+            pageImage: URL(fileURLWithPath: "/tmp/page.png"),
+            outputBase: URL(fileURLWithPath: "/tmp/page")
+        ) == ["/tmp/page.png", "/tmp/page", "pdf"]
+        let editorOCRNaming = editorOCRModel.originalUntouched && editorOCRModel.outputURL != editorOCRSource
+        let editorOCRUndo = editorOCRModel.undo() && editorOCRModel.outputFormat == .text
+        let editorOCRImage = OCRToolModel(sourceURL: URL(fileURLWithPath: "/tmp/audit-photo.png"), pageCount: 5)
+        let editorOCRImageOK = editorOCRImage.sourceKind == .image && editorOCRImage.pageCount == 1
+            && editorOCRImage.pageRangeText == "Page 1"
+        settings.set(false, forKey: "tools.ocr")
+        let editorOCROff = editorOCRModel.readiness(settings: settings, tesseractAvailable: true).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.ocr)
+        settings.set(true, forKey: "tools.ocr")
+        let editorOCRReady = editorOCRModel.readiness(settings: settings, tesseractAvailable: true) == .ready()
+        let editorOcrOK = editorOCRRange && editorOCRText && editorOCRTesseract && editorOCRSearchable
+            && editorOCRArgs && editorOCRNaming && editorOCRUndo && editorOCRImageOK && editorOCROff && editorOCRReady
+        addRow(
+            "editor.ocr",
+            view: "filee",
+            action: "Read a PDF and image through OCRToolModel, choose text or searchable PDF, inspect Tesseract selection, Vision fallback and switch tools.ocr off",
+            expected: "Text OCR works with Vision fallback when Tesseract is missing, searchable PDF reports Install Tesseract when missing and is ready with Tesseract, outputs use _ocr.txt and _searchable.pdf, page ranges clamp, switch off hides the tool and reports Tool switch is off",
+            observed: "range=\(editorOCRRange) text=\(editorOCRText) tesseract=\(editorOCRTesseract) searchable=\(editorOCRSearchable) args=\(editorOCRArgs) naming=\(editorOCRNaming) undo=\(editorOCRUndo) image=\(editorOCRImageOK) off=\(editorOCROff) ready=\(editorOCRReady)",
+            passed: editorOcrOK,
+            proof: "conversion-audit"
+        )
+
         let editorVideoOK = editorVideoTrim && editorVideoSquare && editorVideoSound && editorVideoNaming
             && editorVideoUndo && editorVideoOn && editorVideoMissing && editorVideoOff
         addRow(

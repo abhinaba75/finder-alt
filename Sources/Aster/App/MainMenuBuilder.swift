@@ -96,6 +96,10 @@ enum MainMenuBuilder {
         let printStudioItem = item("Spreadsheet Print Studio…", #selector(WorkspaceWindowController.openPrintStudio(_:)), key: "")
         printStudioItem.representedObject = EditorToolID.printStudio.toggleKey
         toolsMenu.addItem(printStudioItem)
+        toolsMenu.addItem(.separator())
+        let ocrItem = item("Recognize Text…", #selector(WorkspaceWindowController.recognizeText(_:)), key: "")
+        ocrItem.representedObject = EditorToolID.ocr.toggleKey
+        toolsMenu.addItem(ocrItem)
         toolsItem.submenu = toolsMenu
         menu.addItem(toolsItem)
         menu.addItem(item("Eject", #selector(WorkspaceWindowController.ejectVolume(_:)), key: "e"))
