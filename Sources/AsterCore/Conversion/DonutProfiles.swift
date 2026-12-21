@@ -164,7 +164,7 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
         "mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "flac", "ogg", "aac", "aiff", "wma",
         "srt", "vtt", "ass",
         "zip", "7z", "tar", "iso", "gma", "svg", "eps", "ps", "pdfa",
-        "ttf", "otf", "woff", "woff2"
+        "ttf", "otf", "woff", "woff2", "obj", "stl", "ply", "usd", "gltf"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -389,6 +389,18 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "woff"),
                     DonutProfileMember(formatID: "woff2")
                 ]
+            ),
+            .group(
+                id: "group.models",
+                label: "3D models",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "obj"),
+                    DonutProfileMember(formatID: "stl"),
+                    DonutProfileMember(formatID: "ply"),
+                    DonutProfileMember(formatID: "usd"),
+                    DonutProfileMember(formatID: "gltf")
+                ]
             )
         ]
     )
@@ -453,11 +465,11 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                 icon: "folder",
                 members: [
                     DonutProfileMember(formatID: "yaml"),
-                    DonutProfileMember(formatID: "xml"),
-                    DonutProfileMember(formatID: "plist"),
                     DonutProfileMember(formatID: "fasta"),
                     DonutProfileMember(formatID: "epub"),
-                    DonutProfileMember(formatID: "wav")
+                    DonutProfileMember(formatID: "wav"),
+                    DonutProfileMember(formatID: "woff"),
+                    DonutProfileMember(formatID: "woff2")
                 ]
             ),
             .group(
@@ -497,24 +509,27 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
             ),
             .group(
                 id: "group.vector",
-                label: "Vector",
+                label: "Vector and fonts",
                 icon: "folder",
                 members: [
                     DonutProfileMember(formatID: "svg"),
                     DonutProfileMember(formatID: "eps"),
                     DonutProfileMember(formatID: "ps"),
-                    DonutProfileMember(formatID: "pdfa")
+                    DonutProfileMember(formatID: "pdfa"),
+                    DonutProfileMember(formatID: "ttf"),
+                    DonutProfileMember(formatID: "otf")
                 ]
             ),
             .group(
-                id: "group.fonts",
-                label: "Fonts",
+                id: "group.models",
+                label: "3D models",
                 icon: "folder",
                 members: [
-                    DonutProfileMember(formatID: "ttf"),
-                    DonutProfileMember(formatID: "otf"),
-                    DonutProfileMember(formatID: "woff"),
-                    DonutProfileMember(formatID: "woff2")
+                    DonutProfileMember(formatID: "obj"),
+                    DonutProfileMember(formatID: "stl"),
+                    DonutProfileMember(formatID: "ply"),
+                    DonutProfileMember(formatID: "usd"),
+                    DonutProfileMember(formatID: "gltf")
                 ]
             )
         ]

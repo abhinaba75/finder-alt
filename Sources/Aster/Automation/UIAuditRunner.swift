@@ -2589,6 +2589,46 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familyModelOBJURL = engineAuditDir.appendingPathComponent("family/cube.obj")
+        let familyModelUSDZURL = engineAuditDir.appendingPathComponent("family/cube.usdz")
+        let familyModelGLBURL = engineAuditDir.appendingPathComponent("family/scene.glb")
+        let familyModelImageURL = engineAuditDir.appendingPathComponent("family/photo.png")
+        let familyModelOBJTargets = ConversionSupport.supportedTargets(forSourceAt: familyModelOBJURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyModelUSDZTargets = ConversionSupport.supportedTargets(forSourceAt: familyModelUSDZURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyModelPreview = ConversionSupport.route(sourceURL: familyModelOBJURL, targetFormatID: "png", engineAvailable: familyOfficeNone)?.kind == .modelPreview
+        let familyModelConvert = ConversionSupport.route(sourceURL: familyModelOBJURL, targetFormatID: "stl", engineAvailable: familyOfficeNone)?.kind == .modelConvert
+            && ConversionSupport.route(sourceURL: familyModelOBJURL, targetFormatID: "ply", engineAvailable: familyOfficeNone)?.kind == .modelConvert
+        let familyModelUSD = ConversionSupport.availability(forSourceAt: familyModelOBJURL, engineAvailable: familyOfficeNone)
+            .first { $0.targetFormatID == "usd" }?.reason == "No USD writer tool is installed"
+        let familyModelGLB = ConversionSupport.supportedTargets(forSourceAt: familyModelGLBURL, engineAvailable: { _ in true }).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyModelGLBURL, engineAvailable: { _ in true })
+            .first { $0.targetFormatID == "png" }?.reason == "No 3D preview tool is installed"
+            && ConversionSupport.availability(forSourceAt: familyModelGLBURL, engineAvailable: { _ in true })
+            .first { $0.targetFormatID == "stl" }?.reason == "No 3D mesh conversion tool is installed"
+        let familyModelImageReason = ConversionSupport.availability(forSourceAt: familyModelImageURL, engineAvailable: familyOfficeNone)
+            .first { $0.targetFormatID == "gltf" }?.reason == "No image to 3D engine is installed"
+            && !ConversionSupport.supportedTargets(forSourceAt: familyModelImageURL, engineAvailable: familyOfficeNone).map(\.id).contains("gltf")
+        let familyModelSwitch = ConversionSupport.availability(forSourceAt: familyModelOBJURL, engineAvailable: familyOfficeNone) { $0 != "family.models3D" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyModelImageSwitch = ConversionSupport.availability(forSourceAt: familyModelOBJURL, engineAvailable: familyOfficeNone) { $0 != "family.images" }
+            .first { $0.targetFormatID == "png" }?.reason == "Family switch is off"
+        let familyModelProfiles = Set(["obj", "stl", "ply", "usd", "gltf"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["obj", "stl", "ply", "usd", "gltf"]).isSubset(of: DonutProfile.media.allFormatIDs)
+            && Set(["obj", "stl", "ply", "usd", "gltf"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+        let familyModelOK = familyModelOBJTargets == ["png", "jpeg", "stl", "ply"]
+            && familyModelUSDZTargets == ["png", "jpeg", "obj", "stl", "ply"]
+            && familyModelPreview && familyModelConvert && familyModelUSD && familyModelGLB
+            && familyModelImageReason && familyModelSwitch && familyModelImageSwitch && familyModelProfiles
+        addRow(
+            "family.models3D.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for 3D preview, mesh conversion, unsupported models and image-to-3D with switches and profiles",
+            expected: "OBJ, STL, PLY and USD preview to PNG and JPEG and convert OBJ, STL and PLY built in; USD output needs a writer; GLB and FBX show No 3D preview tool is installed and No 3D mesh conversion tool is installed; image to 3D shows No image to 3D engine is installed; switches block routes",
+            observed: "obj=\(familyModelOBJTargets) usdz=\(familyModelUSDZTargets) preview=\(familyModelPreview) convert=\(familyModelConvert) usd=\(familyModelUSD) glb=\(familyModelGLB) image=\(familyModelImageReason) switch=\(familyModelSwitch)/\(familyModelImageSwitch) profiles=\(familyModelProfiles)",
+            passed: familyModelOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

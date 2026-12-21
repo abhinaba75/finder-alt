@@ -118,6 +118,74 @@ final class SubtitleOCRTests: XCTestCase {
     }
 }
 
+final class Model3DFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9b-model-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testCommonMeshesPreviewAndConvertBuiltIn() {
+        for (name, targets) in [
+            ("cube.obj", ["png", "jpeg", "stl", "ply"]),
+            ("cube.stl", ["png", "jpeg", "obj", "ply"]),
+            ("cube.ply", ["png", "jpeg", "obj", "stl"]),
+            ("cube.usdz", ["png", "jpeg", "obj", "stl", "ply"])
+        ] {
+            let url = file(name)
+            XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: noEngines).map(\.id), targets, name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: "png", engineAvailable: noEngines)?.kind, .modelPreview, name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: targets[2], engineAvailable: noEngines)?.kind, .modelConvert, name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: "png", engineAvailable: noEngines)?.engineID, nil, name)
+            XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: url), "family.models3D", name)
+        }
+        let obj = file("cube.obj")
+        let availability = ConversionSupport.availability(forSourceAt: obj, engineAvailable: noEngines)
+        XCTAssertEqual(availability.first { $0.targetFormatID == "usd" }?.reason, "No USD writer tool is installed")
+        XCTAssertEqual(availability.first { $0.targetFormatID == "gltf" }?.reason, "No 3D mesh conversion tool is installed")
+        XCTAssertNil(availability.first { $0.targetFormatID == "stl" }?.reason)
+        XCTAssertNil(ConversionSupport.route(sourceURL: obj, targetFormatID: "usd", engineAvailable: allEngines))
+    }
+
+    func testUnsupportedModelsGiveExactPreviewAndMeshReasons() {
+        for name in ["scene.glb", "scene.gltf", "mesh.fbx", "part.3mf"] {
+            let url = file(name)
+            XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: allEngines).isEmpty, name)
+            let availability = ConversionSupport.availability(forSourceAt: url, engineAvailable: allEngines)
+            XCTAssertEqual(availability.first { $0.targetFormatID == "png" }?.reason, "No 3D preview tool is installed", name)
+            XCTAssertEqual(availability.first { $0.targetFormatID == "jpeg" }?.reason, "No 3D preview tool is installed", name)
+            let meshReasons = availability.filter { ["obj", "stl", "ply", "usd"].contains($0.targetFormatID) }
+            XCTAssertTrue(meshReasons.allSatisfy { $0.reason == "No 3D mesh conversion tool is installed" }, name)
+            XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: url), "family.models3D", name)
+        }
+    }
+
+    func testImageTo3DNeedsAnEngineAndSwitchesRespected() {
+        let png = file("photo.png")
+        let availability = ConversionSupport.availability(forSourceAt: png, engineAvailable: allEngines)
+        XCTAssertEqual(availability.first { $0.targetFormatID == "gltf" }?.reason, "No image to 3D engine is installed")
+        XCTAssertFalse(ConversionSupport.supportedTargets(forSourceAt: png, engineAvailable: allEngines).map(\.id).contains("gltf"))
+        let modelOff = ConversionSupport.availability(forSourceAt: png, engineAvailable: allEngines) { $0 != "family.models3D" }
+        XCTAssertEqual(modelOff.first { $0.targetFormatID == "gltf" }?.reason, "Family switch is off")
+        XCTAssertNil(modelOff.first { $0.targetFormatID == "jpeg" }?.reason)
+
+        let obj = file("cube.obj")
+        let sourceOff = ConversionSupport.availability(forSourceAt: obj, engineAvailable: allEngines) { $0 != "family.models3D" }
+        XCTAssertTrue(sourceOff.allSatisfy { $0.reason == "Family switch is off" })
+        let imageOff = ConversionSupport.availability(forSourceAt: obj, engineAvailable: allEngines) { $0 != "family.images" }
+        XCTAssertEqual(imageOff.first { $0.targetFormatID == "png" }?.reason, "Family switch is off")
+        XCTAssertEqual(imageOff.first { $0.targetFormatID == "jpeg" }?.reason, "Family switch is off")
+        XCTAssertNil(imageOff.first { $0.targetFormatID == "stl" }?.reason)
+        XCTAssertTrue(Set(["obj", "stl", "ply", "usd", "gltf"]).isSubset(of: DonutProfile.knownFormatIDs))
+        XCTAssertTrue(Set(["obj", "stl", "ply", "usd", "gltf"]).isSubset(of: DonutProfile.media.allFormatIDs))
+        XCTAssertTrue(Set(["obj", "stl", "ply", "usd", "gltf"]).isSubset(of: DonutProfile.everything.allFormatIDs))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+        }
+    }
+}
+
 final class FontFamilyTests: XCTestCase {
     private func file(_ name: String) -> URL {
         URL(fileURLWithPath: "/tmp/aster-9b-font-\(UUID().uuidString)/\(name)")

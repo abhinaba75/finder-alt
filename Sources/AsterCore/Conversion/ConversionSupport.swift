@@ -29,6 +29,8 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case cadDrawing
     case fontPreview
     case fontCodec
+    case modelPreview
+    case modelConvert
 }
 
 /// A supported conversion from one source file to one target format.
@@ -366,6 +368,27 @@ public enum ConversionSupport {
             planned.append(PlannedTarget(formatID: "pdf", kind: .imageToPDF, engineID: nil))
             planned.append(PlannedTarget(formatID: "text", kind: .tesseract, engineID: ConversionEngineID.tesseract))
             planned.append(PlannedTarget(formatID: "text", kind: .visionOCR, engineID: nil))
+            planned.append(PlannedTarget(formatID: "gltf", kind: .modelConvert, disabledReason: "No image to 3D engine is installed"))
+        } else if source.category == .threeD {
+            let previewable = id == "obj" || id == "stl" || id == "ply" || id == "usd"
+                || ["obj", "stl", "ply", "usd", "usda", "usdc", "usdz"].contains(ext)
+            if previewable {
+                for target in ["png", "jpeg"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .modelPreview, engineID: nil))
+                }
+                for target in ["obj", "stl", "ply"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .modelConvert, engineID: nil))
+                }
+                planned.append(PlannedTarget(formatID: "usd", kind: .modelConvert, disabledReason: "No USD writer tool is installed"))
+                planned.append(PlannedTarget(formatID: "gltf", kind: .modelConvert, disabledReason: "No 3D mesh conversion tool is installed"))
+            } else {
+                for target in ["png", "jpeg"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .modelPreview, disabledReason: "No 3D preview tool is installed"))
+                }
+                for target in ["obj", "stl", "ply", "usd", "gltf"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .modelConvert, disabledReason: "No 3D mesh conversion tool is installed"))
+                }
+            }
         } else if source.category == .pdf {
             planned = pdfImageFormatIDs.map { PlannedTarget(formatID: $0, kind: .pdfToImage, engineID: nil) }
             planned.append(PlannedTarget(formatID: "docx", kind: .libreOffice, engineID: ConversionEngineID.libreOffice))

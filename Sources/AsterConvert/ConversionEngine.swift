@@ -95,6 +95,8 @@ enum ConversionEngine {
                 try CadDrawingConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .fontPreview, .fontCodec:
                 try FontConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
+            case .modelPreview, .modelConvert:
+                try Model3DConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .libreOffice, .officeToImage, .ghostscript, .pandoc, .tesseract, .rhwp, .unhwp, .ffmpeg, .calibre:
                 try ExternalEngineConverter.convert(
                     route: route,
