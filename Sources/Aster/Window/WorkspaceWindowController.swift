@@ -868,6 +868,22 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         presentEditor(title: "Merge Order", size: NSSize(width: 640, height: 440), view: AnyView(view))
     }
 
+    @objc func clipVideo(_ sender: Any?) {
+        openVideoEditor(for: .videoClip)
+    }
+
+    @objc func cropVideo(_ sender: Any?) {
+        openVideoEditor(for: .videoCrop)
+    }
+
+    private func openVideoEditor(for tool: EditorToolID) {
+        guard context.conversion.isSwitchOn(tool.toggleKey) else { return }
+        let urls = activePane.model.selectedItems.map(\.url)
+        guard let url = urls.first else { return }
+        let view = VideoClipCropView(url: url, center: context.conversion, initialTool: tool)
+        presentEditor(title: tool == .videoCrop ? "Crop Video" : "Clip Video", size: NSSize(width: 760, height: 560), view: AnyView(view))
+    }
+
     private func presentEditor(title: String, size: NSSize, view: AnyView) {
         let controller = EditorPanelController(title: title, size: size, view: view)
         editorControllers.append(controller)
@@ -1100,6 +1116,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             return !model.isVirtual
         case #selector(editMergeOrder(_:)):
             return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.mergeOrder.toggleKey)
+        case #selector(clipVideo(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.videoClip.toggleKey)
+        case #selector(cropVideo(_:)):
+            return selectionCount > 0 && context.conversion.isSwitchOn(EditorToolID.videoCrop.toggleKey)
 
         case #selector(ejectVolume(_:)):
             guard let volume = ejectableVolumeForActivePane() else {

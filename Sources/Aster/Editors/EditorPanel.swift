@@ -1,6 +1,37 @@
 import AppKit
 import SwiftUI
 
+struct EditorProcessError: Error, LocalizedError, Sendable {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+/// Runs an optional external engine binary with arguments and captures stderr
+/// for the editor status line. Used only after an explicit export action.
+enum EditorProcessRunner {
+    static func run(binary: String, arguments: [String]) -> Result<Void, EditorProcessError> {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = arguments
+        let errorPipe = Pipe()
+        process.standardError = errorPipe
+        process.standardOutput = Pipe()
+        do {
+            try process.run()
+        } catch {
+            return .failure(EditorProcessError(message: "Could not run \(binary): \(error.localizedDescription)"))
+        }
+        process.waitUntilExit()
+        if process.terminationStatus == 0 {
+            return .success(())
+        }
+        let data = errorPipe.fileHandleForReading.readDataToEndOfFile()
+        let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let detail = text.isEmpty ? "Exit status \(process.terminationStatus)" : text
+        return .failure(EditorProcessError(message: String(detail.prefix(400))))
+    }
+}
+
 /// Common utility panel host for native editor views.
 @MainActor
 final class EditorPanelController: NSWindowController {

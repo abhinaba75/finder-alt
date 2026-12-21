@@ -2725,6 +2725,40 @@ final class UIAuditRunner {
         )
         editorMergeDefaults.removePersistentDomain(forName: editorMergeSuite)
 
+        // Slice 10 native editors: Video Clip and Crop, FFmpeg gating and switch-off state.
+        let editorVideoURL = URL(fileURLWithPath: "/tmp/audit-movie.mp4")
+        var editorVideoModel = VideoClipCropModel(sourceURL: editorVideoURL, duration: 30, width: 1280, height: 720)
+        let editorVideoTrim = editorVideoModel.setTrim(start: 2, end: 12)
+        let editorVideoSquare = editorVideoModel.applyCropPreset(.square) && editorVideoModel.outputWidth == 720
+        let editorVideoArgs = editorVideoModel.clipArguments(output: editorVideoModel.clipOutputURL)
+        let editorVideoSound = editorVideoArgs.contains("aac") && editorVideoArgs.contains("crop=720:720:280:0")
+        let editorVideoNaming = editorVideoModel.clipOutputURL.lastPathComponent == "audit-movie_clip.mp4"
+            && editorVideoModel.cropOutputURL.lastPathComponent == "audit-movie_cropped.mp4"
+            && editorVideoModel.clipOutputURL != editorVideoURL
+        let editorVideoUndo = editorVideoModel.undo() && editorVideoModel.cropPreset == .original
+        let editorVideoOn = editorVideoModel.readiness(tool: .videoClip, settings: settings, ffmpegAvailable: true) == .ready()
+        let editorVideoMissing = editorVideoModel.readiness(tool: .videoClip, settings: settings, ffmpegAvailable: false).reason == "Install FFmpeg"
+            && editorVideoModel.readiness(tool: .videoCrop, settings: settings, ffmpegAvailable: false).reason == "Install FFmpeg"
+        settings.set(false, forKey: "tools.videoClip")
+        settings.set(false, forKey: "tools.videoCrop")
+        let editorVideoOff = !EditorToolAvailability.visibleTools(settings: settings).contains(.videoClip)
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.videoCrop)
+            && editorVideoModel.readiness(tool: .videoClip, settings: settings, ffmpegAvailable: true).reason == "Tool switch is off"
+            && editorVideoModel.readiness(tool: .videoCrop, settings: settings, ffmpegAvailable: true).reason == "Tool switch is off"
+        settings.set(true, forKey: "tools.videoClip")
+        settings.set(true, forKey: "tools.videoCrop")
+        let editorVideoOK = editorVideoTrim && editorVideoSquare && editorVideoSound && editorVideoNaming
+            && editorVideoUndo && editorVideoOn && editorVideoMissing && editorVideoOff
+        addRow(
+            "editor.videoClipCrop",
+            view: "filee",
+            action: "Trim and crop a video model, inspect FFmpeg arguments, output names, then gate on the switch and on FFmpeg availability",
+            expected: "Trim and crop clamp and preview, FFmpeg keeps audio and applies crop, outputs use _clip and _cropped names, missing FFmpeg reports Install FFmpeg, switch off hides both tools and reports Tool switch is off",
+            observed: "trim=\(editorVideoTrim) square=\(editorVideoSquare) sound=\(editorVideoSound) naming=\(editorVideoNaming) undo=\(editorVideoUndo) on=\(editorVideoOn) missing=\(editorVideoMissing) off=\(editorVideoOff)",
+            passed: editorVideoOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

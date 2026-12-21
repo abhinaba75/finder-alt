@@ -72,6 +72,13 @@ enum MainMenuBuilder {
         let mergeOrderItem = item("Edit Merge Order…", #selector(WorkspaceWindowController.editMergeOrder(_:)), key: "")
         mergeOrderItem.representedObject = EditorToolID.mergeOrder.toggleKey
         toolsMenu.addItem(mergeOrderItem)
+        toolsMenu.addItem(.separator())
+        let clipVideoItem = item("Clip Video…", #selector(WorkspaceWindowController.clipVideo(_:)), key: "")
+        clipVideoItem.representedObject = EditorToolID.videoClip.toggleKey
+        toolsMenu.addItem(clipVideoItem)
+        let cropVideoItem = item("Crop Video…", #selector(WorkspaceWindowController.cropVideo(_:)), key: "")
+        cropVideoItem.representedObject = EditorToolID.videoCrop.toggleKey
+        toolsMenu.addItem(cropVideoItem)
         toolsItem.submenu = toolsMenu
         menu.addItem(toolsItem)
         menu.addItem(item("Eject", #selector(WorkspaceWindowController.ejectVolume(_:)), key: "e"))
