@@ -133,6 +133,14 @@ enum ExternalEngineConverter {
         case "pdfa":
             device = "pdfwrite"
             extra = ["-dPDFA=2", "-dPDFACompatibilityPolicy=1", "-sColorConversionStrategy=RGB", "-sProcessColorModel=DeviceRGB"]
+        case "pdf":
+            device = "pdfwrite"
+        case "png":
+            device = "png16m"
+            extra = ["-r150"]
+        case "jpeg":
+            device = "jpeg"
+            extra = ["-r150", "-dJPEGQ=90"]
         case "eps":
             device = "eps2write"
         case "ps":

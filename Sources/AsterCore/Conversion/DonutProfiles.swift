@@ -163,7 +163,7 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
         "yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav", "epub",
         "mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "flac", "ogg", "aac", "aiff", "wma",
         "srt", "vtt", "ass",
-        "zip", "7z", "tar", "iso", "gma"
+        "zip", "7z", "tar", "iso", "gma", "svg", "eps", "ps", "pdfa"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -502,6 +502,17 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "tar"),
                     DonutProfileMember(formatID: "iso"),
                     DonutProfileMember(formatID: "gma")
+                ]
+            ),
+            .group(
+                id: "group.vector",
+                label: "Vector",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "svg"),
+                    DonutProfileMember(formatID: "eps"),
+                    DonutProfileMember(formatID: "ps"),
+                    DonutProfileMember(formatID: "pdfa")
                 ]
             )
         ]

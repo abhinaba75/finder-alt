@@ -26,6 +26,7 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case visionOCR
     case archiveCodec
     case archiveSevenZip
+    case cadDrawing
 }
 
 /// A supported conversion from one source file to one target format.
@@ -164,6 +165,7 @@ public enum ConversionSupport {
     public static func familyKey(forFormatID id: String) -> String? {
         if id == "hwpx" || id == "hwp" { return "family.hwp" }
         if id == "eml" || id == "mail" { return "family.documents" }
+        if ["svg", "eps", "ps", "ai"].contains(id) { return "family.vector" }
         if dataFormatIDs.contains(id) || paletteFormatIDs.contains(id) || bioFormatIDs.contains(id) || id == "fcpxml" {
             return "family.data"
         }
@@ -178,6 +180,7 @@ public enum ConversionSupport {
         switch format.id {
         case "hwp", "hwpx": return "family.hwp"
         case "eml", "mail": return "family.documents"
+        case "svg", "eps", "ps", "ai": return "family.vector"
         case "rst", "latex": return "family.text"
         case "midi": return "family.audio"
         case "subtitle", "srt", "vtt", "ass": return "family.subtitles"
@@ -206,6 +209,8 @@ public enum ConversionSupport {
                 return "family.spreadsheets"
             case "subtitle", "srt", "vtt", "ass":
                 return "family.subtitles"
+            case "svg", "eps", "ps", "ai":
+                return "family.vector"
             default:
                 if dataFormatIDs.contains(format.id) || paletteFormatIDs.contains(format.id)
                     || bioFormatIDs.contains(format.id) || format.id == "fcpxml" {
@@ -250,6 +255,7 @@ public enum ConversionSupport {
         case "latex": return "LaTeX"
         case "eps": return "EPS"
         case "ps": return "PS"
+        case "svg": return "SVG"
         case "text": return "TXT"
         case "html": return "HTML"
         case "hwp": return "HWP"
@@ -311,7 +317,24 @@ public enum ConversionSupport {
         let id = source.id
         var planned: [PlannedTarget] = []
 
-        if source.category == .image {
+        if id == "svg" || ["svg", "svgz"].contains(ext) {
+            planned.append(PlannedTarget(formatID: "pdf", kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+            for target in ["png", "jpeg"] {
+                planned.append(PlannedTarget(formatID: target, kind: .officeToImage, engineID: ConversionEngineID.libreOffice))
+            }
+        } else if id == "eps" || id == "ps" || ["eps", "ps", "epsf", "epsi"].contains(ext) {
+            for target in ["pdf", "pdfa", "png", "jpeg", "eps", "ps"] {
+                planned.append(PlannedTarget(formatID: target, kind: .ghostscript, engineID: ConversionEngineID.ghostscript))
+            }
+        } else if source.category == .cad, id == "dwg" || ["dwg", "dxf", "dgn"].contains(ext) {
+            for target in ["pdf", "svg", "png"] {
+                planned.append(PlannedTarget(formatID: target, kind: .cadDrawing, disabledReason: "No CAD conversion tool is installed"))
+            }
+        } else if source.category == .cad, id == "gerber" || id == "gcode" || ["gbr", "ger", "gtl", "gbl", "gts", "gto", "gko", "drl", "gcode", "gco", "nc", "ngc"].contains(ext) {
+            for target in ["svg", "pdf"] {
+                planned.append(PlannedTarget(formatID: target, kind: .cadDrawing, engineID: nil))
+            }
+        } else if source.category == .image {
             planned = imageFormatIDs.map { PlannedTarget(formatID: $0, kind: .imageIO, engineID: nil) }
             planned.append(PlannedTarget(formatID: "pdf", kind: .imageToPDF, engineID: nil))
             planned.append(PlannedTarget(formatID: "text", kind: .tesseract, engineID: ConversionEngineID.tesseract))

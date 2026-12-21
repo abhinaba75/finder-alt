@@ -2507,6 +2507,51 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familyVectorSVGURL = engineAuditDir.appendingPathComponent("family/logo.svg")
+        let familyVectorEPSURL = engineAuditDir.appendingPathComponent("family/drawing.eps")
+        let familyVectorAll: (String) -> Bool = { _ in true }
+        let familyVectorSVGTargets = ConversionSupport.supportedTargets(forSourceAt: familyVectorSVGURL, engineAvailable: familyVectorAll).map(\.id)
+        let familyVectorEPSTargets = ConversionSupport.supportedTargets(forSourceAt: familyVectorEPSURL, engineAvailable: familyVectorAll).map(\.id)
+        let familyVectorSVGRoute = ConversionSupport.route(sourceURL: familyVectorSVGURL, targetFormatID: "pdf", engineAvailable: familyVectorAll)?.kind == .libreOffice
+        let familyVectorSVGImage = ConversionSupport.route(sourceURL: familyVectorSVGURL, targetFormatID: "png", engineAvailable: familyVectorAll)?.kind == .officeToImage
+        let familyVectorEPSRoute = ConversionSupport.route(sourceURL: familyVectorEPSURL, targetFormatID: "pdfa", engineAvailable: familyVectorAll)?.kind == .ghostscript
+        let familyVectorEPSTargetsOK = ConversionSupport.route(sourceURL: familyVectorEPSURL, targetFormatID: "png", engineAvailable: familyVectorAll)?.kind == .ghostscript
+        let familyVectorReasons = ConversionSupport.availability(forSourceAt: familyVectorSVGURL, engineAvailable: familyOfficeNone)
+            .allSatisfy { $0.reason == "Install LibreOffice" }
+            && ConversionSupport.availability(forSourceAt: familyVectorEPSURL, engineAvailable: familyOfficeNone)
+            .allSatisfy { $0.reason == "Install Ghostscript" }
+        let familyVectorSwitch = ConversionSupport.availability(forSourceAt: familyVectorSVGURL, engineAvailable: familyVectorAll) { $0 != "family.vector" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyVectorProfiles = Set(["svg", "eps", "ps", "pdfa"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["svg", "eps", "ps", "pdfa"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+        let familyCadGerberURL = engineAuditDir.appendingPathComponent("family/board.gbr")
+        let familyCadGCodeURL = engineAuditDir.appendingPathComponent("family/part.gcode")
+        let familyCadDWGURL = engineAuditDir.appendingPathComponent("family/plan.dwg")
+        let familyCadGerberTargets = ConversionSupport.supportedTargets(forSourceAt: familyCadGerberURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyCadGCodeTargets = ConversionSupport.supportedTargets(forSourceAt: familyCadGCodeURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyCadRoute = ConversionSupport.route(sourceURL: familyCadGerberURL, targetFormatID: "svg", engineAvailable: familyOfficeNone)?.kind == .cadDrawing
+            && ConversionSupport.route(sourceURL: familyCadGCodeURL, targetFormatID: "pdf", engineAvailable: familyOfficeNone)?.kind == .cadDrawing
+        let familyCadDWG = ConversionSupport.supportedTargets(forSourceAt: familyCadDWGURL, engineAvailable: familyVectorAll).isEmpty
+            && ConversionSupport.availability(forSourceAt: familyCadDWGURL, engineAvailable: familyVectorAll)
+            .allSatisfy { $0.reason == "No CAD conversion tool is installed" }
+        let familyCadSwitch = ConversionSupport.availability(forSourceAt: familyCadGCodeURL, engineAvailable: familyOfficeNone) { $0 != "family.cad" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyVectorCadOK = familyVectorSVGTargets == ["pdf", "png", "jpeg"]
+            && familyVectorEPSTargets == ["pdf", "pdfa", "png", "jpeg", "ps"]
+            && familyVectorSVGRoute && familyVectorSVGImage && familyVectorEPSRoute && familyVectorEPSTargetsOK
+            && familyVectorReasons && familyVectorSwitch && familyVectorProfiles
+            && familyCadGerberTargets == ["svg", "pdf"] && familyCadGCodeTargets == ["svg", "pdf"]
+            && familyCadRoute && familyCadDWG && familyCadSwitch
+        addRow(
+            "family.vector.cad.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for SVG, EPS, PS, PDF/A, Gerber and G-code routes and disabled CAD drawings with fake engine states, switches and profiles",
+            expected: "SVG uses LibreOffice for PDF and images with Install LibreOffice; EPS and PS use Ghostscript for PDF, PDF/A, images and each other with Install Ghostscript; Gerber and G-code write SVG and PDF built in; DWG, DXF and DGN show No CAD conversion tool is installed; profiles list vector targets",
+            observed: "svg=\(familyVectorSVGTargets) eps=\(familyVectorEPSTargets) svgRoute=\(familyVectorSVGRoute)/\(familyVectorSVGImage) epsRoute=\(familyVectorEPSRoute)/\(familyVectorEPSTargetsOK) reasons=\(familyVectorReasons) vectorSwitch=\(familyVectorSwitch) profiles=\(familyVectorProfiles) gerber=\(familyCadGerberTargets) gcode=\(familyCadGCodeTargets) cadRoute=\(familyCadRoute) dwg=\(familyCadDWG) cadSwitch=\(familyCadSwitch)",
+            passed: familyVectorCadOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

@@ -91,6 +91,8 @@ enum ConversionEngine {
                 try VisionOCRConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .archiveCodec, .archiveSevenZip:
                 try ArchiveConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, engineManager: engineManager, progress: progress, isCancelled: isCancelled)
+            case .cadDrawing:
+                try CadDrawingConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .libreOffice, .officeToImage, .ghostscript, .pandoc, .tesseract, .rhwp, .unhwp, .ffmpeg, .calibre:
                 try ExternalEngineConverter.convert(
                     route: route,

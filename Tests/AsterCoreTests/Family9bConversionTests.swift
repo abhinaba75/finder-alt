@@ -118,6 +118,91 @@ final class SubtitleOCRTests: XCTestCase {
     }
 }
 
+final class VectorCadFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9b-vector-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testVectorRoutesUseLibreOfficeAndGhostscript() {
+        let svg = file("logo.svg")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: svg, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: svg, engineAvailable: allEngines).map(\.id), ["pdf", "png", "jpeg"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: svg, targetFormatID: "pdf", engineAvailable: allEngines)?.kind, .libreOffice)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: svg, targetFormatID: "png", engineAvailable: allEngines)?.kind, .officeToImage)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: svg, targetFormatID: "png", engineAvailable: allEngines)?.engineID, "libreoffice")
+        XCTAssertNil(ConversionSupport.route(sourceURL: svg, targetFormatID: "pdf", engineAvailable: noEngines))
+        XCTAssertTrue(ConversionSupport.availability(forSourceAt: svg, engineAvailable: noEngines).allSatisfy { $0.reason == "Install LibreOffice" })
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: svg), "family.vector")
+
+        let eps = file("drawing.eps")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: eps, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: eps, engineAvailable: allEngines).map(\.id), ["pdf", "pdfa", "png", "jpeg", "ps"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: eps, targetFormatID: "pdf", engineAvailable: allEngines)?.kind, .ghostscript)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: eps, targetFormatID: "pdfa", engineAvailable: allEngines)?.kind, .ghostscript)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: eps, targetFormatID: "png", engineAvailable: allEngines)?.kind, .ghostscript)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: eps, targetFormatID: "pdf", engineAvailable: allEngines)?.engineID, "ghostscript")
+        XCTAssertNil(ConversionSupport.route(sourceURL: eps, targetFormatID: "pdf", engineAvailable: noEngines))
+        XCTAssertTrue(ConversionSupport.availability(forSourceAt: eps, engineAvailable: noEngines).allSatisfy { $0.reason == "Install Ghostscript" })
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: eps), "family.vector")
+
+        let ps = file("drawing.ps")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: ps, engineAvailable: allEngines).map(\.id), ["pdf", "pdfa", "png", "jpeg", "eps"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: ps, targetFormatID: "eps", engineAvailable: allEngines)?.kind, .ghostscript)
+    }
+
+    func testVectorSwitchesAndProfiles() {
+        let svg = file("logo.svg")
+        let vectorOff = ConversionSupport.availability(forSourceAt: svg, engineAvailable: allEngines) { $0 != "family.vector" }
+        XCTAssertTrue(vectorOff.allSatisfy { $0.reason == "Family switch is off" })
+        let imageOff = ConversionMenuBuilder.plan(for: [svg], engineAvailable: allEngines) { $0 != "family.images" }
+        XCTAssertEqual(imageOff?.targets.map(\.formatID), ["pdf"])
+        let pdfOff = ConversionMenuBuilder.plan(for: [svg], engineAvailable: allEngines) { $0 != "family.pdf" }
+        XCTAssertEqual(pdfOff?.targets.map(\.formatID), ["png", "jpeg"])
+        XCTAssertTrue(Set(["svg", "eps", "ps", "pdfa"]).isSubset(of: DonutProfile.knownFormatIDs))
+        XCTAssertTrue(Set(["svg", "eps", "ps", "pdfa"]).isSubset(of: DonutProfile.everything.allFormatIDs))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+        }
+    }
+
+    func testGerberAndGCodeDrawToSVGAndPDFWithoutEngines() {
+        for name in ["board.gbr", "board.gtl", "part.gcode", "part.nc"] {
+            let url = file(name)
+            XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: noEngines).map(\.id), ["svg", "pdf"], name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: "svg", engineAvailable: noEngines)?.kind, .cadDrawing, name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: "pdf", engineAvailable: noEngines)?.kind, .cadDrawing, name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: "svg", engineAvailable: noEngines)?.engineID, nil, name)
+            XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: url), "family.cad", name)
+        }
+        let gcode = file("part.gcode")
+        XCTAssertEqual(ConversionSupport.availability(forSourceAt: gcode, engineAvailable: noEngines).map(\.reason), [nil, nil])
+        let cadOff = ConversionSupport.availability(forSourceAt: gcode, engineAvailable: noEngines) { $0 != "family.cad" }
+        XCTAssertTrue(cadOff.allSatisfy { $0.reason == "Family switch is off" })
+        let vectorOff = ConversionSupport.availability(forSourceAt: gcode, engineAvailable: noEngines) { $0 != "family.vector" }
+        XCTAssertEqual(vectorOff.first { $0.targetFormatID == "svg" }?.reason, "Family switch is off")
+        XCTAssertNil(vectorOff.first { $0.targetFormatID == "pdf" }?.reason)
+        let pdfOff = ConversionSupport.availability(forSourceAt: gcode, engineAvailable: noEngines) { $0 != "family.pdf" }
+        XCTAssertEqual(pdfOff.first { $0.targetFormatID == "pdf" }?.reason, "Family switch is off")
+        XCTAssertNil(pdfOff.first { $0.targetFormatID == "svg" }?.reason)
+    }
+
+    func testCADDrawingsGiveExactDisabledReason() {
+        for name in ["plan.dwg", "plan.dxf", "plan.dgn"] {
+            let url = file(name)
+            XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: allEngines).isEmpty, name)
+            let availability = ConversionSupport.availability(forSourceAt: url, engineAvailable: allEngines)
+            XCTAssertEqual(availability.map(\.targetFormatID), ["pdf", "svg", "png"], name)
+            XCTAssertTrue(availability.allSatisfy { $0.reason == "No CAD conversion tool is installed" }, name)
+            XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: url), "family.cad", name)
+            let off = ConversionSupport.availability(forSourceAt: url, engineAvailable: allEngines) { $0 != "family.cad" }
+            XCTAssertTrue(off.allSatisfy { $0.reason == "Family switch is off" }, name)
+        }
+    }
+}
+
 final class ArchiveFamilyTests: XCTestCase {
     private func file(_ name: String) -> URL {
         URL(fileURLWithPath: "/tmp/aster-9b-archive-\(UUID().uuidString)/\(name)")
