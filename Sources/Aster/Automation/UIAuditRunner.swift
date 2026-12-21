@@ -2886,6 +2886,43 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // Slice 10 native editors: Spreadsheet Print Studio setup, headers, fit to width and switch-off state.
+        let editorPrintCSV = CSVTableParser.parse("Name,Amount\n\"Ada, A.\",10\n")
+        let editorPrintCSVOK = editorPrintCSV.count == 2 && editorPrintCSV[1][0] == "Ada, A."
+        var editorPrintRows: [[String]] = [(0..<10).map { "H\($0 + 1)" }]
+        for row in 0..<100 { editorPrintRows.append((0..<10).map { "R\(row + 1)C\($0 + 1)" }) }
+        let editorPrintSource = URL(fileURLWithPath: "/tmp/audit-budget.xlsx")
+        var editorPrintModel = SpreadsheetPrintStudioModel(sourceURL: editorPrintSource, rows: editorPrintRows)
+        let editorPrintSetup = editorPrintModel.sourceKind == .xlsx && editorPrintModel.headerRows == 1
+            && editorPrintModel.columnsPerPage == 5 && editorPrintModel.columnPageCount == 2 && editorPrintModel.pageCount == 6
+        let editorPrintHeaders = editorPrintModel.page(at: 0)?.headerRows.first == ["H1", "H2", "H3", "H4", "H5"]
+            && editorPrintModel.page(at: 3)?.headerRows.first?.first == "H6"
+            && editorPrintModel.page(at: 0)?.dataRows.count == 41
+        let editorPrintFit = editorPrintModel.setFitToWidth(true) && editorPrintModel.columnsPerPage == 10
+            && editorPrintModel.columnPageCount == 1 && editorPrintModel.pageCount == 2
+            && editorPrintModel.page(at: 1)?.headerRows.first?.first == "H1"
+        let editorPrintMargins = editorPrintModel.setMargins(PrintMargins(top: -4, bottom: 300, left: 18, right: 18))
+            && editorPrintModel.margins.top == 0 && editorPrintModel.margins.bottom == 144
+        let editorPrintUndo = editorPrintModel.undo() && editorPrintModel.margins.top == 36
+        let editorPrintNaming = editorPrintModel.outputURL.lastPathComponent == "audit-budget_print.pdf"
+            && editorPrintModel.outputURL != editorPrintSource && editorPrintModel.originalUntouched
+        let editorPrintOn = SpreadsheetPrintStudioModel.readiness(settings: settings, rowCount: 101) == .ready()
+        settings.set(false, forKey: "tools.printStudio")
+        let editorPrintOff = SpreadsheetPrintStudioModel.readiness(settings: settings, rowCount: 101).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.printStudio)
+        settings.set(true, forKey: "tools.printStudio")
+        let editorPrintOK = editorPrintCSVOK && editorPrintSetup && editorPrintHeaders && editorPrintFit
+            && editorPrintMargins && editorPrintUndo && editorPrintNaming && editorPrintOn && editorPrintOff
+        addRow(
+            "editor.printStudio",
+            view: "filee",
+            action: "Parse CSV, set up CSV and XLSX print pages with repeated headers and fit to width, inspect preview and switch tools.printStudio off",
+            expected: "CSV quotes parse, 10 columns paginate into two bands, header rows repeat on every page, fit to width uses one column band, margins clamp, undo works, output uses _print, switch off hides the tool and reports Tool switch is off",
+            observed: "csv=\(editorPrintCSVOK) setup=\(editorPrintSetup) headers=\(editorPrintHeaders) fit=\(editorPrintFit) margins=\(editorPrintMargins) undo=\(editorPrintUndo) naming=\(editorPrintNaming) on=\(editorPrintOn) off=\(editorPrintOff)",
+            passed: editorPrintOK,
+            proof: "conversion-audit"
+        )
+
         let editorVideoOK = editorVideoTrim && editorVideoSquare && editorVideoSound && editorVideoNaming
             && editorVideoUndo && editorVideoOn && editorVideoMissing && editorVideoOff
         addRow(

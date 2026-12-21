@@ -312,6 +312,93 @@ final class Slice10ToolsTests: XCTestCase {
         XCTAssertEqual(model.flattenDPI, 150)
     }
 
+    func testCSVTableParserHandlesQuotesNewlinesAndPadding() {
+        let text = "name,note\n\"Ada, A.\",\"Line 1\nLine 2\"\n\"Quote \"\"x\"\"\",plain\n"
+        let rows = CSVTableParser.parse(text)
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows[0], ["name", "note"])
+        XCTAssertEqual(rows[1], ["Ada, A.", "Line 1\nLine 2"])
+        XCTAssertEqual(rows[2], ["Quote \"x\"", "plain"])
+        let padded = CSVTableParser.parse("a,b,c\n1\n")
+        XCTAssertEqual(padded[1], ["1", "", ""])
+    }
+
+    func testSpreadsheetPrintStudioPageSetupHeadersFitWidthAndUndo() {
+        var rows: [[String]] = [(0..<10).map { "H\($0 + 1)" }]
+        for row in 0..<100 {
+            rows.append((0..<10).map { "R\(row + 1)C\($0 + 1)" })
+        }
+        let source = URL(fileURLWithPath: "/tmp/budget.xlsx")
+        var model = SpreadsheetPrintStudioModel(sourceURL: source, rows: rows)
+        XCTAssertEqual(model.sourceKind, .xlsx)
+        XCTAssertEqual(model.rowCount, 101)
+        XCTAssertEqual(model.columnCount, 10)
+        XCTAssertEqual(model.headerRows, 1)
+        XCTAssertEqual(model.columnsPerPage, 5)
+        XCTAssertEqual(model.columnPageCount, 2)
+        XCTAssertEqual(model.dataRowsPerPage, 41)
+        XCTAssertEqual(model.dataPageCount, 3)
+        XCTAssertEqual(model.pageCount, 6)
+        let firstPage = model.page(at: 0)
+        XCTAssertEqual(firstPage?.headerRows.count, 1)
+        XCTAssertEqual(firstPage?.headerRows.first?.count, 5)
+        XCTAssertEqual(firstPage?.dataRows.count, 41)
+        XCTAssertEqual(firstPage?.dataRows.first?.first, "R1C1")
+        let bandTwo = model.page(at: 3)
+        XCTAssertEqual(bandTwo?.columns, [5, 6, 7, 8, 9])
+        XCTAssertEqual(bandTwo?.headerRows.first?.first, "H6")
+        XCTAssertEqual(model.previewSummary.contains("6 pages"), true)
+        XCTAssertTrue(model.setFitToWidth(true))
+        XCTAssertEqual(model.columnsPerPage, 10)
+        XCTAssertEqual(model.columnPageCount, 1)
+        XCTAssertEqual(model.pageCount, 2)
+        XCTAssertEqual(model.page(at: 1)?.headerRows.count, 1)
+        XCTAssertEqual(model.page(at: 1)?.dataRows.count, 28)
+        XCTAssertEqual(model.page(at: 1)?.headerRows.first?.first, "H1")
+        XCTAssertEqual(model.page(at: 1)?.dataRows.last?.first, "R100C1")
+        XCTAssertLessThan(model.effectiveScale, 1)
+        XCTAssertTrue(model.setOrientation(.landscape))
+        XCTAssertEqual(model.contentSize.x, 841.89 - 72, accuracy: 0.01)
+        XCTAssertTrue(model.setOrientation(.portrait))
+        XCTAssertTrue(model.setMargins(PrintMargins(top: -5, bottom: 300, left: 18, right: 18)))
+        XCTAssertEqual(model.margins.top, 0)
+        XCTAssertEqual(model.margins.bottom, 144)
+        XCTAssertTrue(model.setScale(5))
+        XCTAssertEqual(model.scale, 2)
+        XCTAssertTrue(model.setScale(0.1))
+        XCTAssertEqual(model.scale, 0.5)
+        XCTAssertTrue(model.setHeaderRows(500))
+        XCTAssertEqual(model.headerRows, 101)
+        XCTAssertTrue(model.setHeaderRows(1))
+        XCTAssertTrue(model.setFitToWidth(false))
+        XCTAssertTrue(model.setGridLines(false))
+        XCTAssertFalse(model.gridLines)
+        XCTAssertTrue(model.undo())
+        XCTAssertTrue(model.gridLines)
+        XCTAssertTrue(model.setPageSize(.letter))
+        XCTAssertEqual(model.pageSizePoints.x, 612)
+        XCTAssertEqual(model.outputURL.lastPathComponent, "budget_print.pdf")
+        XCTAssertTrue(model.originalUntouched)
+        XCTAssertTrue(model.reset())
+        XCTAssertEqual(model.pageSize, .a4)
+        XCTAssertEqual(model.headerRows, 1)
+        XCTAssertFalse(model.fitToWidth)
+        XCTAssertEqual(model.margins, PrintMargins())
+    }
+
+    func testSpreadsheetPrintStudioSwitchOffAndEmptyTable() {
+        let source = URL(fileURLWithPath: "/tmp/empty.csv")
+        let model = SpreadsheetPrintStudioModel(sourceURL: source, rows: [])
+        let on = settings()
+        XCTAssertEqual(SpreadsheetPrintStudioModel.readiness(settings: on, rowCount: 0), .blocked("This spreadsheet has no rows"))
+        XCTAssertEqual(SpreadsheetPrintStudioModel.readiness(settings: on, rowCount: 3), .ready())
+        let off = settings("tools.printStudio")
+        XCTAssertEqual(SpreadsheetPrintStudioModel.readiness(settings: off, rowCount: 3), .blocked("Tool switch is off"))
+        XCTAssertFalse(EditorToolAvailability.visibleTools(settings: off).contains(.printStudio))
+        XCTAssertEqual(model.sourceKind, .csv)
+        XCTAssertEqual(model.previewSummary.contains("0 rows"), true)
+    }
+
     func testAllSlice10SwitchesExistInCatalogue() {
         for tool in EditorToolID.allCases {
             XCTAssertTrue(ConversionSettingsKeys.allToggles.contains { $0.key == tool.toggleKey }, tool.toggleKey)

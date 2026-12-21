@@ -92,6 +92,10 @@ enum MainMenuBuilder {
         let finishPDFItem = item("Finish PDF…", #selector(WorkspaceWindowController.finishPDF(_:)), key: "")
         finishPDFItem.representedObject = EditorToolID.pdfFinishing.toggleKey
         toolsMenu.addItem(finishPDFItem)
+        toolsMenu.addItem(.separator())
+        let printStudioItem = item("Spreadsheet Print Studio…", #selector(WorkspaceWindowController.openPrintStudio(_:)), key: "")
+        printStudioItem.representedObject = EditorToolID.printStudio.toggleKey
+        toolsMenu.addItem(printStudioItem)
         toolsItem.submenu = toolsMenu
         menu.addItem(toolsItem)
         menu.addItem(item("Eject", #selector(WorkspaceWindowController.ejectVolume(_:)), key: "e"))
