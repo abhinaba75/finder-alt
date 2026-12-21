@@ -24,6 +24,8 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case calibre
     case subtitleCodec
     case visionOCR
+    case archiveCodec
+    case archiveSevenZip
 }
 
 /// A supported conversion from one source file to one target format.
@@ -50,6 +52,7 @@ public struct ConversionRoute: Equatable, Sendable {
         case .officeToImage: return ConversionEngineID.libreOffice
         case .ffmpeg: return ConversionEngineID.ffmpeg
         case .calibre: return ConversionEngineID.calibre
+        case .archiveSevenZip: return ConversionEngineID.sevenZip
         default: return nil
         }
     }
@@ -324,6 +327,15 @@ public enum ConversionSupport {
         } else if id == "srt" || id == "vtt" || id == "ass" || id == "subtitle" || ["srt", "vtt", "ass", "ssa", "lrc", "ttml", "sub"].contains(ext) {
             for target in ["srt", "vtt", "ass"] {
                 planned.append(PlannedTarget(formatID: target, kind: .subtitleCodec, engineID: nil))
+            }
+        } else if source.category == .archive, ["zip", "7z", "tar", "gzip", "bzip2", "xz"].contains(id) || ["zip", "zipx", "7z", "tar", "gz", "tgz", "bz", "bz2", "tbz2", "xz", "txz", "cbr", "cbz"].contains(ext) {
+            let needsSevenZip = id == "7z" || ext == "7z"
+            for target in ["zip", "tar", "7z", "iso", "gma", "text"] {
+                if target == "7z" || needsSevenZip {
+                    planned.append(PlannedTarget(formatID: target, kind: .archiveSevenZip, engineID: ConversionEngineID.sevenZip))
+                } else {
+                    planned.append(PlannedTarget(formatID: target, kind: .archiveCodec, engineID: nil))
+                }
             }
         } else if source.category == .ebook, ["epub", "mobi", "azw3", "fb2", "kindle"].contains(id) || ["epub", "kepub", "mobi", "azw", "azw3", "azw4", "prc", "fb2"].contains(ext) {
             for target in ["epub", "pdf", "text"] {

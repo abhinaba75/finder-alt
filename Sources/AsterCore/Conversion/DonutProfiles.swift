@@ -162,7 +162,8 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
         "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "csv", "json", "rst", "latex", "hwp", "hwpx",
         "yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav", "epub",
         "mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "flac", "ogg", "aac", "aiff", "wma",
-        "srt", "vtt", "ass"
+        "srt", "vtt", "ass",
+        "zip", "7z", "tar", "iso", "gma"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -364,6 +365,18 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "ogg"),
                     DonutProfileMember(formatID: "aac")
                 ]
+            ),
+            .group(
+                id: "group.archives",
+                label: "Archives",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "zip"),
+                    DonutProfileMember(formatID: "7z"),
+                    DonutProfileMember(formatID: "tar"),
+                    DonutProfileMember(formatID: "iso"),
+                    DonutProfileMember(formatID: "gma")
+                ]
             )
         ]
     )
@@ -477,6 +490,18 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "srt"),
                     DonutProfileMember(formatID: "vtt"),
                     DonutProfileMember(formatID: "ass")
+                ]
+            ),
+            .group(
+                id: "group.archives",
+                label: "Archives",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "zip"),
+                    DonutProfileMember(formatID: "7z"),
+                    DonutProfileMember(formatID: "tar"),
+                    DonutProfileMember(formatID: "iso"),
+                    DonutProfileMember(formatID: "gma")
                 ]
             )
         ]

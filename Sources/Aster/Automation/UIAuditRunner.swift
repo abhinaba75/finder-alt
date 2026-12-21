@@ -1878,12 +1878,12 @@ final class UIAuditRunner {
             && detectedFFmpeg?.isReady == true
             && detectedLibre?.state == .missing
             && detectionManager.recordedFindings(for: "ghostscript").count == 2
-            && detectionStatuses.count == 9
+            && detectionStatuses.count == 10
         addRow(
             "engines.detect.fakePath",
             view: "filee",
             action: "Put fake gs, pandoc, tesseract and ffmpeg stubs on a temp PATH, add a managed gs copy, and probe engines through the engine manager",
-            expected: "Managed copy wins over PATH and both are recorded in order; PATH stubs report ready with version; missing LibreOffice reports missing; nine statuses",
+            expected: "Managed copy wins over PATH and both are recorded in order; PATH stubs report ready with version; missing LibreOffice reports missing; ten statuses",
             observed: "gs=\(detectedGs?.source.rawValue ?? "none")/\(detectedGs?.version ?? "none") findings=\(gsSources.map(\.rawValue)) tess=\(detectedTess?.source.rawValue ?? "none")/\(detectedTess?.version ?? "none") pandoc=\(detectedPandoc?.state.rawValue ?? "none") ffmpeg=\(detectedFFmpeg?.state.rawValue ?? "none") libre=\(detectedLibre?.state.rawValue ?? "none") statuses=\(detectionStatuses.count)",
             passed: detectionOK,
             proof: "conversion-audit"
@@ -1925,7 +1925,7 @@ final class UIAuditRunner {
 
         // 35. Priority order and per-engine switch through the settings methods.
         let priorityPrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: detectionManager)
-        let desiredOrder = ["tesseract", "ghostscript", "pandoc", "libreoffice", "calibre", "exiftool", "ffmpeg", "rhwp", "unhwp"]
+        let desiredOrder = ["tesseract", "ghostscript", "pandoc", "libreoffice", "calibre", "exiftool", "ffmpeg", "rhwp", "unhwp", "sevenzip"]
         priorityPrefs.setPriority(desiredOrder)
         let orderSet = priorityPrefs.priority == desiredOrder && priorityPrefs.statuses.map(\.id) == desiredOrder
         priorityPrefs.moveDown(id: "tesseract")
@@ -1966,7 +1966,7 @@ final class UIAuditRunner {
         let gsGuide = detectionManager.status(for: "ghostscript").map { screenPrefs.homebrewGuidance(for: $0) } ?? ""
         let installTitle = detectionManager.status(for: "libreoffice").map { screenPrefs.installButtonTitle(for: $0) } ?? ""
         let aiLine = screenPrefs.aiSummaryLine
-        let screenOK = screenPrefs.statuses.count == 9
+        let screenOK = screenPrefs.statuses.count == 10
             && cardNames == desiredOrder.map { id in ConversionEngineManifest.descriptor(id: id)?.name ?? id }
             && gsRow.contains("installed by Aster")
             && tessRow.contains("PATH")
@@ -1997,7 +1997,7 @@ final class UIAuditRunner {
             "engines.settings.screen",
             view: "filee",
             action: "Read the engine settings card strings, AI engine label, licence step and policy state through the settings preferences methods without starting an install",
-            expected: "Nine cards in priority order with state, source and path text; exact Homebrew command; Install only opens the licence step; AI engines say Managed by AI features; policy disables and explains, and no install runs",
+            expected: "Ten cards in priority order with state, source and path text; exact Homebrew command; Install only opens the licence step; AI engines say Managed by AI features; policy disables and explains, and no install runs",
             observed: "cards=\(cardNames.count) names=\(cardNames) gs=\(gsRow) tess=\(tessRow) guide=\(gsGuide) install=\(installTitle) ai=\(aiLine) policy=\(policyBlocked)/\(policyRefused) disk=\(noInstallOnDisk)",
             passed: settingsOK,
             proof: "conversion-audit"
@@ -2472,6 +2472,38 @@ final class UIAuditRunner {
             expected: "Subtitle sources convert to SRT, VTT and ASS without an engine; image and PDF text use Tesseract when present and Vision otherwise; no missing-engine reason; text switch off blocks OCR",
             observed: "sub=\(familySubTargets) route=\(familySubRoute) subSwitch=\(familySubSwitch) vision=\(familyOCRImageFallback)/\(familyOCRPDFFallback) tess=\(familyOCRTessRoute)/\(familyOCRPDFTess) noMissing=\(familyOCRNoMissing) reasons=\(familyOCRReasons) textSwitch=\(familyOCRTextSwitch) profiles=\(familySubProfiles)",
             passed: familySubOK,
+            proof: "conversion-audit"
+        )
+
+        let familyArchiveURL = engineAuditDir.appendingPathComponent("family/pack.zip")
+        let familyArchive7zURL = engineAuditDir.appendingPathComponent("family/pack.7z")
+        let familyArchiveNoneTargets = ConversionSupport.supportedTargets(forSourceAt: familyArchiveURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familyArchiveAllTargets = ConversionSupport.supportedTargets(forSourceAt: familyArchiveURL, engineAvailable: { _ in true }).map(\.id)
+        let familyArchiveBuiltIn = ConversionSupport.route(sourceURL: familyArchiveURL, targetFormatID: "tar", engineAvailable: familyOfficeNone)?.kind == .archiveCodec
+        let familyArchive7zSource = ConversionSupport.supportedTargets(forSourceAt: familyArchive7zURL, engineAvailable: { _ in true }).map(\.id)
+        let familyArchive7zReason = ConversionSupport.availability(forSourceAt: familyArchive7zURL, engineAvailable: familyOfficeNone)
+            .allSatisfy { $0.reason == "Install 7-Zip" }
+        let familyArchiveSafe = ArchiveSafety.safeEntryPath("../evil") == nil && ArchiveSafety.safeEntryPath("/etc/passwd") == nil
+            && ArchiveSafety.safeEntryPath("dir/file.txt") == "dir/file.txt" && ArchiveSafety.allEntriesSafe(["a.txt", "dir/b.txt"])
+            && !ArchiveSafety.allEntriesSafe(["a.txt", "../b.txt"])
+        let familyArchiveSwitch = ConversionSupport.availability(forSourceAt: familyArchiveURL, engineAvailable: familyOfficeNone) { $0 != "family.archives" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyArchiveProfiles = Set(["zip", "7z", "tar", "iso", "gma"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["zip", "7z", "tar", "iso", "gma"]).isSubset(of: DonutProfile.media.allFormatIDs)
+            && Set(["zip", "7z", "tar", "iso", "gma"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+            && FileFormatCatalogue.format(forExtension: "iso")?.id == "iso"
+            && FileFormatCatalogue.format(forExtension: "gma")?.id == "gma"
+        let familyArchiveOK = familyArchiveNoneTargets == ["tar", "iso", "gma", "text"]
+            && familyArchiveAllTargets == ["tar", "7z", "iso", "gma", "text"]
+            && familyArchiveBuiltIn && familyArchive7zSource == ["zip", "tar", "iso", "gma", "text"]
+            && familyArchive7zReason && familyArchiveSafe && familyArchiveSwitch && familyArchiveProfiles
+        addRow(
+            "family.archives.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for archive targets, 7-Zip routes and ArchiveSafety path checks with fake engine states, switches and profiles",
+            expected: "ZIP, TAR, GZ, BZ2 and XZ read safely and create ZIP, TAR, ISO and GMA built in; 7Z reading and creation need 7-Zip with Install 7-Zip; traversal and absolute paths are rejected; profiles list archive targets",
+            observed: "none=\(familyArchiveNoneTargets) all=\(familyArchiveAllTargets) builtIn=\(familyArchiveBuiltIn) 7z=\(familyArchive7zSource) 7zReason=\(familyArchive7zReason) safe=\(familyArchiveSafe) switch=\(familyArchiveSwitch) profiles=\(familyArchiveProfiles)",
+            passed: familyArchiveOK,
             proof: "conversion-audit"
         )
 

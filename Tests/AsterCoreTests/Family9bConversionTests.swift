@@ -118,6 +118,92 @@ final class SubtitleOCRTests: XCTestCase {
     }
 }
 
+final class ArchiveFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9b-archive-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testArchiveSafetyRejectsTraversalAndAbsolutePaths() {
+        XCTAssertNil(ArchiveSafety.safeEntryPath(""))
+        XCTAssertNil(ArchiveSafety.safeEntryPath("/etc/passwd"))
+        XCTAssertNil(ArchiveSafety.safeEntryPath("../evil.txt"))
+        XCTAssertNil(ArchiveSafety.safeEntryPath("a/../../evil.txt"))
+        XCTAssertNil(ArchiveSafety.safeEntryPath("a/../b.txt"))
+        XCTAssertNil(ArchiveSafety.safeEntryPath("a\\..\\evil.txt"))
+        XCTAssertNil(ArchiveSafety.safeEntryPath("C:\\Windows\\evil.txt"))
+        XCTAssertNil(ArchiveSafety.safeEntryPath("~/Library/evil.txt"))
+        XCTAssertNil(ArchiveSafety.safeEntryPath("."))
+        XCTAssertNil(ArchiveSafety.safeEntryPath("./"))
+        XCTAssertEqual(ArchiveSafety.safeEntryPath("folder/file.txt"), "folder/file.txt")
+        XCTAssertEqual(ArchiveSafety.safeEntryPath("./folder//file.txt"), "folder/file.txt")
+        XCTAssertEqual(ArchiveSafety.safeEntryPath("a\\b.txt"), "a/b.txt")
+        XCTAssertTrue(ArchiveSafety.isSafeEntryPath("readme.txt"))
+        XCTAssertFalse(ArchiveSafety.isSafeEntryPath("../readme.txt"))
+        let root = URL(fileURLWithPath: "/tmp/aster-archive-root")
+        XCTAssertNotNil(ArchiveSafety.destinationURL(forEntry: "dir/file.txt", in: root))
+        XCTAssertNil(ArchiveSafety.destinationURL(forEntry: "../outside.txt", in: root))
+        XCTAssertNil(ArchiveSafety.destinationURL(forEntry: "/tmp/outside.txt", in: root))
+        XCTAssertTrue(ArchiveSafety.isWithin(root.appendingPathComponent("dir/file.txt"), root: root))
+        XCTAssertFalse(ArchiveSafety.isWithin(root, root: root))
+        XCTAssertFalse(ArchiveSafety.isWithin(URL(fileURLWithPath: "/tmp/aster-archive-root2/file.txt"), root: root))
+        XCTAssertFalse(ArchiveSafety.allEntriesSafe(["ok.txt", "../bad.txt"]))
+        XCTAssertTrue(ArchiveSafety.allEntriesSafe(["ok.txt", "dir/also-ok.txt"]))
+    }
+
+    func testArchiveRoutesAndSevenZipReason() {
+        let zip = file("pack.zip")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: zip, engineAvailable: noEngines).map(\.id), ["tar", "iso", "gma", "text"])
+        let all = ConversionSupport.supportedTargets(forSourceAt: zip, engineAvailable: allEngines).map(\.id)
+        XCTAssertEqual(all, ["tar", "7z", "iso", "gma", "text"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: zip, targetFormatID: "tar", engineAvailable: noEngines)?.kind, .archiveCodec)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: zip, targetFormatID: "7z", engineAvailable: allEngines)?.kind, .archiveSevenZip)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: zip, targetFormatID: "7z", engineAvailable: allEngines)?.engineID, "sevenzip")
+        XCTAssertNil(ConversionSupport.route(sourceURL: zip, targetFormatID: "7z", engineAvailable: noEngines))
+        let zipReasons = ConversionSupport.availability(forSourceAt: zip, engineAvailable: noEngines)
+        XCTAssertEqual(zipReasons.first { $0.targetFormatID == "7z" }?.reason, "Install 7-Zip")
+        XCTAssertNil(zipReasons.first { $0.targetFormatID == "tar" }?.reason)
+        XCTAssertEqual(zipReasons.first { $0.targetFormatID == "gma" }?.reason, nil)
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: zip), "family.archives")
+
+        let seven = file("pack.7z")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: seven, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: seven, engineAvailable: allEngines).map(\.id), ["zip", "tar", "iso", "gma", "text"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: seven, targetFormatID: "zip", engineAvailable: allEngines)?.kind, .archiveSevenZip)
+        XCTAssertEqual(ConversionSupport.availability(forSourceAt: seven, engineAvailable: noEngines).allSatisfy { $0.reason == "Install 7-Zip" }, true)
+
+        for (name, targets) in [
+            ("pack.tar", ["zip", "iso", "gma", "text"]),
+            ("pack.gz", ["zip", "tar", "iso", "gma", "text"]),
+            ("pack.bz2", ["zip", "tar", "iso", "gma", "text"]),
+            ("pack.xz", ["zip", "tar", "iso", "gma", "text"])
+        ] {
+            XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: file(name), engineAvailable: noEngines).map(\.id), targets, name)
+        }
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "iso")?.id, "iso")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "gma")?.id, "gma")
+    }
+
+    func testArchiveSwitchesAndProfiles() {
+        let zip = file("pack.zip")
+        let off = ConversionSupport.availability(forSourceAt: zip, engineAvailable: allEngines) { $0 != "family.archives" }
+        XCTAssertTrue(off.allSatisfy { $0.reason == "Family switch is off" })
+        let tar = ConversionSupport.availability(forSourceAt: zip, engineAvailable: allEngines) { $0 != "family.archives" }
+        XCTAssertTrue(tar.allSatisfy { $0.reason == "Family switch is off" })
+        let textOff = ConversionSupport.availability(forSourceAt: zip, engineAvailable: noEngines) { $0 != "family.text" }
+        XCTAssertEqual(textOff.first { $0.targetFormatID == "text" }?.reason, "Family switch is off")
+        XCTAssertNil(textOff.first { $0.targetFormatID == "tar" }?.reason)
+        XCTAssertTrue(Set(["zip", "7z", "tar", "iso", "gma"]).isSubset(of: DonutProfile.knownFormatIDs))
+        XCTAssertTrue(Set(["zip", "7z", "tar", "iso", "gma"]).isSubset(of: DonutProfile.media.allFormatIDs))
+        XCTAssertTrue(Set(["zip", "7z", "tar", "iso", "gma"]).isSubset(of: DonutProfile.everything.allFormatIDs))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+        }
+    }
+}
+
 final class MediaFamilyTests: XCTestCase {
     private func file(_ name: String) -> URL {
         URL(fileURLWithPath: "/tmp/aster-9b-media-\(UUID().uuidString)/\(name)")

@@ -200,11 +200,13 @@ public enum FileFormatCatalogue {
         FileFormat(id: "xz", name: "XZ archive", category: .archive, extensions: ["xz", "txz", "lzma"], viewer: nil),
         FileFormat(id: "zstd", name: "Zstandard archive", category: .archive, extensions: ["zst", "tzst"], viewer: nil),
         FileFormat(id: "lz4", name: "LZ4 archive", category: .archive, extensions: ["lz4"], viewer: nil),
-        FileFormat(id: "disk-image", name: "Disk image", category: .archive, extensions: ["iso", "dmg", "img", "vhd", "vhdx"], viewer: nil),
+        FileFormat(id: "iso", name: "ISO disk image", category: .archive, extensions: ["iso"], viewer: nil),
+        FileFormat(id: "disk-image", name: "Disk image", category: .archive, extensions: ["dmg", "img", "vhd", "vhdx"], viewer: nil),
         FileFormat(id: "cab", name: "Cabinet archive", category: .archive, extensions: ["cab", "cpio"], viewer: nil),
         FileFormat(id: "package", name: "Software package", category: .archive, extensions: ["deb", "rpm", "msi", "pkg", "mpkg", "xip", "apk", "aab", "ipa"], viewer: nil),
         FileFormat(id: "java-archive", name: "Java archive", category: .archive, extensions: ["jar", "war", "ear", "aar"], viewer: nil),
-        FileFormat(id: "bundle", name: "Packed archive", category: .archive, extensions: ["nupkg", "xpi", "crx", "whl", "asar", "vpk", "gma", "bsp", "pak"], viewer: nil),
+        FileFormat(id: "gma", name: "Garry's Mod addon", category: .archive, extensions: ["gma"], viewer: nil),
+        FileFormat(id: "bundle", name: "Packed archive", category: .archive, extensions: ["nupkg", "xpi", "crx", "whl", "asar", "vpk", "bsp", "pak"], viewer: nil),
         FileFormat(id: "mac-archive", name: "Classic Mac archive", category: .archive, extensions: ["sit", "sitx", "hqx"], viewer: nil),
 
         // MARK: Font

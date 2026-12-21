@@ -11,9 +11,10 @@ public enum ConversionEngineID {
     public static let tesseract = "tesseract"
     public static let rhwp = "rhwp"
     public static let unhwp = "unhwp"
+    public static let sevenZip = "sevenzip"
 
     public static let all: [String] = [
-        libreOffice, pandoc, calibre, exifTool, ffmpeg, ghostscript, tesseract, rhwp, unhwp
+        libreOffice, pandoc, calibre, exifTool, ffmpeg, ghostscript, tesseract, rhwp, unhwp, sevenZip
     ]
 }
 
@@ -273,6 +274,18 @@ public enum ConversionEngineManifest {
             licenseURL: URL(string: "https://opensource.org/licenses/MIT"),
             distribution: .detectOnly,
             binaryName: "unhwp"
+        ),
+        ConversionEngineDescriptor(
+            id: ConversionEngineID.sevenZip,
+            name: "7-Zip",
+            summary: "Reads and creates 7-Zip archives.",
+            enabledRoutes: "7Z reading, extraction and creation",
+            brewCommand: "brew install sevenzip",
+            licenseName: "LGPL-2.1-or-later",
+            licenseURL: URL(string: "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html"),
+            distribution: .detectOnly,
+            binaryName: "7zz",
+            alternateBinaryNames: ["7z"]
         )
     ]
 
