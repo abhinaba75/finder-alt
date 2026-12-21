@@ -2294,6 +2294,35 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familySheetCSV = engineAuditDir.appendingPathComponent("family/table.csv")
+        let familySheetXLSX = engineAuditDir.appendingPathComponent("family/book.xlsx")
+        let familySheetPPTX = engineAuditDir.appendingPathComponent("family/deck.pptx")
+        let familySheetCSVTargets = ConversionSupport.supportedTargets(forSourceAt: familySheetCSV, engineAvailable: familyOfficeNone).map(\.id)
+        let familySheetXLSXTargets = ConversionSupport.supportedTargets(forSourceAt: familySheetXLSX, engineAvailable: familyOfficeNone).map(\.id)
+        let familySheetXLSXRoute = ConversionSupport.route(sourceURL: familySheetXLSX, targetFormatID: "csv", engineAvailable: familyOfficeNone)?.kind == .spreadsheet
+        let familySheetJSONRoute = ConversionSupport.route(sourceURL: familySheetCSV, targetFormatID: "json", engineAvailable: familyOfficeNone)?.kind == .spreadsheet
+        let familySheetHTMLRoute = ConversionSupport.route(sourceURL: familySheetCSV, targetFormatID: "html", engineAvailable: familyOfficeNone)?.kind == .spreadsheet
+        let familySheetPPTXTargets = ConversionSupport.supportedTargets(forSourceAt: familySheetPPTX, engineAvailable: familyOfficeAll).map(\.id)
+        let familySheetPPTXPDF = ConversionSupport.route(sourceURL: familySheetPPTX, targetFormatID: "pdf", engineAvailable: familyOfficeAll)?.kind == .libreOffice
+        let familySheetPPTXImage = ConversionSupport.route(sourceURL: familySheetPPTX, targetFormatID: "png", engineAvailable: familyOfficeAll)?.kind == .officeToImage
+        let familySheetPPTXReason = ConversionSupport.availability(forSourceAt: familySheetPPTX, engineAvailable: familyOfficeNone).first(where: { $0.targetFormatID == "png" })?.reason == "Install LibreOffice"
+        let familySheetSwitch = ConversionSupport.availability(forSourceAt: familySheetXLSX, engineAvailable: familyOfficeAll) { key in key != "family.spreadsheets" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familySheetProfiles = DonutProfile.knownFormatIDs.contains("json") && DonutProfile.documents.allFormatIDs.contains("json") && DonutProfile.everything.allFormatIDs.contains("csv")
+        let familySheetOK = familySheetCSVTargets == ["json", "html"]
+            && familySheetXLSXTargets == ["csv", "json", "html"]
+            && familySheetXLSXRoute && familySheetJSONRoute && familySheetHTMLRoute
+            && familySheetPPTXTargets == ["pdf", "odp", "png", "jpeg"] && familySheetPPTXPDF && familySheetPPTXImage
+            && familySheetPPTXReason && familySheetSwitch && familySheetProfiles
+        addRow(
+            "family.spreadsheets.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for CSV, TSV, XLSX and PPTX targets with fake engine states, family switches and donut profiles",
+            expected: "CSV and TSV convert to CSV, JSON and HTML locally; XLSX converts to CSV, JSON and HTML without engines and adds PDF and ODS with LibreOffice; PPTX writes PDF, images and OpenDocument presentation with LibreOffice; missing engines give Install LibreOffice; family switch off blocks every route; profiles list the formats",
+            observed: "csv=\(familySheetCSVTargets) xlsx=\(familySheetXLSXTargets) routes=\(familySheetXLSXRoute)/\(familySheetJSONRoute)/\(familySheetHTMLRoute) pptx=\(familySheetPPTXTargets)/\(familySheetPPTXPDF)/\(familySheetPPTXImage) reason=\(familySheetPPTXReason) switch=\(familySheetSwitch) profiles=\(familySheetProfiles)",
+            passed: familySheetOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)

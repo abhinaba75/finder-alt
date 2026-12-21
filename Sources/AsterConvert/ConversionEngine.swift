@@ -74,7 +74,9 @@ enum ConversionEngine {
                 try HWPXConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
             case .mailToText:
                 try MailConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
-            case .libreOffice, .ghostscript, .pandoc, .tesseract, .rhwp, .unhwp:
+            case .spreadsheet:
+                try SpreadsheetConverter.convert(source: source, targetFormatID: route.targetFormat.id, output: temp, progress: progress, isCancelled: isCancelled)
+            case .libreOffice, .officeToImage, .ghostscript, .pandoc, .tesseract, .rhwp, .unhwp:
                 try ExternalEngineConverter.convert(
                     route: route,
                     engineManager: engineManager,

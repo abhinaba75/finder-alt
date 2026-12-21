@@ -131,3 +131,66 @@ final class HWPFamilyTests: XCTestCase {
         XCTAssertEqual(ConversionEngineManifest.descriptor(id: "unhwp")?.name, "Unhwp")
     }
 }
+
+final class SpreadsheetPresentationFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9a-sheet-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testCSVTSVAndXLSXConvertToCSVJSONAndHTMLWithoutEngines() {
+        let csv = file("table.csv")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: csv, engineAvailable: noEngines).map(\.id), ["json", "html"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: csv, targetFormatID: "json", engineAvailable: noEngines)?.kind, .spreadsheet)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: csv, targetFormatID: "html", engineAvailable: noEngines)?.kind, .spreadsheet)
+
+        let tsv = file("table.tsv")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: tsv, engineAvailable: noEngines).map(\.id), ["csv", "json", "html"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: tsv, targetFormatID: "csv", engineAvailable: noEngines)?.kind, .spreadsheet)
+
+        let xlsx = file("book.xlsx")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: xlsx, engineAvailable: noEngines).map(\.id), ["csv", "json", "html"])
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: xlsx, engineAvailable: allEngines).map(\.id), ["csv", "json", "html", "pdf", "ods"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: xlsx, targetFormatID: "csv", engineAvailable: noEngines)?.kind, .spreadsheet)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: xlsx, targetFormatID: "json", engineAvailable: noEngines)?.kind, .spreadsheet)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: xlsx, targetFormatID: "html", engineAvailable: noEngines)?.kind, .spreadsheet)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: xlsx, targetFormatID: "pdf", engineAvailable: allEngines)?.kind, .libreOffice)
+        XCTAssertNil(ConversionSupport.route(sourceURL: xlsx, targetFormatID: "pdf", engineAvailable: noEngines))
+    }
+
+    func testPPTXToPDFAndImagesThroughLibreOffice() {
+        let pptx = file("deck.pptx")
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: pptx, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: pptx, engineAvailable: allEngines).map(\.id), ["pdf", "odp", "png", "jpeg"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: pptx, targetFormatID: "pdf", engineAvailable: allEngines)?.kind, .libreOffice)
+        let png = ConversionSupport.route(sourceURL: pptx, targetFormatID: "png", engineAvailable: allEngines)
+        XCTAssertEqual(png?.kind, .officeToImage)
+        XCTAssertEqual(png?.engineID, ConversionEngineID.libreOffice)
+        let jpeg = ConversionSupport.route(sourceURL: pptx, targetFormatID: "jpeg", engineAvailable: allEngines)
+        XCTAssertEqual(jpeg?.kind, .officeToImage)
+        XCTAssertNil(ConversionSupport.route(sourceURL: pptx, targetFormatID: "png", engineAvailable: noEngines))
+        let reasons = ConversionSupport.availability(forSourceAt: pptx, engineAvailable: noEngines)
+        XCTAssertEqual(reasons.first(where: { $0.targetFormatID == "pdf" })?.reason, "Install LibreOffice")
+        XCTAssertEqual(reasons.first(where: { $0.targetFormatID == "png" })?.reason, "Install LibreOffice")
+    }
+
+    func testSpreadsheetAndPresentationFamilySwitches() {
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [file("table.csv")], engineAvailable: noEngines) { $0 != "family.spreadsheets" }?.targets, [])
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [file("book.xlsx")], engineAvailable: allEngines) { $0 != "family.spreadsheets" }?.targets, [])
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [file("deck.pptx")], engineAvailable: allEngines) { $0 != "family.presentations" }?.targets, [])
+        let noData = ConversionMenuBuilder.plan(for: [file("table.csv")], engineAvailable: noEngines) { $0 != "family.data" }
+        XCTAssertFalse(noData?.targets.contains(where: { $0.formatID == "json" }) ?? true)
+        XCTAssertTrue(noData?.targets.contains(where: { $0.formatID == "html" }) ?? false)
+    }
+
+    func testSpreadsheetPresentationFormatsInProfiles() {
+        XCTAssertTrue(DonutProfile.knownFormatIDs.contains("json"))
+        XCTAssertTrue(DonutProfile.documents.allFormatIDs.contains("json"))
+        XCTAssertTrue(DonutProfile.everything.allFormatIDs.contains("csv"))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+        }
+    }
+}

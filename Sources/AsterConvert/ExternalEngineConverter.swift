@@ -40,6 +40,8 @@ enum ExternalEngineConverter {
             try runHWPEngine(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled, engineName: "rhwp")
         case .unhwp:
             try runHWPEngine(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled, engineName: "Unhwp")
+        case .officeToImage:
+            try runOfficeToImage(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
         default:
             throw EngineError(code: "unsupported", message: "This route does not use an external engine.")
         }
@@ -92,6 +94,23 @@ enum ExternalEngineConverter {
         } else {
             try FileManager.default.moveItem(at: produced, to: output)
         }
+    }
+
+    private static func runOfficeToImage(
+        binary: URL,
+        source: URL,
+        target: String,
+        output: URL,
+        progress: ConversionEngine.Progress,
+        isCancelled: () -> Bool
+    ) throws {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("aster-slide-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let pdf = work.appendingPathComponent("slide.pdf")
+        try runLibreOffice(binary: binary, source: source, target: "pdf", output: pdf, progress: progress, isCancelled: isCancelled)
+        if isCancelled() { throw EngineError.cancelled }
+        try PDFConverter.pdfToImage(source: pdf, targetFormatID: target, output: output, progress: progress, isCancelled: isCancelled)
     }
 
     private static func runGhostscript(

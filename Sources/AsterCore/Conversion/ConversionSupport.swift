@@ -14,6 +14,8 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case mailToText
     case rhwp
     case unhwp
+    case spreadsheet
+    case officeToImage
 }
 
 /// A supported conversion from one source file to one target format.
@@ -37,6 +39,7 @@ public struct ConversionRoute: Equatable, Sendable {
         case .tesseract: return ConversionEngineID.tesseract
         case .rhwp: return ConversionEngineID.rhwp
         case .unhwp: return ConversionEngineID.unhwp
+        case .officeToImage: return ConversionEngineID.libreOffice
         default: return nil
         }
     }
@@ -298,13 +301,32 @@ public enum ConversionSupport {
             for target in ["pdf", "docx", "odt", "rtf", "text", "html"] {
                 planned.append(PlannedTarget(formatID: target, kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
             }
+        } else if id == "csv" || ext == "csv" || ext == "tsv" {
+            for target in ["csv", "json", "html"] {
+                planned.append(PlannedTarget(formatID: target, kind: .spreadsheet, engineID: nil))
+            }
         } else if isOfficeSpreadsheet(id, ext) {
-            for target in ["pdf", "xlsx", "ods", "csv", "html"] {
-                planned.append(PlannedTarget(formatID: target, kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+            let isExcelWorkbook = id == "xlsx" || ["xlsx", "xlsm", "xltx", "xltm", "xlsb"].contains(ext)
+            if isExcelWorkbook {
+                for target in ["csv", "json", "html"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .spreadsheet, engineID: nil))
+                }
+                for target in ["pdf", "xlsx", "ods"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+                }
+            } else {
+                for target in ["pdf", "xlsx", "ods", "csv", "html"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+                }
             }
         } else if isOfficeSlides(id, ext) {
             for target in ["pdf", "pptx", "odp"] {
                 planned.append(PlannedTarget(formatID: target, kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+            }
+            if id == "pptx" || ["pptx", "pptm", "potx", "potm", "ppsx", "ppsm"].contains(ext) {
+                for target in ["png", "jpeg"] {
+                    planned.append(PlannedTarget(formatID: target, kind: .officeToImage, engineID: ConversionEngineID.libreOffice))
+                }
             }
         } else if id == "markdown" {
             for target in ["text", "html"] {
@@ -343,6 +365,7 @@ public enum ConversionSupport {
         // Remove targets that match the source format itself.
         return planned.filter { target in
             guard let format = FileFormatCatalogue.format(forID: target.formatID) else { return false }
+            if target.formatID == "csv", ext == "tsv" { return true }
             if target.formatID == id || format.extensions.contains(ext) { return false }
             return true
         }
