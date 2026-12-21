@@ -328,23 +328,20 @@ public enum ConversionSupport {
                     planned.append(PlannedTarget(formatID: target, kind: .officeToImage, engineID: ConversionEngineID.libreOffice))
                 }
             }
-        } else if id == "markdown" {
-            for target in ["text", "html"] {
-                if target == "html", engineAvailable(ConversionEngineID.pandoc) {
+        } else if textSourceFormatIDs.contains(id) && (source.category == .code || source.category == .document) {
+            for target in textFormatIDs where target != id {
+                if id == "markdown", target == "html", engineAvailable(ConversionEngineID.pandoc) {
                     planned.append(PlannedTarget(formatID: target, kind: .pandoc, engineID: ConversionEngineID.pandoc))
                 } else {
                     planned.append(PlannedTarget(formatID: target, kind: .textCodec, engineID: nil))
                 }
             }
-            for target in ["docx", "odt"] {
+            for target in ["docx", "odt", "rst", "latex"] {
                 planned.append(PlannedTarget(formatID: target, kind: .pandoc, engineID: ConversionEngineID.pandoc))
             }
-        } else if source.category == .code, textSourceFormatIDs.contains(id) {
-            for target in textFormatIDs where target != id {
-                planned.append(PlannedTarget(formatID: target, kind: .textCodec, engineID: nil))
-            }
-            if id == "html" {
-                planned.append(PlannedTarget(formatID: "docx", kind: .pandoc, engineID: ConversionEngineID.pandoc))
+        } else if markupFormatIDs.contains(id), source.category == .code {
+            for target in ["html", "markdown", "text", "docx", "odt", "rst", "latex"] where target != id {
+                planned.append(PlannedTarget(formatID: target, kind: .pandoc, engineID: ConversionEngineID.pandoc))
             }
         } else if ext == "hwp" || id == "hwp" {
             for target in ["text", "markdown", "html"] {

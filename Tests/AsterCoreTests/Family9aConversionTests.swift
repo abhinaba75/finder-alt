@@ -132,6 +132,74 @@ final class HWPFamilyTests: XCTestCase {
     }
 }
 
+final class MarkupFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9a-markup-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testMarkdownHTMLRSTAndLaTeXUsePandocWhenPresent() {
+        let md = file("notes.md")
+        let html = file("page.html")
+        let rst = file("doc.rst")
+        let latex = file("paper.tex")
+
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: md, engineAvailable: noEngines).map(\.id), ["text", "html"])
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: md, engineAvailable: allEngines).map(\.id), ["text", "html", "docx", "odt", "rst", "latex"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: md, targetFormatID: "html", engineAvailable: allEngines)?.kind, .pandoc)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: md, targetFormatID: "html", engineAvailable: noEngines)?.kind, .textCodec)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: md, targetFormatID: "docx", engineAvailable: allEngines)?.kind, .pandoc)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: md, targetFormatID: "rst", engineAvailable: allEngines)?.kind, .pandoc)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: md, targetFormatID: "latex", engineAvailable: allEngines)?.kind, .pandoc)
+
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: html, engineAvailable: noEngines).map(\.id), ["text", "markdown"])
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: html, engineAvailable: allEngines).map(\.id), ["text", "markdown", "docx", "odt", "rst", "latex"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: html, targetFormatID: "rst", engineAvailable: allEngines)?.kind, .pandoc)
+
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: rst, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: rst, engineAvailable: allEngines).map(\.id), ["html", "markdown", "text", "docx", "odt", "latex"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: rst, targetFormatID: "markdown", engineAvailable: allEngines)?.kind, .pandoc)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: rst, targetFormatID: "markdown", engineAvailable: allEngines)?.engineID, "pandoc")
+
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: latex, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: latex, engineAvailable: allEngines).map(\.id), ["html", "markdown", "text", "docx", "odt", "rst"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: latex, targetFormatID: "html", engineAvailable: allEngines)?.kind, .pandoc)
+    }
+
+    func testMarkupReasonsAndFamilySwitch() {
+        let rst = file("doc.rst")
+        let latex = file("paper.tex")
+        for url in [rst, latex] {
+            let reasons = ConversionSupport.availability(forSourceAt: url, engineAvailable: noEngines)
+            XCTAssertFalse(reasons.isEmpty)
+            XCTAssertTrue(reasons.allSatisfy { $0.reason == "Install Pandoc" }, "\(url.lastPathComponent): \(reasons)")
+        }
+        let mdReasons = ConversionSupport.availability(forSourceAt: file("notes.md"), engineAvailable: noEngines)
+        XCTAssertNil(mdReasons.first(where: { $0.targetFormatID == "html" })?.reason)
+        XCTAssertEqual(mdReasons.first(where: { $0.targetFormatID == "docx" })?.reason, "Install Pandoc")
+        let off = ConversionSupport.availability(forSourceAt: rst, engineAvailable: allEngines) { $0 != "family.text" }
+        XCTAssertTrue(off.allSatisfy { $0.reason == "Family switch is off" })
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [rst], engineAvailable: allEngines) { $0 != "family.text" }?.targets, [])
+        let noDocx = ConversionMenuBuilder.plan(for: [file("notes.md")], engineAvailable: allEngines) { $0 != "family.documents" }
+        XCTAssertFalse(noDocx?.targets.contains(where: { $0.formatID == "docx" }) ?? true)
+    }
+
+    func testMarkupCatalogueSplitAndProfiles() {
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "rst")?.id, "rst")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "tex")?.id, "latex")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "adoc")?.id, "markup")
+        XCTAssertTrue(DonutProfile.knownFormatIDs.contains("rst"))
+        XCTAssertTrue(DonutProfile.knownFormatIDs.contains("latex"))
+        XCTAssertTrue(DonutProfile.documents.allFormatIDs.contains("rst"))
+        XCTAssertTrue(DonutProfile.everything.allFormatIDs.contains("latex"))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+        }
+    }
+}
+
 final class SpreadsheetPresentationFamilyTests: XCTestCase {
     private func file(_ name: String) -> URL {
         URL(fileURLWithPath: "/tmp/aster-9a-sheet-\(UUID().uuidString)/\(name)")

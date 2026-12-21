@@ -154,15 +154,28 @@ enum ExternalEngineConverter {
         progress: ConversionEngine.Progress,
         isCancelled: () -> Bool
     ) throws {
+        let from: String
+        switch source.pathExtension.lowercased() {
+        case "md", "markdown", "mdx", "rmd": from = "markdown"
+        case "html", "htm", "xhtml": from = "html"
+        case "rst": from = "rst"
+        case "tex", "latex": from = "latex"
+        default: from = "markdown"
+        }
         let to: String
         switch target {
         case "docx": to = "docx"
+        case "odt": to = "odt"
         case "html": to = "html"
+        case "markdown": to = "markdown"
+        case "rst": to = "rst"
+        case "latex": to = "latex"
+        case "text": to = "plain"
         default:
             throw EngineError(code: "unsupported", message: "Pandoc cannot convert to \(target) in this slice.")
         }
         progress(0.15, "Converting with Pandoc…")
-        var arguments = ["-f", "markdown", "-t", to, "-o", output.path]
+        var arguments = ["-f", from, "-t", to, "-o", output.path]
         if to == "html" { arguments.append("-s") }
         arguments.append(source.path)
         let result = try runProcess(executable: binary, arguments: arguments, isCancelled: isCancelled)

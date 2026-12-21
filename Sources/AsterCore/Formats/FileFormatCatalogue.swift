@@ -240,7 +240,9 @@ public enum FileFormatCatalogue {
         // MARK: Code and Text
         FileFormat(id: "text", name: "Plain text", category: .code, extensions: ["txt", "text", "log"], viewer: .quickLook),
         FileFormat(id: "markdown", name: "Markdown", category: .code, extensions: ["md", "markdown", "mdx", "rmd"], viewer: .quickLook),
-        FileFormat(id: "markup", name: "Markup document", category: .code, extensions: ["rst", "adoc", "asciidoc", "org", "tex", "bib", "typ"], viewer: .quickLook),
+        FileFormat(id: "rst", name: "reStructuredText", category: .code, extensions: ["rst"], viewer: .quickLook),
+        FileFormat(id: "latex", name: "LaTeX document", category: .code, extensions: ["tex", "latex"], viewer: .quickLook),
+        FileFormat(id: "markup", name: "Markup document", category: .code, extensions: ["adoc", "asciidoc", "org", "bib", "typ"], viewer: .quickLook),
         FileFormat(id: "html", name: "HTML document", category: .code, extensions: ["html", "htm", "xhtml", "mhtml", "mht"], viewer: .quickLook),
         FileFormat(id: "stylesheet", name: "Stylesheet", category: .code, extensions: ["css", "scss", "sass", "less"], viewer: .quickLook),
         FileFormat(id: "javascript", name: "JavaScript", category: .code, extensions: ["js", "mjs", "cjs", "jsx"], viewer: .quickLook),

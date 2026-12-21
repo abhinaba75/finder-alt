@@ -2323,6 +2323,35 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familyMarkupMD = engineAuditDir.appendingPathComponent("family/notes.md")
+        let familyMarkupRST = engineAuditDir.appendingPathComponent("family/doc.rst")
+        let familyMarkupTeX = engineAuditDir.appendingPathComponent("family/paper.tex")
+        let familyMarkupPandocAll: (String) -> Bool = { $0 == ConversionEngineID.pandoc }
+        let familyMarkupMDTargets = ConversionSupport.supportedTargets(forSourceAt: familyMarkupMD, engineAvailable: familyOfficeNone).map(\.id)
+        let familyMarkupMDPandoc = ConversionSupport.supportedTargets(forSourceAt: familyMarkupMD, engineAvailable: familyMarkupPandocAll).map(\.id)
+        let familyMarkupHTMLPandoc = ConversionSupport.route(sourceURL: familyMarkupMD, targetFormatID: "html", engineAvailable: familyMarkupPandocAll)?.kind == .pandoc
+        let familyMarkupHTMLBuiltIn = ConversionSupport.route(sourceURL: familyMarkupMD, targetFormatID: "html", engineAvailable: familyOfficeNone)?.kind == .textCodec
+        let familyMarkupRST = ConversionSupport.supportedTargets(forSourceAt: familyMarkupRST, engineAvailable: familyMarkupPandocAll).map(\.id)
+        let familyMarkupTeX = ConversionSupport.route(sourceURL: familyMarkupTeX, targetFormatID: "html", engineAvailable: familyMarkupPandocAll)?.kind == .pandoc
+        let familyMarkupRSTNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyMarkupRST, engineAvailable: familyOfficeNone).isEmpty
+        let familyMarkupReason = ConversionSupport.availability(forSourceAt: familyMarkupRST, engineAvailable: familyOfficeNone).allSatisfy { $0.reason == "Install Pandoc" }
+        let familyMarkupSwitch = ConversionSupport.availability(forSourceAt: familyMarkupRST, engineAvailable: familyMarkupPandocAll) { key in key != "family.text" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyMarkupProfiles = DonutProfile.knownFormatIDs.contains("rst") && DonutProfile.knownFormatIDs.contains("latex") && DonutProfile.documents.allFormatIDs.contains("rst")
+        let familyMarkupOK = familyMarkupMDTargets == ["text", "html"]
+            && familyMarkupMDPandoc == ["text", "html", "docx", "odt", "rst", "latex"]
+            && familyMarkupHTMLPandoc && familyMarkupHTMLBuiltIn
+            && familyMarkupRST == ["html", "markdown", "text", "docx", "odt", "latex"] && familyMarkupTeX
+            && familyMarkupRSTNoEngine && familyMarkupReason && familyMarkupSwitch && familyMarkupProfiles
+        addRow(
+            "family.markup.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for Markdown, HTML, reStructuredText and LaTeX targets with fake Pandoc states, family switches and donut profiles",
+            expected: "Built-in Markdown, text and HTML routes work without Pandoc; Pandoc adds DOCX, ODT, reStructuredText and LaTeX and gives the reason Install Pandoc when missing; family switch off blocks every route; profiles list reStructuredText and LaTeX",
+            observed: "md=\(familyMarkupMDTargets) pandoc=\(familyMarkupMDPandoc) html=\(familyMarkupHTMLPandoc)/\(familyMarkupHTMLBuiltIn) rst=\(familyMarkupRST) tex=\(familyMarkupTeX) none=\(familyMarkupRSTNoEngine) reason=\(familyMarkupReason) switch=\(familyMarkupSwitch) profiles=\(familyMarkupProfiles)",
+            passed: familyMarkupOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)
