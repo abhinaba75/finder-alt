@@ -270,6 +270,48 @@ final class Slice10ToolsTests: XCTestCase {
         XCTAssertEqual(PDFNUpModel.readiness(settings: settings(), pageCount: 5), .ready())
     }
 
+    func testPDFFinishingOperationsReasonsAndUndo() {
+        let source = URL(fileURLWithPath: "/tmp/scan.pdf")
+        var model = PDFFinishingModel(sourceURL: source, fileSizeBytes: 10_000)
+        XCTAssertEqual(model.operation, .compress)
+        XCTAssertEqual(model.outputURL.lastPathComponent, "scan_compressed.pdf")
+        XCTAssertTrue(model.originalUntouched)
+        let on = settings()
+        XCTAssertEqual(model.readiness(settings: on, ghostscriptAvailable: false), .ready())
+        XCTAssertNotNil(model.preview.estimatedBytes)
+        XCTAssertTrue(model.setCompressionQuality(0.8))
+        let high = model.estimatedBytes ?? 0
+        XCTAssertTrue(model.setCompressionQuality(0.2))
+        XCTAssertLessThan(model.estimatedBytes ?? 0, high)
+        XCTAssertEqual(model.setCompressionQuality(-1), true)
+        XCTAssertEqual(model.compressionQuality, 0.1)
+        XCTAssertTrue(model.setOperation(.flatten))
+        XCTAssertEqual(model.outputURL.lastPathComponent, "scan_flat.pdf")
+        XCTAssertEqual(model.readiness(settings: on, ghostscriptAvailable: false), .ready())
+        XCTAssertTrue(model.setFlattenDPI(10_000))
+        XCTAssertEqual(model.flattenDPI, 600)
+        XCTAssertTrue(model.setOperation(.repair))
+        XCTAssertEqual(model.outputURL.lastPathComponent, "scan_repaired.pdf")
+        XCTAssertEqual(model.readiness(settings: on, ghostscriptAvailable: false), .missingEngine("Install Ghostscript"))
+        XCTAssertEqual(model.readiness(settings: on, ghostscriptAvailable: true), .ready())
+        let arguments = model.repairArguments(output: model.outputURL)
+        XCTAssertTrue(arguments.contains("-sDEVICE=pdfwrite"))
+        XCTAssertTrue(arguments.contains("-sOutputFile=\(model.outputURL.path)"))
+        XCTAssertTrue(arguments.contains(source.path))
+        XCTAssertTrue(model.preview.keepsOriginal)
+        XCTAssertTrue(model.undo())
+        XCTAssertEqual(model.operation, .flatten)
+        XCTAssertTrue(model.redo())
+        XCTAssertEqual(model.operation, .repair)
+        let off = settings("tools.pdfFinishing")
+        XCTAssertEqual(model.readiness(settings: off, ghostscriptAvailable: true), .blocked("Tool switch is off"))
+        XCTAssertFalse(EditorToolAvailability.visibleTools(settings: off).contains(.pdfFinishing))
+        XCTAssertTrue(model.reset())
+        XCTAssertEqual(model.operation, .compress)
+        XCTAssertEqual(model.compressionQuality, 0.6)
+        XCTAssertEqual(model.flattenDPI, 150)
+    }
+
     func testAllSlice10SwitchesExistInCatalogue() {
         for tool in EditorToolID.allCases {
             XCTAssertTrue(ConversionSettingsKeys.allToggles.contains { $0.key == tool.toggleKey }, tool.toggleKey)

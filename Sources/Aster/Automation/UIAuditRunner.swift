@@ -2851,6 +2851,41 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // Slice 10 native editors: PDF Finishing operations, missing Ghostscript reason and switch-off state.
+        let editorFinishSource = URL(fileURLWithPath: "/tmp/audit-scan.pdf")
+        var editorFinishModel = PDFFinishingModel(sourceURL: editorFinishSource, fileSizeBytes: 20_000)
+        let editorFinishCompress = editorFinishModel.operation == .compress
+            && editorFinishModel.outputURL.lastPathComponent == "audit-scan_compressed.pdf"
+            && editorFinishModel.originalUntouched
+            && editorFinishModel.setCompressionQuality(0.2)
+            && (editorFinishModel.estimatedBytes ?? 0) < 20_000
+        let editorFinishFlatten = editorFinishModel.setOperation(.flatten)
+            && editorFinishModel.outputURL.lastPathComponent == "audit-scan_flat.pdf"
+            && editorFinishModel.readiness(settings: settings, ghostscriptAvailable: false) == .ready()
+        let editorFinishRepairMissing = editorFinishModel.setOperation(.repair)
+            && editorFinishModel.readiness(settings: settings, ghostscriptAvailable: false).reason == "Install Ghostscript"
+            && editorFinishModel.readiness(settings: settings, ghostscriptAvailable: true) == .ready()
+        let editorFinishArgs = editorFinishModel.repairArguments(output: editorFinishModel.outputURL)
+        let editorFinishCommand = editorFinishArgs.contains("-sDEVICE=pdfwrite")
+            && editorFinishArgs.contains("-sOutputFile=\(editorFinishModel.outputURL.path)")
+            && editorFinishArgs.contains(editorFinishSource.path)
+        let editorFinishUndo = editorFinishModel.undo() && editorFinishModel.operation == .flatten
+        settings.set(false, forKey: "tools.pdfFinishing")
+        let editorFinishOff = editorFinishModel.readiness(settings: settings, ghostscriptAvailable: true).reason == "Tool switch is off"
+            && !EditorToolAvailability.visibleTools(settings: settings).contains(.pdfFinishing)
+        settings.set(true, forKey: "tools.pdfFinishing")
+        let editorFinishOK = editorFinishCompress && editorFinishFlatten && editorFinishRepairMissing
+            && editorFinishCommand && editorFinishUndo && editorFinishOff
+        addRow(
+            "editor.pdfFinishing",
+            view: "filee",
+            action: "Compress, flatten and repair a PDF model, inspect the Ghostscript command and missing reason, then switch tools.pdfFinishing off",
+            expected: "Compress and flatten work without an external tool, repair reports Install Ghostscript when missing, outputs use _compressed, _flat and _repaired, undo works, switch off hides the tool and reports Tool switch is off",
+            observed: "compress=\(editorFinishCompress) flatten=\(editorFinishFlatten) repairMissing=\(editorFinishRepairMissing) command=\(editorFinishCommand) undo=\(editorFinishUndo) off=\(editorFinishOff)",
+            passed: editorFinishOK,
+            proof: "conversion-audit"
+        )
+
         let editorVideoOK = editorVideoTrim && editorVideoSquare && editorVideoSound && editorVideoNaming
             && editorVideoUndo && editorVideoOn && editorVideoMissing && editorVideoOff
         addRow(

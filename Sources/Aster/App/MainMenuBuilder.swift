@@ -89,6 +89,9 @@ enum MainMenuBuilder {
         let nupItem = item("PDF N-up and Print Studio…", #selector(WorkspaceWindowController.pdfNUp(_:)), key: "")
         nupItem.representedObject = EditorToolID.pdfNup.toggleKey
         toolsMenu.addItem(nupItem)
+        let finishPDFItem = item("Finish PDF…", #selector(WorkspaceWindowController.finishPDF(_:)), key: "")
+        finishPDFItem.representedObject = EditorToolID.pdfFinishing.toggleKey
+        toolsMenu.addItem(finishPDFItem)
         toolsItem.submenu = toolsMenu
         menu.addItem(toolsItem)
         menu.addItem(item("Eject", #selector(WorkspaceWindowController.ejectVolume(_:)), key: "e"))
