@@ -12,6 +12,8 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case pandoc
     case tesseract
     case mailToText
+    case rhwp
+    case unhwp
 }
 
 /// A supported conversion from one source file to one target format.
@@ -33,6 +35,8 @@ public struct ConversionRoute: Equatable, Sendable {
         case .ghostscript: return ConversionEngineID.ghostscript
         case .pandoc: return ConversionEngineID.pandoc
         case .tesseract: return ConversionEngineID.tesseract
+        case .rhwp: return ConversionEngineID.rhwp
+        case .unhwp: return ConversionEngineID.unhwp
         default: return nil
         }
     }
@@ -150,11 +154,18 @@ public enum ConversionSupport {
 
     /// The family switch that covers a target format.
     public static func familyKey(forTarget format: FileFormat) -> String? {
-        if let key = familyKey(forFormatID: format.id), format.id == "markdown" || format.id == "html" || format.id == "text" {
-            // text/markup targets stay in the text family.
-            return key
+        switch format.id {
+        case "hwp", "hwpx": return "family.hwp"
+        case "eml", "mail": return "family.documents"
+        case "rst", "latex": return "family.text"
+        case "midi": return "family.audio"
+        case "subtitle": return "family.subtitles"
+        default:
+            if dataFormatIDs.contains(format.id) || paletteFormatIDs.contains(format.id)
+                || bioFormatIDs.contains(format.id) || format.id == "fcpxml" {
+                return "family.data"
+            }
         }
-        if format.id == "rst" || format.id == "latex" { return "family.text" }
         return familyKey(for: format.category)
     }
 
@@ -313,6 +324,16 @@ public enum ConversionSupport {
             if id == "html" {
                 planned.append(PlannedTarget(formatID: "docx", kind: .pandoc, engineID: ConversionEngineID.pandoc))
             }
+        } else if ext == "hwp" || id == "hwp" {
+            for target in ["text", "markdown", "html"] {
+                planned.append(PlannedTarget(formatID: target, kind: .rhwp, engineID: ConversionEngineID.rhwp))
+            }
+            planned.append(PlannedTarget(formatID: "hwpx", kind: .unhwp, engineID: ConversionEngineID.unhwp))
+        } else if ext == "hwpx" || id == "hwpx" {
+            for target in textFormatIDs {
+                planned.append(PlannedTarget(formatID: target, kind: .hwpxToText, engineID: nil))
+            }
+            planned.append(PlannedTarget(formatID: "hwp", kind: .unhwp, engineID: ConversionEngineID.unhwp))
         } else if isHWPX(sourceURL), source.category == .document {
             for target in textFormatIDs {
                 planned.append(PlannedTarget(formatID: target, kind: .hwpxToText, engineID: nil))

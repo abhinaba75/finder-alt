@@ -123,7 +123,8 @@ public enum FileFormatCatalogue {
         FileFormat(id: "wpd", name: "WordPerfect document", category: .document, extensions: ["wpd", "wps"], viewer: nil),
         FileFormat(id: "xps", name: "XPS document", category: .document, extensions: ["xps", "oxps"], viewer: nil),
         FileFormat(id: "ofd", name: "OFD document", category: .document, extensions: ["ofd"], viewer: nil),
-        FileFormat(id: "hwp", name: "Hangul document", category: .document, extensions: ["hwp", "hwpx"], viewer: nil),
+        FileFormat(id: "hwp", name: "Hangul document", category: .document, extensions: ["hwp"], viewer: nil),
+        FileFormat(id: "hwpx", name: "Hangul XML document", category: .document, extensions: ["hwpx"], viewer: nil),
         FileFormat(id: "abw", name: "AbiWord document", category: .document, extensions: ["abw"], viewer: nil),
         FileFormat(id: "eml", name: "Email message", category: .document, extensions: ["eml"], viewer: .quickLook),
 

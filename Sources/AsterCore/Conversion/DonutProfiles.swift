@@ -159,7 +159,7 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
     public static let knownFormatIDs: [String] = [
         "png", "jpeg", "heic", "webp", "tiff", "bmp", "pdf",
         "text", "markdown", "html",
-        "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "csv"
+        "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "csv", "hwp", "hwpx"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -282,6 +282,15 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "ods"),
                     DonutProfileMember(formatID: "csv")
                 ]
+            ),
+            .group(
+                id: "group.hangul",
+                label: "Hangul",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "hwp"),
+                    DonutProfileMember(formatID: "hwpx")
+                ]
             )
         ]
     )
@@ -354,6 +363,15 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "xlsx"),
                     DonutProfileMember(formatID: "ods"),
                     DonutProfileMember(formatID: "csv")
+                ]
+            ),
+            .group(
+                id: "group.hangul",
+                label: "Hangul",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "hwp"),
+                    DonutProfileMember(formatID: "hwpx")
                 ]
             )
         ]

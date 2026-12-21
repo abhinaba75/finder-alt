@@ -9,9 +9,11 @@ public enum ConversionEngineID {
     public static let ffmpeg = "ffmpeg"
     public static let ghostscript = "ghostscript"
     public static let tesseract = "tesseract"
+    public static let rhwp = "rhwp"
+    public static let unhwp = "unhwp"
 
     public static let all: [String] = [
-        libreOffice, pandoc, calibre, exifTool, ffmpeg, ghostscript, tesseract
+        libreOffice, pandoc, calibre, exifTool, ffmpeg, ghostscript, tesseract, rhwp, unhwp
     ]
 }
 
@@ -249,6 +251,28 @@ public enum ConversionEngineManifest {
             licenseURL: URL(string: "https://www.apache.org/licenses/LICENSE-2.0"),
             distribution: .detectOnly,
             binaryName: "tesseract"
+        ),
+        ConversionEngineDescriptor(
+            id: ConversionEngineID.rhwp,
+            name: "rhwp",
+            summary: "Reads Hancom HWP documents and writes text, Markdown and HTML.",
+            enabledRoutes: "HWP to text, Markdown and HTML",
+            brewCommand: "",
+            licenseName: "MIT",
+            licenseURL: URL(string: "https://opensource.org/licenses/MIT"),
+            distribution: .detectOnly,
+            binaryName: "rhwp"
+        ),
+        ConversionEngineDescriptor(
+            id: ConversionEngineID.unhwp,
+            name: "Unhwp",
+            summary: "Converts between HWP and HWPX.",
+            enabledRoutes: "HWP to HWPX and HWPX to HWP",
+            brewCommand: "",
+            licenseName: "MIT",
+            licenseURL: URL(string: "https://opensource.org/licenses/MIT"),
+            distribution: .detectOnly,
+            binaryName: "unhwp"
         )
     ]
 
@@ -451,6 +475,9 @@ public enum ConversionEngineGuidance {
         case .managedDownload:
             return "\(descriptor.name) is not installed. Install it in Aster Settings > Filee > Engines, install it with Homebrew (\(descriptor.brewCommand)), or choose your own copy."
         case .detectOnly:
+            if descriptor.brewCommand.isEmpty {
+                return "\(descriptor.name) is not installed. Choose your own copy in Aster Settings > Filee > Engines."
+            }
             return "\(descriptor.name) is not installed. Install it with Homebrew (\(descriptor.brewCommand)) or choose your own copy in Aster Settings > Filee > Engines."
         case .aiManaged:
             return "\(descriptor.name) is managed by AI features."

@@ -36,6 +36,10 @@ enum ExternalEngineConverter {
             try runPandoc(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled)
         case .tesseract:
             try runTesseract(binary: binary, source: source, output: output, progress: progress, isCancelled: isCancelled)
+        case .rhwp:
+            try runHWPEngine(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled, engineName: "rhwp")
+        case .unhwp:
+            try runHWPEngine(binary: binary, source: source, target: route.targetFormat.id, output: output, progress: progress, isCancelled: isCancelled, engineName: "Unhwp")
         default:
             throw EngineError(code: "unsupported", message: "This route does not use an external engine.")
         }
@@ -174,6 +178,28 @@ enum ExternalEngineConverter {
         } else {
             try FileManager.default.moveItem(at: produced, to: output)
         }
+    }
+
+    private static func runHWPEngine(
+        binary: URL,
+        source: URL,
+        target: String,
+        output: URL,
+        progress: ConversionEngine.Progress,
+        isCancelled: () -> Bool,
+        engineName: String
+    ) throws {
+        progress(0.15, "Converting with \(engineName)…")
+        let result = try runProcess(
+            executable: binary,
+            arguments: [source.path, "--to", target, "--output", output.path],
+            isCancelled: isCancelled
+        )
+        if isCancelled() { throw EngineError.cancelled }
+        guard result.status == 0, FileManager.default.fileExists(atPath: output.path) else {
+            throw EngineError(code: "invalid", message: failureMessage(engineName, result.stderr))
+        }
+        progress(0.9, "Writing output…")
     }
 
     private struct ProcessResult {

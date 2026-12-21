@@ -63,9 +63,9 @@ final class ConversionEngineTests: XCTestCase {
         )
     }
 
-    func testManifestHasSevenEnginesAndAIManagedLabel() {
+    func testManifestHasNineEnginesAndAIManagedLabel() {
         let names = ConversionEngineManifest.descriptors.map(\.name)
-        XCTAssertEqual(names, ["LibreOffice", "Pandoc", "calibre", "ExifTool", "FFmpeg", "Ghostscript", "Tesseract"])
+        XCTAssertEqual(names, ["LibreOffice", "Pandoc", "calibre", "ExifTool", "FFmpeg", "Ghostscript", "Tesseract", "rhwp", "Unhwp"])
         XCTAssertEqual(ConversionEngineManifest.descriptor(id: "ghostscript")?.brewCommand, "brew install ghostscript")
         XCTAssertEqual(ConversionEngineManifest.descriptor(id: "tesseract")?.brewCommand, "brew install tesseract")
         XCTAssertEqual(ConversionEngineManifest.descriptor(id: "ffmpeg")?.brewCommand, "brew install ffmpeg")
@@ -171,14 +171,14 @@ final class ConversionEngineTests: XCTestCase {
         XCTAssertEqual(manager.priority.first, "libreoffice")
         XCTAssertEqual(manager.statuses().map(\.id), manager.priority)
         try manager.movePriorityUp(id: "tesseract")
-        XCTAssertEqual(manager.priority.last, "ghostscript")
-        XCTAssertEqual(manager.priority[manager.priority.count - 2], "tesseract")
+        XCTAssertEqual(manager.priority[manager.priority.count - 3], "ghostscript")
+        XCTAssertEqual(manager.priority[manager.priority.count - 4], "tesseract")
         try manager.movePriority(id: "tesseract", to: 0)
         XCTAssertEqual(manager.priority.first, "tesseract")
         XCTAssertEqual(manager.statuses().first?.id, "tesseract")
         try manager.setPriority(["ghostscript", "tesseract"])
         XCTAssertEqual(manager.priority.prefix(2), ["ghostscript", "tesseract"])
-        XCTAssertEqual(manager.priority.count, 7)
+        XCTAssertEqual(manager.priority.count, 9)
         XCTAssertThrowsError(try manager.setPriority(["ghostscript", "ghostscript"]))
         XCTAssertThrowsError(try manager.setPriority(["not-an-engine"]))
         let second = ConversionEngineManager(

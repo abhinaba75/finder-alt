@@ -1878,12 +1878,12 @@ final class UIAuditRunner {
             && detectedFFmpeg?.isReady == true
             && detectedLibre?.state == .missing
             && detectionManager.recordedFindings(for: "ghostscript").count == 2
-            && detectionStatuses.count == 7
+            && detectionStatuses.count == 9
         addRow(
             "engines.detect.fakePath",
             view: "filee",
             action: "Put fake gs, pandoc, tesseract and ffmpeg stubs on a temp PATH, add a managed gs copy, and probe engines through the engine manager",
-            expected: "Managed copy wins over PATH and both are recorded in order; PATH stubs report ready with version; missing LibreOffice reports missing; seven statuses",
+            expected: "Managed copy wins over PATH and both are recorded in order; PATH stubs report ready with version; missing LibreOffice reports missing; nine statuses",
             observed: "gs=\(detectedGs?.source.rawValue ?? "none")/\(detectedGs?.version ?? "none") findings=\(gsSources.map(\.rawValue)) tess=\(detectedTess?.source.rawValue ?? "none")/\(detectedTess?.version ?? "none") pandoc=\(detectedPandoc?.state.rawValue ?? "none") ffmpeg=\(detectedFFmpeg?.state.rawValue ?? "none") libre=\(detectedLibre?.state.rawValue ?? "none") statuses=\(detectionStatuses.count)",
             passed: detectionOK,
             proof: "conversion-audit"
@@ -1925,7 +1925,7 @@ final class UIAuditRunner {
 
         // 35. Priority order and per-engine switch through the settings methods.
         let priorityPrefs = ConversionEnginePreferences(defaults: engineDefaults, manager: detectionManager)
-        let desiredOrder = ["tesseract", "ghostscript", "pandoc", "libreoffice", "calibre", "exiftool", "ffmpeg"]
+        let desiredOrder = ["tesseract", "ghostscript", "pandoc", "libreoffice", "calibre", "exiftool", "ffmpeg", "rhwp", "unhwp"]
         priorityPrefs.setPriority(desiredOrder)
         let orderSet = priorityPrefs.priority == desiredOrder && priorityPrefs.statuses.map(\.id) == desiredOrder
         priorityPrefs.moveDown(id: "tesseract")
@@ -1966,7 +1966,7 @@ final class UIAuditRunner {
         let gsGuide = detectionManager.status(for: "ghostscript").map { screenPrefs.homebrewGuidance(for: $0) } ?? ""
         let installTitle = detectionManager.status(for: "libreoffice").map { screenPrefs.installButtonTitle(for: $0) } ?? ""
         let aiLine = screenPrefs.aiSummaryLine
-        let screenOK = screenPrefs.statuses.count == 7
+        let screenOK = screenPrefs.statuses.count == 9
             && cardNames == desiredOrder.map { id in ConversionEngineManifest.descriptor(id: id)?.name ?? id }
             && gsRow.contains("installed by Aster")
             && tessRow.contains("PATH")
@@ -1997,7 +1997,7 @@ final class UIAuditRunner {
             "engines.settings.screen",
             view: "filee",
             action: "Read the engine settings card strings, AI engine label, licence step and policy state through the settings preferences methods without starting an install",
-            expected: "Seven cards in priority order with state, source and path text; exact Homebrew command; Install only opens the licence step; AI engines say Managed by AI features; policy disables and explains, and no install runs",
+            expected: "Nine cards in priority order with state, source and path text; exact Homebrew command; Install only opens the licence step; AI engines say Managed by AI features; policy disables and explains, and no install runs",
             observed: "cards=\(cardNames.count) names=\(cardNames) gs=\(gsRow) tess=\(tessRow) guide=\(gsGuide) install=\(installTitle) ai=\(aiLine) policy=\(policyBlocked)/\(policyRefused) disk=\(noInstallOnDisk)",
             passed: settingsOK,
             proof: "conversion-audit"
@@ -2263,6 +2263,34 @@ final class UIAuditRunner {
             expected: "LibreOffice office targets appear only when ready and give the reason Install LibreOffice when missing; family switch off blocks every route; EML, MSG, MBOX and PST convert to text and HTML locally; profiles list the formats",
             observed: "office=\(familyOfficeTargets) none=\(familyOfficeNoEngine) reason=\(familyOfficeReason) route=\(familyOfficeRoute) switch=\(familyOfficeSwitch) mail=\(familyOfficeMail)/\(familyOfficeMailRoute) profiles=\(familyOfficeProfiles)",
             passed: familyOfficeOK,
+            proof: "conversion-audit"
+        )
+
+        let familyHWPAll: (String) -> Bool = { _ in true }
+        let familyHWPNone: (String) -> Bool = { _ in false }
+        let familyHWPURL = engineAuditDir.appendingPathComponent("family/source.hwp")
+        let familyHWPXURL = engineAuditDir.appendingPathComponent("family/source.hwpx")
+        let familyHWPTargets = ConversionSupport.supportedTargets(forSourceAt: familyHWPURL, engineAvailable: familyHWPAll).map(\.id)
+        let familyHWPRoute = ConversionSupport.route(sourceURL: familyHWPURL, targetFormatID: "text", engineAvailable: familyHWPAll)?.kind == .rhwp
+        let familyHWPConversion = ConversionSupport.route(sourceURL: familyHWPURL, targetFormatID: "hwpx", engineAvailable: familyHWPAll)?.kind == .unhwp
+        let familyHWPNoEngine = ConversionSupport.supportedTargets(forSourceAt: familyHWPURL, engineAvailable: familyHWPNone).isEmpty
+        let familyHWPReasons = ConversionSupport.availability(forSourceAt: familyHWPURL, engineAvailable: familyHWPNone)
+        let familyHWPRhwpReason = familyHWPReasons.first(where: { $0.targetFormatID == "text" })?.reason == "Install rhwp"
+        let familyHWPUnhwpReason = familyHWPReasons.first(where: { $0.targetFormatID == "hwpx" })?.reason == "Install Unhwp"
+        let familyHWPXText = ConversionSupport.route(sourceURL: familyHWPXURL, targetFormatID: "text", engineAvailable: familyHWPNone)?.kind == .hwpxToText
+        let familyHWPXToHWP = ConversionSupport.availability(forSourceAt: familyHWPXURL, engineAvailable: familyHWPNone).first(where: { $0.targetFormatID == "hwp" })?.reason == "Install Unhwp"
+        let familyHWPSwitch = ConversionSupport.availability(forSourceAt: familyHWPURL, engineAvailable: familyHWPAll) { key in key != "family.hwp" }.allSatisfy { $0.reason == "Family switch is off" }
+        let familyHWPProfiles = DonutProfile.knownFormatIDs.contains("hwp") && DonutProfile.knownFormatIDs.contains("hwpx") && DonutProfile.everything.allFormatIDs.contains("hwpx")
+        let familyHWPOK = familyHWPTargets == ["text", "markdown", "html", "hwpx"] && familyHWPRoute && familyHWPConversion
+            && familyHWPNoEngine && familyHWPRhwpReason && familyHWPUnhwpReason
+            && familyHWPXText && familyHWPXToHWP && familyHWPSwitch && familyHWPProfiles
+        addRow(
+            "family.hwp.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for HWP and HWPX targets with fake rhwp and Unhwp states, family switches and donut profiles",
+            expected: "HWP writes text, Markdown, HTML with rhwp and HWPX with Unhwp; HWPX text stays built in and HWP output requires Unhwp; missing engines give Install rhwp and Install Unhwp; family switch off blocks every route; profiles list both formats",
+            observed: "targets=\(familyHWPTargets) rhwp=\(familyHWPRoute) unhwp=\(familyHWPConversion) none=\(familyHWPNoEngine) reasons=\(familyHWPRhwpReason)/\(familyHWPUnhwpReason) hwpx=\(familyHWPXText)/\(familyHWPXToHWP) switch=\(familyHWPSwitch) profiles=\(familyHWPProfiles)",
+            passed: familyHWPOK,
             proof: "conversion-audit"
         )
 

@@ -76,3 +76,58 @@ final class OfficeMailFamilyTests: XCTestCase {
         }
     }
 }
+
+final class HWPFamilyTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9a-hwp-\(UUID().uuidString)/\(name)")
+    }
+
+    func testHWPRoutesUseRhwpAndUnhwpWhenPresent() {
+        let hwp = file("report.hwp")
+        let hwpx = file("report.hwpx")
+        let noEngines: (String) -> Bool = { _ in false }
+        let allEngines: (String) -> Bool = { _ in true }
+        let onlyRhwp: (String) -> Bool = { $0 == ConversionEngineID.rhwp }
+
+        XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: hwp, engineAvailable: noEngines).isEmpty)
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: hwp, engineAvailable: allEngines).map(\.id), ["text", "markdown", "html", "hwpx"])
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: hwp, engineAvailable: onlyRhwp).map(\.id), ["text", "markdown", "html"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: hwp, targetFormatID: "text", engineAvailable: allEngines)?.kind, .rhwp)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: hwp, targetFormatID: "text", engineAvailable: allEngines)?.engineID, "rhwp")
+        XCTAssertEqual(ConversionSupport.route(sourceURL: hwp, targetFormatID: "hwpx", engineAvailable: allEngines)?.kind, .unhwp)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: hwp, targetFormatID: "hwpx", engineAvailable: allEngines)?.engineID, "unhwp")
+        XCTAssertNil(ConversionSupport.route(sourceURL: hwp, targetFormatID: "hwpx", engineAvailable: onlyRhwp))
+
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: hwpx, engineAvailable: noEngines).map(\.id), ["text", "markdown", "html"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: hwpx, targetFormatID: "text", engineAvailable: noEngines)?.kind, .hwpxToText)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: hwpx, targetFormatID: "hwp", engineAvailable: allEngines)?.kind, .unhwp)
+        XCTAssertNil(ConversionSupport.route(sourceURL: hwpx, targetFormatID: "hwp", engineAvailable: noEngines))
+    }
+
+    func testHWPDisabledReasonsAndFamilySwitch() {
+        let hwp = file("report.hwp")
+        let hwpx = file("report.hwpx")
+        let noEngines: (String) -> Bool = { _ in false }
+        let reasons = ConversionSupport.availability(forSourceAt: hwp, engineAvailable: noEngines)
+        XCTAssertEqual(reasons.first(where: { $0.targetFormatID == "text" })?.reason, "Install rhwp")
+        XCTAssertEqual(reasons.first(where: { $0.targetFormatID == "hwpx" })?.reason, "Install Unhwp")
+        XCTAssertEqual(ConversionSupport.availability(forSourceAt: hwpx, engineAvailable: noEngines).first(where: { $0.targetFormatID == "hwp" })?.reason, "Install Unhwp")
+
+        let off = ConversionSupport.availability(forSourceAt: hwp, engineAvailable: { _ in true }) { $0 != "family.hwp" }
+        XCTAssertTrue(off.allSatisfy { $0.reason == "Family switch is off" })
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [hwp], engineAvailable: { _ in true }) { $0 != "family.hwp" }?.targets, [])
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [hwp], engineAvailable: { _ in true }) { $0 != "family.documents" }?.targets.count, 4)
+    }
+
+    func testHWPProfilesAndCatalogueSplit() {
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "hwp")?.id, "hwp")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "hwpx")?.id, "hwpx")
+        XCTAssertTrue(DonutProfile.knownFormatIDs.contains("hwp"))
+        XCTAssertTrue(DonutProfile.knownFormatIDs.contains("hwpx"))
+        XCTAssertTrue(DonutProfile.documents.allFormatIDs.contains("hwp"))
+        XCTAssertTrue(DonutProfile.everything.allFormatIDs.contains("hwpx"))
+        XCTAssertEqual(ConversionSupport.familyKey(forTarget: FileFormatCatalogue.format(forID: "hwpx")!), "family.hwp")
+        XCTAssertEqual(ConversionEngineManifest.descriptor(id: "rhwp")?.name, "rhwp")
+        XCTAssertEqual(ConversionEngineManifest.descriptor(id: "unhwp")?.name, "Unhwp")
+    }
+}
