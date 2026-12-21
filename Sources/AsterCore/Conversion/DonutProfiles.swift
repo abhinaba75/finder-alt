@@ -161,7 +161,8 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
         "text", "markdown", "html",
         "docx", "odt", "rtf", "xlsx", "ods", "pptx", "odp", "csv", "json", "rst", "latex", "hwp", "hwpx",
         "yaml", "xml", "plist", "gpl", "ase", "act", "fasta", "fastq", "pdb", "fcpxml", "wav", "epub",
-        "mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "flac", "ogg", "aac", "aiff", "wma"
+        "mp4", "mov", "mkv", "webm", "avi", "gif", "mp3", "m4a", "flac", "ogg", "aac", "aiff", "wma",
+        "srt", "vtt", "ass"
     ]
 
     public static let builtinPhotoID = "builtin.photo"
@@ -307,7 +308,17 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "plist")
                 ]
             ),
-            .single(formatID: "epub")
+            .single(formatID: "epub"),
+            .group(
+                id: "group.subtitles",
+                label: "Subtitles",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "srt"),
+                    DonutProfileMember(formatID: "vtt"),
+                    DonutProfileMember(formatID: "ass")
+                ]
+            )
         ]
     )
 
@@ -456,6 +467,16 @@ public struct DonutProfile: Codable, Equatable, Hashable, Identifiable, Sendable
                     DonutProfileMember(formatID: "webm"),
                     DonutProfileMember(formatID: "mp3"),
                     DonutProfileMember(formatID: "m4a")
+                ]
+            ),
+            .group(
+                id: "group.subtitles",
+                label: "Subtitles",
+                icon: "folder",
+                members: [
+                    DonutProfileMember(formatID: "srt"),
+                    DonutProfileMember(formatID: "vtt"),
+                    DonutProfileMember(formatID: "ass")
                 ]
             )
         ]

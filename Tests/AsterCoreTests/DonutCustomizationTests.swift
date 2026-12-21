@@ -46,10 +46,11 @@ final class DonutCustomizationTests: XCTestCase {
         let plain = DonutBuilder.slots(for: plan)
         let profiled = DonutBuilder.profileSlots(for: plan, profile: .everything)
         XCTAssertEqual(profiled.map(\.title), plain.map(\.title))
-        XCTAssertEqual(profiled.map(\.title), ["Images", "PDF"])
+        XCTAssertEqual(profiled.map(\.title), ["Images", "PDF", "Text"])
         XCTAssertEqual(profiled[0].members.map(\.title), plain[0].members.map(\.title))
         XCTAssertEqual(profiled[0].members.map(\.title), ["JPEG", "HEIC", "WebP", "TIFF", "BMP"])
         XCTAssertEqual(profiled[1].title, "PDF")
+        XCTAssertEqual(profiled[2].members.map(\.formatID), ["text"])
     }
 
     // MARK: Validation and editor helpers

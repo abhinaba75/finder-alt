@@ -286,7 +286,10 @@ public enum FileFormatCatalogue {
         FileFormat(id: "web-component", name: "Component source", category: .code, extensions: ["vue", "svelte", "astro"], viewer: .quickLook),
         FileFormat(id: "editor", name: "Editor config", category: .code, extensions: ["vim"], viewer: .quickLook),
         FileFormat(id: "patch", name: "Diff or patch", category: .code, extensions: ["diff", "patch"], viewer: .quickLook),
-        FileFormat(id: "subtitle", name: "Subtitle", category: .code, extensions: ["srt", "vtt", "ass", "ssa", "lrc", "ttml", "sub"], viewer: .quickLook),
+        FileFormat(id: "srt", name: "SubRip subtitle", category: .code, extensions: ["srt"], viewer: .quickLook),
+        FileFormat(id: "vtt", name: "WebVTT subtitle", category: .code, extensions: ["vtt"], viewer: .quickLook),
+        FileFormat(id: "ass", name: "ASS subtitle", category: .code, extensions: ["ass"], viewer: .quickLook),
+        FileFormat(id: "subtitle", name: "Subtitle", category: .code, extensions: ["ssa", "lrc", "ttml", "sub"], viewer: .quickLook),
 
         // MARK: Other
         FileFormat(id: "executable", name: "Executable", category: .other, extensions: ["exe", "dll", "so", "dylib", "bin", "com", "appimage"], viewer: nil),

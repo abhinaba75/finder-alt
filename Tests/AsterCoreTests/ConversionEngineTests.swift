@@ -437,10 +437,10 @@ final class ConversionEngineTests: XCTestCase {
         try Data("mp4".utf8).write(to: mp4)
 
         let noEngines: (String) -> Bool = { _ in false }
-        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: png, engineAvailable: noEngines).map(\.id), ["jpeg", "heic", "webp", "tiff", "bmp", "pdf"])
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: png, engineAvailable: noEngines).map(\.id), ["jpeg", "heic", "webp", "tiff", "bmp", "pdf", "text"])
         XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: md, engineAvailable: noEngines).map(\.id), ["text", "html"])
         XCTAssertNil(ConversionSupport.route(sourceURL: pdf, targetFormatID: "docx", engineAvailable: noEngines))
-        XCTAssertNil(ConversionSupport.route(sourceURL: png, targetFormatID: "text", engineAvailable: noEngines))
+        XCTAssertEqual(ConversionSupport.route(sourceURL: png, targetFormatID: "text", engineAvailable: noEngines)?.kind, .visionOCR)
         // Video routes use FFmpeg for containers, audio extraction and frames.
         let allEngines: (String) -> Bool = { _ in true }
         XCTAssertTrue(ConversionSupport.supportedTargets(forSourceAt: mp4, engineAvailable: allEngines).map(\.id).contains("mp3"))
@@ -452,7 +452,7 @@ final class ConversionEngineTests: XCTestCase {
         XCTAssertEqual(libre?.engineID, "libreoffice")
         XCTAssertEqual(ConversionSupport.route(sourceURL: docx, targetFormatID: "pdf", engineAvailable: allEngines)?.kind, .libreOffice)
         XCTAssertEqual(ConversionSupport.route(sourceURL: docx, targetFormatID: "odt", engineAvailable: allEngines)?.kind, .libreOffice)
-        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: pdf, engineAvailable: allEngines).map(\.id), ["png", "jpeg", "tiff", "bmp", "docx", "pdfa", "eps", "ps"])
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: pdf, engineAvailable: allEngines).map(\.id), ["png", "jpeg", "tiff", "bmp", "docx", "text", "pdfa", "eps", "ps"])
         XCTAssertEqual(ConversionSupport.route(sourceURL: pdf, targetFormatID: "pdfa", engineAvailable: allEngines)?.kind, .ghostscript)
         XCTAssertEqual(ConversionSupport.route(sourceURL: pdf, targetFormatID: "eps", engineAvailable: allEngines)?.kind, .ghostscript)
         XCTAssertEqual(ConversionSupport.route(sourceURL: pdf, targetFormatID: "ps", engineAvailable: allEngines)?.kind, .ghostscript)
@@ -471,8 +471,10 @@ final class ConversionEngineTests: XCTestCase {
         XCTAssertTrue(pdfEPS.contains("brew install ghostscript"))
         let mdDocx = try XCTUnwrap(ConversionSupport.missingEngineMessage(sourceURL: md, targetFormatID: "docx", engineAvailable: noEngines))
         XCTAssertTrue(mdDocx.contains("Pandoc"))
-        let pngText = try XCTUnwrap(ConversionSupport.missingEngineMessage(sourceURL: png, targetFormatID: "text", engineAvailable: noEngines))
-        XCTAssertTrue(pngText.contains("Tesseract"))
+        // Vision OCR is the built-in fallback, so image and PDF text never
+        // report a missing Tesseract install.
+        XCTAssertNil(ConversionSupport.missingEngineMessage(sourceURL: png, targetFormatID: "text", engineAvailable: noEngines))
+        XCTAssertNil(ConversionSupport.missingEngineMessage(sourceURL: pdf, targetFormatID: "text", engineAvailable: noEngines))
         XCTAssertNil(ConversionSupport.missingEngineMessage(sourceURL: pdf, targetFormatID: "docx", engineAvailable: allEngines))
         XCTAssertNil(ConversionSupport.missingEngineMessage(sourceURL: pdf, targetFormatID: "jpeg", engineAvailable: noEngines))
         XCTAssertNil(ConversionSupport.missingEngineMessage(sourceURL: md, targetFormatID: "html", engineAvailable: noEngines))

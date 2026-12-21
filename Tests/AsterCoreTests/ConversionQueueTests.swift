@@ -292,22 +292,23 @@ final class ConversionMenuMappingTests: XCTestCase {
     func testPNGTargetsFollowTheCatalogue() {
         let result = plan([file("photo.png")])
         XCTAssertEqual(result?.sources.count, 1)
-        XCTAssertEqual(result?.targets.map(\.formatID), ["jpeg", "heic", "webp", "tiff", "bmp", "pdf"])
+        XCTAssertEqual(result?.targets.map(\.formatID), ["jpeg", "heic", "webp", "tiff", "bmp", "pdf", "text"])
         XCTAssertEqual(result?.isEnabled, true)
         XCTAssertEqual(result?.targets.first?.title, "JPEG image")
-        XCTAssertEqual(result?.targets.last?.familyKey, "family.pdf")
+        XCTAssertEqual(result?.targets.first(where: { $0.formatID == "pdf" })?.familyKey, "family.pdf")
+        XCTAssertEqual(result?.targets.last?.familyKey, "family.text")
     }
 
     func testJPGSourceSkipsJPEGTarget() throws {
         let directory = try TemporaryDirectory()
         let jpg = try directory.file("photo.JPG")
         let result = plan([jpg])
-        XCTAssertEqual(result?.targets.map(\.formatID), ["png", "heic", "webp", "tiff", "bmp", "pdf"])
+        XCTAssertEqual(result?.targets.map(\.formatID), ["png", "heic", "webp", "tiff", "bmp", "pdf", "text"])
     }
 
-    func testPDFTargetsImagesOnly() {
+    func testPDFTargetsImagesAndText() {
         let result = plan([file("report.pdf")])
-        XCTAssertEqual(result?.targets.map(\.formatID), ["png", "jpeg", "tiff", "bmp"])
+        XCTAssertEqual(result?.targets.map(\.formatID), ["png", "jpeg", "tiff", "bmp", "text"])
     }
 
     func testTextAndMarkdownMapping() {
@@ -325,13 +326,13 @@ final class ConversionMenuMappingTests: XCTestCase {
 
     func testFamilySwitchesRemoveTargetsAndSources() {
         let png = file("photo.png")
-        XCTAssertEqual(plan([png], off: ["family.pdf"])?.targets.map(\.formatID), ["jpeg", "heic", "webp", "tiff", "bmp"])
+        XCTAssertEqual(plan([png], off: ["family.pdf"])?.targets.map(\.formatID), ["jpeg", "heic", "webp", "tiff", "bmp", "text"])
         XCTAssertEqual(plan([png], off: ["family.images"])?.targets, [])
         XCTAssertEqual(plan([png], off: ["family.images"])?.isEnabled, false)
 
         let pdf = file("report.pdf")
         XCTAssertEqual(plan([pdf], off: ["family.pdf"])?.targets, [])
-        XCTAssertEqual(plan([pdf], off: ["family.images"])?.targets, [])
+        XCTAssertEqual(plan([pdf], off: ["family.images"])?.targets.map(\.formatID), ["text"])
 
         let txt = file("notes.txt")
         XCTAssertEqual(plan([txt], off: ["family.text"])?.targets, [])
@@ -344,7 +345,7 @@ final class ConversionMenuMappingTests: XCTestCase {
         XCTAssertEqual(mixed?.isEnabled, false)
 
         let twoPNGs = plan([file("one.png"), file("two.png")])
-        XCTAssertEqual(twoPNGs?.targets.map(\.formatID), ["jpeg", "heic", "webp", "tiff", "bmp", "pdf"])
+        XCTAssertEqual(twoPNGs?.targets.map(\.formatID), ["jpeg", "heic", "webp", "tiff", "bmp", "pdf", "text"])
         XCTAssertEqual(twoPNGs?.sources.count, 2)
     }
 

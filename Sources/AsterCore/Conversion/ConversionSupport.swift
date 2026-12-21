@@ -22,6 +22,8 @@ public enum ConversionRouteKind: String, Codable, Sendable {
     case fcpxmlToXML
     case ffmpeg
     case calibre
+    case subtitleCodec
+    case visionOCR
 }
 
 /// A supported conversion from one source file to one target format.
@@ -163,7 +165,7 @@ public enum ConversionSupport {
             return "family.data"
         }
         if id == "midi" { return "family.audio" }
-        if id == "subtitle" { return "family.subtitles" }
+        if ["subtitle", "srt", "vtt", "ass"].contains(id) { return "family.subtitles" }
         guard let format = FileFormatCatalogue.format(forID: id) else { return nil }
         return familyKey(for: format.category)
     }
@@ -175,7 +177,7 @@ public enum ConversionSupport {
         case "eml", "mail": return "family.documents"
         case "rst", "latex": return "family.text"
         case "midi": return "family.audio"
-        case "subtitle": return "family.subtitles"
+        case "subtitle", "srt", "vtt", "ass": return "family.subtitles"
         default:
             if dataFormatIDs.contains(format.id) || paletteFormatIDs.contains(format.id)
                 || bioFormatIDs.contains(format.id) || format.id == "fcpxml" {
@@ -199,6 +201,8 @@ public enum ConversionSupport {
                 return "family.documents"
             case "csv":
                 return "family.spreadsheets"
+            case "subtitle", "srt", "vtt", "ass":
+                return "family.subtitles"
             default:
                 if dataFormatIDs.contains(format.id) || paletteFormatIDs.contains(format.id)
                     || bioFormatIDs.contains(format.id) || format.id == "fcpxml" {
@@ -308,11 +312,18 @@ public enum ConversionSupport {
             planned = imageFormatIDs.map { PlannedTarget(formatID: $0, kind: .imageIO, engineID: nil) }
             planned.append(PlannedTarget(formatID: "pdf", kind: .imageToPDF, engineID: nil))
             planned.append(PlannedTarget(formatID: "text", kind: .tesseract, engineID: ConversionEngineID.tesseract))
+            planned.append(PlannedTarget(formatID: "text", kind: .visionOCR, engineID: nil))
         } else if source.category == .pdf {
             planned = pdfImageFormatIDs.map { PlannedTarget(formatID: $0, kind: .pdfToImage, engineID: nil) }
             planned.append(PlannedTarget(formatID: "docx", kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
+            planned.append(PlannedTarget(formatID: "text", kind: .tesseract, engineID: ConversionEngineID.tesseract))
+            planned.append(PlannedTarget(formatID: "text", kind: .visionOCR, engineID: nil))
             for target in ["pdfa", "eps", "ps"] {
                 planned.append(PlannedTarget(formatID: target, kind: .ghostscript, engineID: ConversionEngineID.ghostscript))
+            }
+        } else if id == "srt" || id == "vtt" || id == "ass" || id == "subtitle" || ["srt", "vtt", "ass", "ssa", "lrc", "ttml", "sub"].contains(ext) {
+            for target in ["srt", "vtt", "ass"] {
+                planned.append(PlannedTarget(formatID: target, kind: .subtitleCodec, engineID: nil))
             }
         } else if source.category == .ebook, ["epub", "mobi", "azw3", "fb2", "kindle"].contains(id) || ["epub", "kepub", "mobi", "azw", "azw3", "azw4", "prc", "fb2"].contains(ext) {
             for target in ["epub", "pdf", "text"] {
@@ -455,6 +466,10 @@ public enum ConversionSupport {
         targetFormatID: String,
         engineAvailable: (String) -> Bool
     ) -> String? {
+        if targetFormatID == "text" {
+            let category = FormatDetector.detect(fileURL: sourceURL).category
+            if category == .image || category == .pdf { return nil }
+        }
         guard let engineID = engineRequirement(sourceURL: sourceURL, targetFormatID: targetFormatID),
               !engineAvailable(engineID) else { return nil }
         // Built-in Markdown to HTML still works without Pandoc.

@@ -51,6 +51,73 @@ final class EbookFamilyTests: XCTestCase {
     }
 }
 
+final class SubtitleOCRTests: XCTestCase {
+    private func file(_ name: String) -> URL {
+        URL(fileURLWithPath: "/tmp/aster-9b-subs-\(UUID().uuidString)/\(name)")
+    }
+
+    private let allEngines: (String) -> Bool = { _ in true }
+    private let noEngines: (String) -> Bool = { _ in false }
+
+    func testSubtitleConversionsUseBuiltInCodec() {
+        let srt = file("captions.srt")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: srt, engineAvailable: noEngines).map(\.id), ["vtt", "ass"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: srt, targetFormatID: "vtt", engineAvailable: noEngines)?.kind, .subtitleCodec)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: srt, targetFormatID: "ass", engineAvailable: noEngines)?.kind, .subtitleCodec)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: srt, targetFormatID: "vtt", engineAvailable: noEngines)?.engineID, nil)
+        XCTAssertEqual(ConversionSupport.availability(forSourceAt: srt, engineAvailable: noEngines).map(\.reason), [nil, nil])
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: srt), "family.subtitles")
+
+        let vtt = file("captions.vtt")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: vtt, engineAvailable: noEngines).map(\.id), ["srt", "ass"])
+        let ass = file("captions.ass")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: ass, engineAvailable: noEngines).map(\.id), ["srt", "vtt"])
+        let legacy = file("captions.ssa")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: legacy, engineAvailable: noEngines).map(\.id), ["srt", "vtt", "ass"])
+        XCTAssertEqual(ConversionSupport.familyKey(forSourceAt: legacy), "family.subtitles")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "srt")?.id, "srt")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "vtt")?.id, "vtt")
+        XCTAssertEqual(FileFormatCatalogue.format(forExtension: "ass")?.id, "ass")
+    }
+
+    func testSubtitleSwitchAndProfiles() {
+        let srt = file("captions.srt")
+        let off = ConversionSupport.availability(forSourceAt: srt, engineAvailable: allEngines) { $0 != "family.subtitles" }
+        XCTAssertTrue(off.allSatisfy { $0.reason == "Family switch is off" })
+        XCTAssertEqual(ConversionMenuBuilder.plan(for: [srt], engineAvailable: allEngines) { $0 != "family.subtitles" }?.targets, [])
+        XCTAssertTrue(Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.knownFormatIDs))
+        XCTAssertTrue(Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.documents.allFormatIDs))
+        XCTAssertTrue(Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.everything.allFormatIDs))
+        for profile in DonutProfile.builtIns {
+            XCTAssertTrue(profile.validationErrors.isEmpty, "\(profile.name): \(profile.validationErrors)")
+        }
+    }
+
+    func testImageAndPDFOCRUseTesseractWithVisionFallback() {
+        let png = file("scan.png")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: png, engineAvailable: noEngines).map(\.id), ["jpeg", "heic", "webp", "tiff", "bmp", "pdf", "text"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: png, targetFormatID: "text", engineAvailable: noEngines)?.kind, .visionOCR)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: png, targetFormatID: "text", engineAvailable: allEngines)?.kind, .tesseract)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: png, targetFormatID: "text", engineAvailable: allEngines)?.engineID, "tesseract")
+        XCTAssertEqual(ConversionSupport.availability(forSourceAt: png, engineAvailable: noEngines).first { $0.targetFormatID == "text" }?.reason, nil)
+        XCTAssertNil(ConversionSupport.missingEngineMessage(sourceURL: png, targetFormatID: "text", engineAvailable: noEngines))
+        let off = ConversionSupport.availability(forSourceAt: png, engineAvailable: noEngines) { $0 != "family.images" }
+        XCTAssertTrue(off.allSatisfy { $0.reason == "Family switch is off" })
+        let textOff = ConversionSupport.availability(forSourceAt: png, engineAvailable: noEngines) { $0 != "family.text" }
+        XCTAssertEqual(textOff.first { $0.targetFormatID == "text" }?.reason, "Family switch is off")
+        XCTAssertNil(textOff.first { $0.targetFormatID == "jpeg" }?.reason)
+
+        let pdf = file("paper.pdf")
+        XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: pdf, engineAvailable: noEngines).map(\.id), ["png", "jpeg", "tiff", "bmp", "text"])
+        XCTAssertEqual(ConversionSupport.route(sourceURL: pdf, targetFormatID: "text", engineAvailable: noEngines)?.kind, .visionOCR)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: pdf, targetFormatID: "text", engineAvailable: allEngines)?.kind, .tesseract)
+        XCTAssertEqual(ConversionSupport.availability(forSourceAt: pdf, engineAvailable: noEngines).first { $0.targetFormatID == "text" }?.reason, nil)
+        XCTAssertNil(ConversionSupport.missingEngineMessage(sourceURL: pdf, targetFormatID: "text", engineAvailable: noEngines))
+        let pdfOff = ConversionSupport.availability(forSourceAt: pdf, engineAvailable: noEngines) { $0 != "family.pdf" }
+        XCTAssertTrue(pdfOff.allSatisfy { $0.reason == "Family switch is off" })
+    }
+}
+
 final class MediaFamilyTests: XCTestCase {
     private func file(_ name: String) -> URL {
         URL(fileURLWithPath: "/tmp/aster-9b-media-\(UUID().uuidString)/\(name)")

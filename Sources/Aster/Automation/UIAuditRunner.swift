@@ -2441,6 +2441,40 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        let familySubURL = engineAuditDir.appendingPathComponent("family/captions.srt")
+        let familySubTargets = ConversionSupport.supportedTargets(forSourceAt: familySubURL, engineAvailable: familyOfficeNone).map(\.id)
+        let familySubRoute = ConversionSupport.route(sourceURL: familySubURL, targetFormatID: "vtt", engineAvailable: familyOfficeNone)?.kind == .subtitleCodec
+        let familySubSwitch = ConversionSupport.availability(forSourceAt: familySubURL, engineAvailable: familyOfficeNone) { $0 != "family.subtitles" }
+            .allSatisfy { $0.reason == "Family switch is off" }
+        let familyOCRImageURL = engineAuditDir.appendingPathComponent("family/scan.png")
+        let familyOCRPDFURL = engineAuditDir.appendingPathComponent("family/paper.pdf")
+        let familyOCRTess: (String) -> Bool = { $0 == ConversionEngineID.tesseract }
+        let familyOCRImageFallback = ConversionSupport.route(sourceURL: familyOCRImageURL, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .visionOCR
+        let familyOCRPDFFallback = ConversionSupport.route(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .visionOCR
+        let familyOCRTessRoute = ConversionSupport.route(sourceURL: familyOCRImageURL, targetFormatID: "text", engineAvailable: familyOCRTess)?.kind == .tesseract
+        let familyOCRPDFTess = ConversionSupport.route(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOCRTess)?.kind == .tesseract
+        let familyOCRNoMissing = ConversionSupport.missingEngineMessage(sourceURL: familyOCRImageURL, targetFormatID: "text", engineAvailable: familyOfficeNone) == nil
+            && ConversionSupport.missingEngineMessage(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOfficeNone) == nil
+        let familyOCRReasons = ConversionSupport.availability(forSourceAt: familyOCRImageURL, engineAvailable: familyOfficeNone).first { $0.targetFormatID == "text" }?.reason == nil
+            && ConversionSupport.availability(forSourceAt: familyOCRPDFURL, engineAvailable: familyOfficeNone).first { $0.targetFormatID == "text" }?.reason == nil
+        let familyOCRTextSwitch = ConversionSupport.availability(forSourceAt: familyOCRImageURL, engineAvailable: familyOfficeNone) { $0 != "family.text" }
+            .first { $0.targetFormatID == "text" }?.reason == "Family switch is off"
+        let familySubProfiles = Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.knownFormatIDs)
+            && Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.documents.allFormatIDs)
+            && Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.everything.allFormatIDs)
+        let familySubOK = familySubTargets == ["vtt", "ass"] && familySubRoute && familySubSwitch
+            && familyOCRImageFallback && familyOCRPDFFallback && familyOCRTessRoute && familyOCRPDFTess
+            && familyOCRNoMissing && familyOCRReasons && familyOCRTextSwitch && familySubProfiles
+        addRow(
+            "family.subtitles.ocr.availability",
+            view: "filee",
+            action: "Ask ConversionSupport for SRT, VTT and ASS conversion and image/PDF OCR with fake Tesseract states, switches and profiles",
+            expected: "Subtitle sources convert to SRT, VTT and ASS without an engine; image and PDF text use Tesseract when present and Vision otherwise; no missing-engine reason; text switch off blocks OCR",
+            observed: "sub=\(familySubTargets) route=\(familySubRoute) subSwitch=\(familySubSwitch) vision=\(familyOCRImageFallback)/\(familyOCRPDFFallback) tess=\(familyOCRTessRoute)/\(familyOCRPDFTess) noMissing=\(familyOCRNoMissing) reasons=\(familyOCRReasons) textSwitch=\(familyOCRTextSwitch) profiles=\(familySubProfiles)",
+            passed: familySubOK,
+            proof: "conversion-audit"
+        )
+
         cliDefaults.removePersistentDomain(forName: cliSuite)
         try? FileManager.default.removeItem(at: cliDir)
         engineDefaults.removePersistentDomain(forName: engineSuite)
