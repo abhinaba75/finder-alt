@@ -254,7 +254,8 @@ enum PDFPageEditorRenderer {
             guard bounds.width > 0, bounds.height > 0 else { return nil }
             let thumbnail = sourcePage.thumbnail(of: bounds.size, for: .mediaBox)
             guard let image = renderedImage(from: thumbnail, item: item, baseSize: bounds.size) else { return nil }
-            result.insert(PDFPage(image: image), at: result.pageCount)
+            guard let pdfPage = PDFPage(image: image) else { return nil }
+            result.insert(pdfPage, at: result.pageCount)
         }
         return result
     }

@@ -247,7 +247,8 @@ enum PDFNUpRenderer {
                 }
             }
             image.unlockFocus()
-            result.insert(PDFPage(image: image), at: result.pageCount)
+            guard let pdfPage = PDFPage(image: image) else { return nil }
+            result.insert(pdfPage, at: result.pageCount)
         }
         return result
     }

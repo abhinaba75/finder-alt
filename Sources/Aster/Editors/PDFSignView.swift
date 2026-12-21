@@ -349,7 +349,7 @@ enum PDFSignRenderer {
                 drawSignature(signature, in: model.placement, pageSize: bounds.size)
             }
             image.unlockFocus()
-            let flattenedPage = PDFPage(image: image)
+            guard let flattenedPage = PDFPage(image: image) else { return nil }
             result.insert(flattenedPage, at: result.pageCount)
         }
         return result
