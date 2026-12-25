@@ -92,9 +92,15 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
         layer?.masksToBounds = true
 
         previewContainer.wantsLayer = true
-        previewContainer.layer?.cornerRadius = 10
         previewContainer.layer?.masksToBounds = true
-        previewContainer.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6).cgColor
+        if GlassSupport.isAvailable {
+            previewContainer.layer?.cornerRadius = 12
+            previewContainer.layer?.backgroundColor = NSColor.clear.cgColor
+            GlassSurface.install(in: previewContainer, cornerRadius: 12)
+        } else {
+            previewContainer.layer?.cornerRadius = 10
+            previewContainer.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6).cgColor
+        }
 
         previewImageView.imageScaling = .scaleProportionallyUpOrDown
         previewImageView.imageAlignment = .alignCenter
@@ -235,6 +241,7 @@ final class GalleryView: NSView, NSCollectionViewDataSource {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        guard !GlassSupport.isAvailable else { return }
         previewContainer.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.6).cgColor
     }
 

@@ -30,7 +30,12 @@ struct ConversionDonutSettingsSection: View {
                                     .font(.system(size: 10, weight: .semibold))
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1)
-                                    .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                    .asterGlassSurface(
+                                        in: Capsule(),
+                                        tint: .accentColor,
+                                        fallbackFill: Color.accentColor.opacity(0.16),
+                                        fallbackStroke: nil
+                                    )
                             }
                             if !profile.isBuiltIn {
                                 Text("Custom")

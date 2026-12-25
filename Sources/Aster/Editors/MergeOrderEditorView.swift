@@ -81,8 +81,11 @@ struct MergeOrderEditorView: View {
                         }
                         .padding(10)
                     }
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
+                    .asterGlassSurface(
+                        in: RoundedRectangle(cornerRadius: 6),
+                        fallbackFill: Color(nsColor: .textBackgroundColor),
+                        fallbackStroke: Color.secondary.opacity(0.25)
+                    )
                     Text(model.previewText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
