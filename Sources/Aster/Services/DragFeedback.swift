@@ -66,6 +66,8 @@ final class DragHUDView: NSView {
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private var currentAllowed = true
+    private var glassView: NSView?
+    private let tintView = NSView()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -74,6 +76,20 @@ final class DragHUDView: NSView {
         layer?.masksToBounds = true
         layer?.borderWidth = 1
         layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
+        glassView = GlassSurface.install(in: self, cornerRadius: 16)
+
+        tintView.translatesAutoresizingMaskIntoConstraints = false
+        tintView.wantsLayer = true
+        tintView.layer?.cornerRadius = 16
+        tintView.layer?.masksToBounds = true
+        tintView.isHidden = glassView == nil
+        addSubview(tintView)
+        NSLayoutConstraint.activate([
+            tintView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tintView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            tintView.topAnchor.constraint(equalTo: topAnchor),
+            tintView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.imageScaling = .scaleProportionallyUpOrDown
@@ -119,7 +135,20 @@ final class DragHUDView: NSView {
 
     private func updateColor() {
         let base: NSColor = currentAllowed ? .controlAccentColor : .systemRed
+        if glassView != nil {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            layer?.cornerRadius = 16
+            layer?.borderWidth = 0
+            layer?.borderColor = nil
+            let alpha: CGFloat = GlassSupport.reduceTransparency ? 0.55 : 0.30
+            tintView.layer?.backgroundColor = base.withAlphaComponent(alpha).cgColor
+            label.textColor = .labelColor
+            iconView.contentTintColor = .labelColor
+            return
+        }
         layer?.backgroundColor = base.withAlphaComponent(0.96).cgColor
+        label.textColor = .white
+        iconView.contentTintColor = .white
     }
 
     func configure(message: String, allowed: Bool, maxWidth: CGFloat) {

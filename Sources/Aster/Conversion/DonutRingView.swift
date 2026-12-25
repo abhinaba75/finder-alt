@@ -45,12 +45,26 @@ final class DonutRingView: NSView {
     var onCancelTapped: (() -> Void)?
     var onRevealTapped: (() -> Void)?
 
+    private var glassView: NSView?
+    private let canvas = DonutCanvasView()
+
     override var isFlipped: Bool { false }
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { false }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            glass.cornerRadius = 0
+            addSubview(glass)
+            glassView = glass
+        }
+        canvas.frame = bounds
+        canvas.autoresizingMask = [.width, .height]
+        canvas.owner = self
+        addSubview(canvas)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Conversion formats")
@@ -64,10 +78,46 @@ final class DonutRingView: NSView {
         CGPoint(x: bounds.midX, y: bounds.midY)
     }
 
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set {
+            super.needsDisplay = newValue
+            canvas.needsDisplay = newValue
+            if newValue { needsLayout = true }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        canvas.frame = bounds
+        updateGlassFrame()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, bounds.contains(point) else { return nil }
+        return self
+    }
+
+    private func updateGlassFrame() {
+        guard let glassView else { return }
+        let radius: CGFloat
+        switch face {
+        case .actions:
+            let hasGroups = slots.contains(where: \.isGroup)
+            radius = CGFloat(hasGroups ? geometry.subRingOuterRadius : geometry.outerRadius) + 2
+        case .progress:
+            radius = 62 * displayScale
+        }
+        let side = max(0, radius * 2)
+        glassView.frame = NSRect(x: bounds.midX - radius, y: bounds.midY - radius, width: side, height: side)
+        if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
+            glass.cornerRadius = radius
+        }
+    }
+
     // MARK: Drawing
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
+    func drawCanvas(_ dirtyRect: NSRect) {
         guard bounds.width > 1, bounds.height > 1 else { return }
         switch face {
         case .actions:
@@ -80,33 +130,44 @@ final class DonutRingView: NSView {
     private func drawActions() {
         let center = self.center
         let hasGroups = slots.contains(where: \.isGroup)
+        let usesGlass = glassView != nil
+        let reduceTransparency = GlassSupport.reduceTransparency
+        let increaseContrast = GlassSupport.increaseContrast
+        let strokeAlpha: CGFloat = increaseContrast ? 0.8 : 0.5
+        let sliceStrokeAlpha: CGFloat = increaseContrast ? 0.8 : 0.4
 
-        // Backdrop disc under the ring.
-        let backdropRadius = CGFloat(hasGroups ? geometry.subRingOuterRadius : geometry.outerRadius) + 2
-        let backdrop = NSBezierPath(ovalIn: NSRect(
-            x: center.x - backdropRadius,
-            y: center.y - backdropRadius,
-            width: backdropRadius * 2,
-            height: backdropRadius * 2
-        ))
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
-        shadow.shadowBlurRadius = 16
-        shadow.shadowOffset = NSSize(width: 0, height: -4)
-        shadow.set()
-        NSColor.windowBackgroundColor.withAlphaComponent(0.97).setFill()
-        backdrop.fill()
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
-        backdrop.lineWidth = 1
-        backdrop.stroke()
+        // Backdrop disc under the ring. On macOS 26 the glass view behind the
+        // canvas supplies the surface, so only the legacy path draws a disc.
+        if !usesGlass {
+            let backdropRadius = CGFloat(hasGroups ? geometry.subRingOuterRadius : geometry.outerRadius) + 2
+            let backdrop = NSBezierPath(ovalIn: NSRect(
+                x: center.x - backdropRadius,
+                y: center.y - backdropRadius,
+                width: backdropRadius * 2,
+                height: backdropRadius * 2
+            ))
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+            shadow.shadowBlurRadius = 16
+            shadow.shadowOffset = NSSize(width: 0, height: -4)
+            shadow.set()
+            NSColor.windowBackgroundColor.withAlphaComponent(0.97).setFill()
+            backdrop.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
+            backdrop.lineWidth = 1
+            backdrop.stroke()
+        }
 
         let visibleSlots = Array(slots.prefix(geometry.maxSlices))
         guard !visibleSlots.isEmpty else { return }
         let angles = geometry.sliceAngles(count: visibleSlots.count)
         let span = 360.0 / Double(visibleSlots.count)
         let gap = visibleSlots.count > 1 ? min(CGFloat(look.slotGap), CGFloat(span) * 0.3) : 0
+        let restingFill: NSColor = usesGlass
+            ? (reduceTransparency ? NSColor.controlBackgroundColor.withAlphaComponent(0.55) : NSColor.clear)
+            : NSColor.controlBackgroundColor.withAlphaComponent(0.96)
 
         for (index, slot) in visibleSlots.enumerated() {
             let slice = angles[index]
@@ -127,10 +188,10 @@ final class DonutRingView: NSView {
             )
             let fill = isHighlighted || isGroupOpen
                 ? NSColor.controlAccentColor.withAlphaComponent(isHighlighted ? 0.92 : 0.62)
-                : NSColor.controlBackgroundColor.withAlphaComponent(0.96)
+                : restingFill
             fill.setFill()
             path.fill()
-            NSColor.separatorColor.withAlphaComponent(0.5).setStroke()
+            NSColor.separatorColor.withAlphaComponent(sliceStrokeAlpha).setStroke()
             path.lineWidth = 1
             path.stroke()
 
@@ -172,10 +233,10 @@ final class DonutRingView: NSView {
                     )
                     let fill = selected
                         ? NSColor.controlAccentColor.withAlphaComponent(0.92)
-                        : NSColor.controlBackgroundColor.withAlphaComponent(0.96)
+                        : restingFill
                     fill.setFill()
                     path.fill()
-                    NSColor.separatorColor.withAlphaComponent(0.5).setStroke()
+                    NSColor.separatorColor.withAlphaComponent(sliceStrokeAlpha).setStroke()
                     path.lineWidth = 1
                     path.stroke()
                     let memberSpan = entry.end - entry.start
@@ -201,9 +262,16 @@ final class DonutRingView: NSView {
             width: hubRadius * 2,
             height: hubRadius * 2
         ))
-        NSColor.windowBackgroundColor.setFill()
-        hub.fill()
-        NSColor.separatorColor.withAlphaComponent(0.5).setStroke()
+        if usesGlass {
+            if reduceTransparency {
+                NSColor.controlBackgroundColor.withAlphaComponent(0.55).setFill()
+                hub.fill()
+            }
+        } else {
+            NSColor.windowBackgroundColor.setFill()
+            hub.fill()
+        }
+        NSColor.separatorColor.withAlphaComponent(strokeAlpha).setStroke()
         hub.lineWidth = 1
         hub.stroke()
 
@@ -233,34 +301,43 @@ final class DonutRingView: NSView {
         let scale = displayScale
         let radius = 36 * scale
         let lineWidth = 6 * scale
+        let usesGlass = glassView != nil
+        let reduceTransparency = GlassSupport.reduceTransparency
+        let increaseContrast = GlassSupport.increaseContrast
 
-        // Compact backdrop disc.
-        let backdropRadius = radius + 26 * scale
-        let backdrop = NSBezierPath(ovalIn: NSRect(
-            x: center.x - backdropRadius,
-            y: center.y - backdropRadius,
-            width: backdropRadius * 2,
-            height: backdropRadius * 2
-        ))
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.24)
-        shadow.shadowBlurRadius = 12
-        shadow.shadowOffset = NSSize(width: 0, height: -3)
-        shadow.set()
-        NSColor.windowBackgroundColor.withAlphaComponent(0.97).setFill()
-        backdrop.fill()
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
-        backdrop.lineWidth = 1
-        backdrop.stroke()
+        // Compact backdrop disc. On macOS 26 the glass view behind the canvas
+        // supplies the surface, so only the legacy path draws a disc.
+        if !usesGlass {
+            let backdropRadius = radius + 26 * scale
+            let backdrop = NSBezierPath(ovalIn: NSRect(
+                x: center.x - backdropRadius,
+                y: center.y - backdropRadius,
+                width: backdropRadius * 2,
+                height: backdropRadius * 2
+            ))
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.24)
+            shadow.shadowBlurRadius = 12
+            shadow.shadowOffset = NSSize(width: 0, height: -3)
+            shadow.set()
+            NSColor.windowBackgroundColor.withAlphaComponent(0.97).setFill()
+            backdrop.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor.separatorColor.withAlphaComponent(0.6).setStroke()
+            backdrop.lineWidth = 1
+            backdrop.stroke()
+        }
 
         // Ring track.
         let track = NSBezierPath()
         track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360, clockwise: true)
         track.lineWidth = lineWidth
         track.lineCapStyle = .round
-        NSColor.quaternaryLabelColor.setStroke()
+        let trackColor: NSColor = usesGlass
+            ? NSColor.labelColor.withAlphaComponent(increaseContrast ? 0.35 : 0.18)
+            : NSColor.quaternaryLabelColor
+        trackColor.setStroke()
         track.stroke()
 
         // Progress arc, clockwise from 12 o'clock.
@@ -333,9 +410,13 @@ final class DonutRingView: NSView {
         // Cancel button.
         if !progress.isFinished, let cancelFrame = cancelButtonFrame() {
             let button = NSBezierPath(ovalIn: cancelFrame)
-            NSColor.controlBackgroundColor.setFill()
+            if usesGlass {
+                NSColor.controlBackgroundColor.withAlphaComponent(reduceTransparency ? 0.85 : 0.55).setFill()
+            } else {
+                NSColor.controlBackgroundColor.setFill()
+            }
             button.fill()
-            NSColor.separatorColor.setStroke()
+            NSColor.separatorColor.withAlphaComponent(increaseContrast ? 0.9 : 0.7).setStroke()
             button.lineWidth = 1
             button.stroke()
             drawCentered(
@@ -488,5 +569,20 @@ final class DonutRingView: NSView {
             at: NSPoint(x: point.x - size.width / 2, y: point.y - size.height / 2),
             withAttributes: attributes
         )
+    }
+}
+
+/// Draws the ring above the glass backdrop. The canvas ignores hit testing so
+/// the owning `DonutRingView` keeps its existing click and accessibility paths.
+private final class DonutCanvasView: NSView {
+    weak var owner: DonutRingView?
+
+    override var isFlipped: Bool { false }
+    override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        owner?.drawCanvas(dirtyRect)
     }
 }

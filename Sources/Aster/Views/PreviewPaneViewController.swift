@@ -39,9 +39,15 @@ final class PreviewPaneViewController: NSViewController {
 
         previewContainer.translatesAutoresizingMaskIntoConstraints = false
         previewContainer.wantsLayer = true
-        previewContainer.layer?.cornerRadius = 8
-        previewContainer.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.45).cgColor
         previewContainer.layer?.masksToBounds = true
+        if GlassSupport.isAvailable {
+            previewContainer.layer?.cornerRadius = 12
+            previewContainer.layer?.backgroundColor = NSColor.clear.cgColor
+            GlassSurface.install(in: previewContainer, cornerRadius: 12)
+        } else {
+            previewContainer.layer?.cornerRadius = 8
+            previewContainer.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.45).cgColor
+        }
         root.addSubview(previewContainer)
 
         placeholderView.translatesAutoresizingMaskIntoConstraints = false

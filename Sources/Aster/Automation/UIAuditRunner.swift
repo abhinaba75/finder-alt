@@ -3245,6 +3245,10 @@ final class UIAuditRunner {
             // wider than the button frame by the bezel padding. It is system
             // owned, so do not inspect the button's internals.
             if view is NSButton || view is NSSearchField { return }
+            // NSGlassEffectView hosts a private SwiftUI graphics view with
+            // zero-size intermediate views. The glass frame itself is checked
+            // above; its system-owned internals are not app layout.
+            if #available(macOS 26.0, *), view is NSGlassEffectView { return }
             for sub in view.subviews {
                 visit(sub, path: path + "/" + String(describing: type(of: sub)), isRootView: false)
             }
