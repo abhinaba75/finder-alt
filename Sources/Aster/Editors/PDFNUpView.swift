@@ -53,7 +53,11 @@ struct PDFNUpView: View {
                         .padding(8)
                         .frame(maxWidth: .infinity)
                     }
-                    .background(Color(nsColor: .underPageBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .asterGlassSurface(
+                        in: RoundedRectangle(cornerRadius: 8),
+                        fallbackFill: Color(nsColor: .underPageBackgroundColor),
+                        fallbackStroke: nil
+                    )
                     Text(model.previewSummary)
                         .font(.caption)
                         .foregroundStyle(.secondary)

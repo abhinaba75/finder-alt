@@ -14,6 +14,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
     private let crumbStack = NSStackView()
     private let addressField = NSTextField()
     private let editButton = NSButton()
+    private var glassView: NSView?
 
     var isEditing: Bool { isEditingAddress }
 
@@ -30,6 +31,7 @@ final class PathBarView: NSView, NSTextFieldDelegate {
         wantsLayer = true
         layer?.cornerRadius = 6
         layer?.borderWidth = 1
+        glassView = GlassSurface.install(in: self, cornerRadius: 10, interactive: true)
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.defaultLow, for: .horizontal)
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -120,6 +122,12 @@ final class PathBarView: NSView, NSTextFieldDelegate {
     }
 
     private func updateColors() {
+        if glassView != nil {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            layer?.borderWidth = 0
+            layer?.borderColor = nil
+            return
+        }
         layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.55).cgColor
         layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.8).cgColor
     }

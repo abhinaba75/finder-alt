@@ -32,6 +32,7 @@ final class ConversionsWindowController: NSWindowController {
 @MainActor
 struct ConversionsView: View {
     @ObservedObject var center: ConversionCenter
+    @Namespace private var glassNamespace
 
     private var language: ConversionLanguage { center.conversionLanguage }
     private func t(_ key: ConversionString) -> String {
@@ -43,32 +44,9 @@ struct ConversionsView: View {
             header
             Divider()
             if center.jobs.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "arrow.triangle.2.circlepath.circle")
-                        .font(.system(size: 34, weight: .regular))
-                        .foregroundStyle(.tertiary)
-                    Text(t(.noConversionsYet))
-                        .font(.headline)
-                    Text(t(.emptyConversionsHint))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 340)
-                }
-                .frame(maxWidth: .infinity, maxHeight: 180)
-                .padding(24)
+                emptyState
             } else {
-                List(center.jobs) { job in
-                    ConversionJobRow(
-                        job: job,
-                        language: language,
-                        onCancel: { center.cancel(job) },
-                        onReveal: { center.reveal(job) },
-                        onOpen: { center.open(job) }
-                    )
-                    .padding(.vertical, 6)
-                }
-                .listStyle(.inset)
+                jobList
             }
             if center.showsHistory {
                 Divider()
@@ -77,6 +55,62 @@ struct ConversionsView: View {
         }
         .frame(minWidth: 480, minHeight: 320)
         .environment(\.layoutDirection, center.conversionIsRightToLeft ? .rightToLeft : .leftToRight)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            GlassIconBadge(size: 76) {
+                Image(systemName: "arrow.triangle.2.circlepath.circle")
+                    .font(.system(size: 34, weight: .regular))
+                    .foregroundStyle(.tertiary)
+            }
+            Text(t(.noConversionsYet))
+                .font(.headline)
+            Text(t(.emptyConversionsHint))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 340)
+        }
+        .frame(maxWidth: .infinity, maxHeight: 180)
+        .padding(24)
+    }
+
+    @ViewBuilder
+    private var jobList: some View {
+        if #available(macOS 26.0, *) {
+            ScrollView {
+                AsterGlassGroup(spacing: 10) {
+                    LazyVStack(spacing: 10) {
+                        ForEach(center.jobs) { job in
+                            ConversionJobRow(
+                                job: job,
+                                language: language,
+                                onCancel: { center.cancel(job) },
+                                onReveal: { center.reveal(job) },
+                                onOpen: { center.open(job) }
+                            )
+                            .padding(12)
+                            .asterGlassSurface(in: RoundedRectangle(cornerRadius: 14))
+                            .asterGlassID(job.id, in: glassNamespace)
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+        } else {
+            List(center.jobs) { job in
+                ConversionJobRow(
+                    job: job,
+                    language: language,
+                    onCancel: { center.cancel(job) },
+                    onReveal: { center.reveal(job) },
+                    onOpen: { center.open(job) }
+                )
+                .padding(.vertical, 6)
+            }
+            .listStyle(.inset)
+        }
     }
 
     private var header: some View {

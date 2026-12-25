@@ -26,8 +26,14 @@ final class ConversionOnboardingController {
         model.modifier = modifier
         if panel == nil {
             let hosting = NSHostingController(rootView: OnboardingView(model: model))
+            let height: CGFloat
+            if #available(macOS 26.0, *) {
+                height = 310
+            } else {
+                height = 250
+            }
             let newPanel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 430, height: 250),
+                contentRect: NSRect(x: 0, y: 0, width: 430, height: height),
                 styleMask: [.titled, .closable, .utilityWindow],
                 backing: .buffered,
                 defer: false
@@ -93,9 +99,11 @@ private struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(Color.accentColor)
+                GlassIconBadge(size: 44, tint: .accentColor) {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .font(.system(size: 26))
+                        .foregroundStyle(Color.accentColor)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Convert Files with Aster")
                         .font(.headline)
@@ -104,13 +112,7 @@ private struct OnboardingView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Hold \(model.modifier.title) (\(model.modifier.symbol)) and drag a file to pick a format in the donut.", systemImage: "cursorarrow.motionlines")
-                Label("Or use File ▸ Convert Selection…, the toolbar Convert button or the keyboard shortcut.", systemImage: "menubar.rectangle")
-                Label("Image, PDF and text conversions are built in and work offline. Optional engines are never installed without your permission.", systemImage: "lock.shield")
-            }
-            .font(.callout)
-            .fixedSize(horizontal: false, vertical: true)
+            instructionRows
             Spacer(minLength: 0)
             HStack {
                 Button("Don't Show Again") { model.onDontShowAgain?() }
@@ -125,6 +127,42 @@ private struct OnboardingView: View {
             }
         }
         .padding(18)
-        .frame(width: 430, height: 250, alignment: .topLeading)
+        .frame(width: 430, height: panelHeight, alignment: .topLeading)
+    }
+
+    private var panelHeight: CGFloat {
+        if #available(macOS 26.0, *) { return 310 }
+        return 250
+    }
+
+    @ViewBuilder
+    private var instructionRows: some View {
+        if #available(macOS 26.0, *) {
+            AsterGlassGroup(spacing: 6) {
+                VStack(alignment: .leading, spacing: 6) {
+                    instructionRow("Hold \(model.modifier.title) (\(model.modifier.symbol)) and drag a file to pick a format in the donut.", systemImage: "cursorarrow.motionlines")
+                    instructionRow("Or use File ▸ Convert Selection…, the toolbar Convert button or the keyboard shortcut.", systemImage: "menubar.rectangle")
+                    instructionRow("Image, PDF and text conversions are built in and work offline. Optional engines are never installed without your permission.", systemImage: "lock.shield")
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Hold \(model.modifier.title) (\(model.modifier.symbol)) and drag a file to pick a format in the donut.", systemImage: "cursorarrow.motionlines")
+                Label("Or use File ▸ Convert Selection…, the toolbar Convert button or the keyboard shortcut.", systemImage: "menubar.rectangle")
+                Label("Image, PDF and text conversions are built in and work offline. Optional engines are never installed without your permission.", systemImage: "lock.shield")
+            }
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func instructionRow(_ text: String, systemImage: String) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .asterGlassSurface(in: RoundedRectangle(cornerRadius: 12))
     }
 }

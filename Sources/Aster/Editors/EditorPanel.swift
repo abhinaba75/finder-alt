@@ -66,18 +66,30 @@ struct EditorReasonBanner: View {
 
     var body: some View {
         if let reason {
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle")
-                Text(reason)
-                    .lineLimit(2)
-                Spacer(minLength: 0)
+            if #available(macOS 26.0, *) {
+                banner(reason)
+                    .foregroundStyle(.primary)
+                    .padding(8)
+                    .asterGlassSurface(in: RoundedRectangle(cornerRadius: 8), tint: .orange)
+                    .accessibilityLabel("Disabled: \(reason)")
+            } else {
+                banner(reason)
+                    .foregroundStyle(.orange)
+                    .padding(8)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                    .accessibilityLabel("Disabled: \(reason)")
             }
-            .font(.callout)
-            .foregroundStyle(.orange)
-            .padding(8)
-            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-            .accessibilityLabel("Disabled: \(reason)")
         }
+    }
+
+    private func banner(_ reason: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle")
+            Text(reason)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .font(.callout)
     }
 }
 
@@ -93,8 +105,11 @@ struct EditorPreviewFrame<Content: View>: View {
                 .font(.headline)
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
+                .asterGlassSurface(
+                    in: RoundedRectangle(cornerRadius: 8),
+                    fallbackFill: Color(nsColor: .controlBackgroundColor),
+                    fallbackStroke: Color.secondary.opacity(0.25)
+                )
         }
     }
 }

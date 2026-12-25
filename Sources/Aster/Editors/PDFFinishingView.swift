@@ -58,8 +58,11 @@ struct PDFFinishingView: View {
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(maxWidth: .infinity, maxHeight: 320)
-                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
+                            .asterGlassSurface(
+                                in: RoundedRectangle(cornerRadius: 8),
+                                fallbackFill: Color(nsColor: .controlBackgroundColor),
+                                fallbackStroke: Color.secondary.opacity(0.25)
+                            )
                     }
                     Text(model.previewSummary)
                         .font(.callout)

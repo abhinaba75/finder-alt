@@ -6,39 +6,73 @@ import AsterCore
 struct TransfersView: View {
     @ObservedObject var center: TransferCenter
     let onReveal: (TransferJob) -> Void
+    @Namespace private var glassNamespace
 
     var body: some View {
         VStack(spacing: 0) {
             if center.jobs.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "arrow.up.arrow.down.circle")
-                        .font(.system(size: 34, weight: .regular))
-                        .foregroundStyle(.tertiary)
-                    Text("No Transfers Yet")
-                        .font(.headline)
-                    Text("Copy or move items between panes, or paste files into a folder. Progress appears here.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 330)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(30)
+                emptyState
             } else {
-                List(center.jobs) { job in
-                    TransferJobRow(
-                        job: job,
-                        onStop: { center.cancelJob(job.id) },
-                        onRetry: { center.retryJob(job.id) },
-                        onReveal: { onReveal(job) },
-                        onClear: { center.removeJob(job.id) }
-                    )
-                    .padding(.vertical, 6)
-                }
-                .listStyle(.inset)
+                jobList
             }
         }
         .frame(minWidth: 460, minHeight: 320)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            GlassIconBadge(size: 76) {
+                Image(systemName: "arrow.up.arrow.down.circle")
+                    .font(.system(size: 34, weight: .regular))
+                    .foregroundStyle(.tertiary)
+            }
+            Text("No Transfers Yet")
+                .font(.headline)
+            Text("Copy or move items between panes, or paste files into a folder. Progress appears here.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 330)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(30)
+    }
+
+    @ViewBuilder
+    private var jobList: some View {
+        if #available(macOS 26.0, *) {
+            ScrollView {
+                AsterGlassGroup(spacing: 10) {
+                    LazyVStack(spacing: 10) {
+                        ForEach(center.jobs) { job in
+                            TransferJobRow(
+                                job: job,
+                                onStop: { center.cancelJob(job.id) },
+                                onRetry: { center.retryJob(job.id) },
+                                onReveal: { onReveal(job) },
+                                onClear: { center.removeJob(job.id) }
+                            )
+                            .padding(12)
+                            .asterGlassSurface(in: RoundedRectangle(cornerRadius: 14))
+                            .asterGlassID(job.id, in: glassNamespace)
+                        }
+                    }
+                    .padding(14)
+                }
+            }
+        } else {
+            List(center.jobs) { job in
+                TransferJobRow(
+                    job: job,
+                    onStop: { center.cancelJob(job.id) },
+                    onRetry: { center.retryJob(job.id) },
+                    onReveal: { onReveal(job) },
+                    onClear: { center.removeJob(job.id) }
+                )
+                .padding(.vertical, 6)
+            }
+            .listStyle(.inset)
+        }
     }
 }
 

@@ -173,6 +173,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private let statusBar = NSView()
     private let statusSeparator = NSView()
     private let statusLabel = NSTextField(labelWithString: "")
+    private var headerGlass: GlassBackground?
+    private var statusGlass: NSView?
 
     // Header layout constraints are swapped when the pane is narrow.
     private var rightLeadingToTitle: NSLayoutConstraint!
@@ -352,6 +354,11 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         rootView.addSubview(activeBar)
 
         headerView.translatesAutoresizingMaskIntoConstraints = false
+        headerGlass = GlassBackground(
+            host: headerView,
+            cornerRadius: 15,
+            insets: NSEdgeInsets(top: 3, left: 4, bottom: 3, right: 4)
+        )
 
         paneTitleLabel.translatesAutoresizingMaskIntoConstraints = false
         paneTitleLabel.stringValue = paneTitle
@@ -652,10 +659,16 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     private func buildStatusBar() {
         statusBar.translatesAutoresizingMaskIntoConstraints = false
+        statusGlass = GlassSurface.install(
+            in: statusBar,
+            cornerRadius: 12,
+            insets: NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
+        )
 
         statusSeparator.translatesAutoresizingMaskIntoConstraints = false
         statusSeparator.wantsLayer = true
         statusSeparator.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        statusSeparator.isHidden = statusGlass != nil
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = .systemFont(ofSize: 11)
@@ -1015,6 +1028,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                 ejectSpinner.stopAnimation(nil)
                 ejectSpinner.isHidden = true
             }
+            updateHeaderGlassVisibility()
             return
         }
         if context.volumes.isEjecting(volume) {
@@ -1034,6 +1048,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             ejectButton.toolTip = "Eject “\(volume.name)”"
             ejectButton.setAccessibilityLabel("Eject \(volume.name)")
         }
+        updateHeaderGlassVisibility()
     }
 
     @objc private func ejectButtonPressed() {
@@ -1064,6 +1079,18 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         if scopePopup.isHidden != !showScope {
             scopePopup.isHidden = !showScope
         }
+        updateHeaderGlassVisibility()
+    }
+
+    private func updateHeaderGlassVisibility() {
+        guard let headerGlass else { return }
+        let hasContent = !paneTitleLabel.isHidden
+            || !scopePopup.isHidden
+            || !ejectButton.isHidden
+            || !ejectSpinner.isHidden
+            || !loadingIndicator.isHidden
+            || !searchSummaryLabel.isHidden
+        headerGlass.setVisible(hasContent)
     }
 
     private func updateHeader() {
@@ -1107,6 +1134,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                 searchSummaryLabel.isHidden = true
             }
         }
+        updateHeaderGlassVisibility()
     }
 
     private func updateTransferProgress() {
