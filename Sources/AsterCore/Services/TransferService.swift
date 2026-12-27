@@ -477,11 +477,11 @@ private actor TransferRun {
 
         if operation == .move {
             if let manifest {
-                switch sourcePresence(at: source) {
+                switch checkSourceMetadata(source, manifest: manifest) {
                 case .missing:
                     // The source disappeared after publishing; there is nothing to remove.
                     return
-                case .unreadable:
+                case .unverifiable:
                     await warnKeptSource(
                         kind: .sourceNotRemoved,
                         message: "Copied, but the original was kept because it could not be verified.",
@@ -489,49 +489,70 @@ private actor TransferRun {
                         destination: finalDestination
                     )
                     return
-                case .present:
-                    guard let current = currentManifest(at: source) else {
-                        await warnKeptSource(
-                            kind: .sourceNotRemoved,
-                            message: "Copied, but the original was kept because it could not be verified.",
-                            source: source,
-                            destination: finalDestination
-                        )
-                        return
-                    }
-                    if current != manifest.sortedEntries() {
-                        await warnKeptSource(
-                            kind: .sourceChanged,
-                            message: "Copied, but the original was kept because it changed during the move.",
-                            source: source,
-                            destination: finalDestination
-                        )
-                        return
-                    }
-                    switch sourceContentsMatchPublished(
+                case .changed:
+                    await warnKeptSource(
+                        kind: .sourceChanged,
+                        message: "Copied, but the original was kept because it changed during the move.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                case .matches:
+                    break
+                }
+                let contentCheck: SourceContentCheck
+                do {
+                    contentCheck = try sourceContentsMatchPublished(
                         source: source,
                         destination: finalDestination,
                         manifest: manifest
-                    ) {
-                    case .match:
-                        break
-                    case .changed:
-                        await warnKeptSource(
-                            kind: .sourceChanged,
-                            message: "Copied, but the original was kept because it changed during the move.",
-                            source: source,
-                            destination: finalDestination
-                        )
-                        return
-                    case .unverifiable:
-                        await warnKeptSource(
-                            kind: .sourceNotRemoved,
-                            message: "Copied, but the original was kept because it could not be verified.",
-                            source: source,
-                            destination: finalDestination
-                        )
-                        return
-                    }
+                    )
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    contentCheck = .unverifiable
+                }
+                switch contentCheck {
+                case .match:
+                    break
+                case .changed:
+                    await warnKeptSource(
+                        kind: .sourceChanged,
+                        message: "Copied, but the original was kept because it changed during the move.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                case .unverifiable:
+                    await warnKeptSource(
+                        kind: .sourceNotRemoved,
+                        message: "Copied, but the original was kept because it could not be verified.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                }
+                switch checkSourceMetadata(source, manifest: manifest) {
+                case .missing:
+                    return
+                case .unverifiable:
+                    await warnKeptSource(
+                        kind: .sourceNotRemoved,
+                        message: "Copied, but the original was kept because it could not be verified.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                case .changed:
+                    await warnKeptSource(
+                        kind: .sourceChanged,
+                        message: "Copied, but the original was kept because it changed during the move.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                case .matches:
+                    break
                 }
             }
             do {
@@ -716,7 +737,7 @@ private actor TransferRun {
         return linkTarget
     }
 
-    private func filesHaveEqualBytes(_ lhs: URL, _ rhs: URL, checkCancellation: Bool = true) throws -> Bool {
+    private func filesHaveEqualBytes(_ lhs: URL, _ rhs: URL) throws -> Bool {
         let left = try FileHandle(forReadingFrom: lhs)
         let right = try FileHandle(forReadingFrom: rhs)
         defer {
@@ -724,9 +745,7 @@ private actor TransferRun {
             try? right.close()
         }
         while true {
-            if checkCancellation {
-                try Task.checkCancellation()
-            }
+            try Task.checkCancellation()
             let a = try left.read(upToCount: chunkSize) ?? Data()
             let b = try right.read(upToCount: chunkSize) ?? Data()
             if a != b { return false }
@@ -770,6 +789,25 @@ private actor TransferRun {
         case present
         case missing
         case unreadable
+    }
+
+    private enum SourceMetadataCheck {
+        case matches
+        case missing
+        case changed
+        case unverifiable
+    }
+
+    private func checkSourceMetadata(_ source: URL, manifest: SourceManifest) -> SourceMetadataCheck {
+        switch sourcePresence(at: source) {
+        case .missing:
+            return .missing
+        case .unreadable:
+            return .unverifiable
+        case .present:
+            guard let current = currentManifest(at: source) else { return .unverifiable }
+            return current == manifest.sortedEntries() ? .matches : .changed
+        }
     }
 
     private func sourcePresence(at url: URL) -> SourcePresence {
@@ -827,14 +865,16 @@ private actor TransferRun {
         source: URL,
         destination: URL,
         manifest: SourceManifest
-    ) -> SourceContentCheck {
+    ) throws -> SourceContentCheck {
         for entry in manifest.sortedEntries() where entry.snapshot.type == .typeRegular {
             let sourceURL = relativeURL(base: source, path: entry.path)
             let destinationURL = relativeURL(base: destination, path: entry.path)
             do {
-                if try !filesHaveEqualBytes(sourceURL, destinationURL, checkCancellation: false) {
+                if try !filesHaveEqualBytes(sourceURL, destinationURL) {
                     return .changed
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 return .unverifiable
             }

@@ -539,6 +539,45 @@ final class TransferServiceTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: crossFixture.directory.path), [])
     }
 
+    func testCrossVolumeMoveHonorsCancellationBeforeRemovingSource() async throws {
+        let temp = try TemporaryDirectory()
+        let source = try temp.file("Source/note.txt", data: Data("original".utf8))
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let destination = crossFixture.directory.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let gate = TransferGate()
+
+        let task = Task {
+            try await keepingAlive(crossFixture) {
+                try await TransferService.transfer(
+                    sources: [source],
+                    destinationDirectory: destination,
+                    operation: .move,
+                    callbacks: TransferCallbacks(
+                        onProgress: { progress in
+                            if progress.completedItems == 1, progress.totalItems == 1 {
+                                await gate.pauseOnce()
+                            }
+                        },
+                        onConflict: { _ in .keepBoth }
+                    )
+                )
+            }
+        }
+
+        await gate.waitUntilPaused()
+        task.cancel()
+        await gate.resume()
+        let summary = try await task.value
+        XCTAssertTrue(summary.cancelled, "Cancellation during post-publish verification must be honored: \(summary)")
+        XCTAssertEqual(summary.completed.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        let moved = try XCTUnwrap(summary.completed.first)
+        XCTAssertEqual(try Data(contentsOf: moved), Data("original".utf8))
+    }
+
     func testCrossVolumeMoveKeepsSourceWhenFileEditedAfterPublish() async throws {
         let temp = try TemporaryDirectory()
         let source = try temp.file("Source/note.txt", data: Data("original".utf8))
