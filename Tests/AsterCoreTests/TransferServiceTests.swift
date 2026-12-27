@@ -665,6 +665,10 @@ final class TransferServiceTests: XCTestCase {
         XCTAssertEqual(summary.warnings.count, 1)
         XCTAssertEqual(summary.warnings.first?.kind, .sourceChanged)
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        let sourceDate = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: source.path)[.modificationDate] as? Date
+        )
+        XCTAssertEqual(sourceDate, originalDate)
         XCTAssertEqual(try Data(contentsOf: source), Data("modified".utf8))
         let moved = try XCTUnwrap(summary.completed.first)
         XCTAssertEqual(try Data(contentsOf: moved), Data("original".utf8))
