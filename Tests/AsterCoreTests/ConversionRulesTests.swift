@@ -600,4 +600,34 @@ final class ConversionRulesTests: XCTestCase {
         XCTAssertEqual(job?.outputURL.lastPathComponent, "notes (2).md")
         XCTAssertTrue(FileManager.default.fileExists(atPath: precious.path))
     }
+
+    func testSymlinkedFolderSourceProtection() throws {
+        let root = try TemporaryDirectory()
+        let real = try root.directory("Real")
+        let source = try root.file("Real/a.jpg", data: Data("original".utf8))
+        let png = try root.file("Real/a.png")
+        let link = root.url.appendingPathComponent("Link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+
+        XCTAssertTrue(ConversionPathIdentity.matches(source, link.appendingPathComponent("a.jpg")))
+        XCTAssertTrue(ConversionPathIdentity.matches(
+            root.url.appendingPathComponent("Real/new/a.jpg"),
+            link.appendingPathComponent("new/a.jpg")
+        ))
+
+        let plan = ConversionOutputPlanner.plan(
+            sources: [source], targetFormatID: "jpeg",
+            rule: ConversionOutputRule(locationKind: .chosenFolder, chosenFolderPath: link.path, collisionPolicy: .overwrite)
+        )
+        XCTAssertNil(plan[0].conflict, "source protection must see through a symlinked folder")
+        XCTAssertEqual(plan[0].outputURL?.lastPathComponent, "a (2).jpg")
+        XCTAssertNotEqual(ConversionPathIdentity.key(for: try XCTUnwrap(plan[0].outputURL)), ConversionPathIdentity.key(for: source))
+
+        let batch = ConversionOutputPlanner.plan(
+            sources: [source, png], targetFormatID: "jpeg",
+            rule: ConversionOutputRule(locationKind: .chosenFolder, chosenFolderPath: link.path, collisionPolicy: .overwrite)
+        )
+        XCTAssertEqual(batch.map { $0.outputURL?.lastPathComponent }, ["a (2).jpg", "a (3).jpg"])
+        XCTAssertTrue(batch.allSatisfy { $0.conflict == nil })
+    }
 }
