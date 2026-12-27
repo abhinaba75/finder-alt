@@ -1192,24 +1192,13 @@ public enum ConversionCLI {
             targetFormatID: target.id,
             isSwitchOn: { context.settings.isOn(key: $0) }
         )
-        var plans: [ConversionPlannedJob]
-        if join {
-            plans = ConversionOutputPlanner.plan(
-                sources: usableSources,
-                targetFormatID: target.id,
-                rule: prepared.rule,
-                presetName: prepared.presetName
-            )
-        } else {
-            plans = usableSources.flatMap { source in
-                ConversionOutputPlanner.plan(
-                    sources: [source],
-                    targetFormatID: target.id,
-                    rule: prepared.rule,
-                    presetName: prepared.presetName
-                )
-            }
-        }
+        var plans = ConversionOutputPlanner.plan(
+            sources: usableSources,
+            targetFormatID: target.id,
+            rule: prepared.rule,
+            presetName: prepared.presetName,
+            isJoin: join
+        )
         plans = plans.map { plan in
             if let conflict = plan.conflict {
                 switch conflict {
@@ -1429,11 +1418,17 @@ public enum ConversionCLI {
             return state == "failed" || state == "cancelled"
         }
         if hasFailure {
+            let succeededOutputs = Set(enqueued.compactMap { entry -> String? in
+                guard itemStates[entry.jobID] == "succeeded" else { return nil }
+                return entry.item.outputURL.standardizedFileURL.path
+            })
             for entry in enqueued {
                 let state = itemStates[entry.jobID] ?? "failed"
                 guard state != "succeeded" else { continue }
                 let outputURL = entry.item.outputURL
-                if !entry.item.existedBefore, context.fileManager.fileExists(atPath: outputURL.path) {
+                if !entry.item.existedBefore,
+                   !succeededOutputs.contains(outputURL.standardizedFileURL.path),
+                   context.fileManager.fileExists(atPath: outputURL.path) {
                     try? context.fileManager.removeItem(at: outputURL)
                 }
                 let dir = outputURL.deletingLastPathComponent()
