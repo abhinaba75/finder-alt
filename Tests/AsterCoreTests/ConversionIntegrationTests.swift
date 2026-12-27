@@ -179,4 +179,31 @@ final class ConversionIntegrationTests: XCTestCase {
         XCTAssertEqual(finishedMerge.errorCode, "invalid")
         XCTAssertEqual(try String(contentsOf: a, encoding: .utf8), "a")
     }
+
+    func testHelperRefusesSymlinkedSourceOverwrite() throws {
+        guard let helper = helperURL() else {
+            throw XCTSkip("AsterConvert helper binary is not built.")
+        }
+        let directory = try TemporaryDirectory()
+        let real = try directory.directory("Real")
+        let source = try directory.file("Real/Report.TXT", data: Data("original".utf8))
+        let link = directory.url.appendingPathComponent("Link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+
+        let client = ConversionClient(helperURL: helper)
+        defer { client.stop() }
+        let queue = ConversionQueue(transport: client, maxConcurrentJobs: 1)
+        let html = try XCTUnwrap(FileFormatCatalogue.format(forID: "html"))
+        let output = link.appendingPathComponent("Report.TXT")
+        let job = queue.enqueue(
+            sources: [source],
+            target: html,
+            options: ConversionEnqueueOptions(outputURL: output, overwrite: true)
+        )!
+        XCTAssertTrue(waitUntil { queue.jobs.first { $0.id == job.id }?.state.isActive == false }, "helper did not finish the symlink guard job")
+        let finished = try XCTUnwrap(queue.jobs.first { $0.id == job.id })
+        XCTAssertEqual(finished.state, .failed)
+        XCTAssertEqual(finished.errorCode, "invalid")
+        XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), "original")
+    }
 }
