@@ -9,7 +9,7 @@ public enum ConversionPathIdentity {
     /// ignores case.
     public static func key(for url: URL) -> String {
         let path = url.standardizedFileURL.path
-        return isCaseInsensitiveVolume(for: url) ? path.lowercased() : path
+        return isCaseInsensitiveVolume(for: url) ? path.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX")) : path
     }
 
     /// True when two URLs name the same path on the volume.
