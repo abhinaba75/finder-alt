@@ -529,7 +529,7 @@ public enum ConversionOutputPlanner {
                 presetName: presetName
             )
             var candidate = directory.appendingPathComponent(fileName)
-            let sourceKeys = Set(ordered.map { ConversionPathIdentity.key(for: $0) })
+            let sourceKeys = Set(sources.map { ConversionPathIdentity.key(for: $0) })
 
             // The source file is never overwritten, whatever the policy.
             if sourceKeys.contains(ConversionPathIdentity.key(for: candidate)) {
