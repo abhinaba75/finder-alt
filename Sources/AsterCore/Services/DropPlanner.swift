@@ -106,14 +106,20 @@ public enum DropPlanner {
     }
 
     public static func defaultSameVolume(_ lhs: URL, _ rhs: URL) -> Bool {
-        guard let left = deviceID(for: lhs), let right = deviceID(for: rhs) else { return false }
+        guard let left = deviceID(for: lhs, followSymlinks: false),
+              let right = deviceID(for: rhs, followSymlinks: true) else { return false }
         return left == right
     }
 
-    private static func deviceID(for url: URL) -> UInt64? {
+    private static func deviceID(for url: URL, followSymlinks: Bool) -> UInt64? {
         let path = url.standardizedFileURL.path
         var info = stat()
-        let status = path.withCString { lstat($0, &info) }
+        let status = path.withCString { pointer -> Int32 in
+            if followSymlinks {
+                return stat(pointer, &info)
+            }
+            return lstat(pointer, &info)
+        }
         guard status == 0 else { return nil }
         return UInt64(info.st_dev)
     }

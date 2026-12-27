@@ -134,6 +134,7 @@ private enum TransferRunError: LocalizedError {
     case sourceChanged(String)
     case sourceUnavailable(String)
     case couldNotCreate(String)
+    case alreadyExists(String)
     case unsupportedItem(String)
     case incompleteWrite(String)
     case verificationFailed(String)
@@ -143,6 +144,7 @@ private enum TransferRunError: LocalizedError {
         case .sourceChanged(let name): "“\(name)” changed during the transfer. The source was kept."
         case .sourceUnavailable(let name): "“\(name)” is no longer available."
         case .couldNotCreate(let name): "A temporary copy of “\(name)” could not be created."
+        case .alreadyExists(let name): "An item named “\(name)” already exists in the destination."
         case .unsupportedItem(let name): "“\(name)” is not a regular file, folder or link."
         case .incompleteWrite(let name): "The copy of “\(name)” is incomplete."
         case .verificationFailed(let name): "The copy of “\(name)” did not match the source."
@@ -236,10 +238,29 @@ private actor TransferRun {
         let isSymbolicLink: Bool
     }
 
-    private struct FileSnapshot {
+    private struct FileSnapshot: Equatable {
         let type: FileAttributeType?
         let size: Int64?
         let modificationDate: Date?
+        let permissions: Int?
+    }
+
+    private struct SourceEntry: Equatable {
+        let path: String
+        let snapshot: FileSnapshot
+        let linkTarget: String?
+    }
+
+    private final class SourceManifest {
+        private var entries: [SourceEntry] = []
+
+        func record(_ entry: SourceEntry) {
+            entries.append(entry)
+        }
+
+        func sortedEntries() -> [SourceEntry] {
+            entries.sorted { $0.path < $1.path }
+        }
     }
 
     private let destination: URL
@@ -401,15 +422,28 @@ private actor TransferRun {
             if removeStage { try? FileManager.default.removeItem(at: stageURL) }
         }
 
+        let manifest: SourceManifest? = operation == .move ? SourceManifest() : nil
+
         if plan.isSymbolicLink {
-            try copySymbolicLink(from: source, to: stageURL)
+            let snapshot = fileSnapshot(at: source)
+            let linkTarget = try copySymbolicLink(from: source, to: stageURL)
+            if let snapshot {
+                manifest?.record(SourceEntry(path: "", snapshot: snapshot, linkTarget: linkTarget))
+            }
             advance(items: 1)
         } else if plan.isDirectory {
+            let snapshot = fileSnapshot(at: source)
             try FileManager.default.createDirectory(at: stageURL, withIntermediateDirectories: false)
-            try await populateDirectory(source: source, destination: stageURL)
-            applyAttributes(from: source, to: stageURL)
+            if let snapshot {
+                manifest?.record(SourceEntry(path: "", snapshot: snapshot, linkTarget: nil))
+            }
+            try await populateDirectory(source: source, destination: stageURL, manifest: manifest, relativePath: "")
+            if let snapshot {
+                applyAttributes(from: snapshot, to: stageURL)
+            }
         } else {
-            try await copyRegularFile(from: source, to: stageURL)
+            let copied = try await copyRegularFile(from: source, to: stageURL)
+            manifest?.record(SourceEntry(path: "", snapshot: copied, linkTarget: nil))
         }
 
         try Task.checkCancellation()
@@ -442,6 +476,85 @@ private actor TransferRun {
         await emitProgress(force: true)
 
         if operation == .move {
+            if let manifest {
+                switch checkSourceMetadata(source, manifest: manifest) {
+                case .missing:
+                    // The source disappeared after publishing; there is nothing to remove.
+                    return
+                case .unverifiable:
+                    await warnKeptSource(
+                        kind: .sourceNotRemoved,
+                        message: "Copied, but the original was kept because it could not be verified.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                case .changed:
+                    await warnKeptSource(
+                        kind: .sourceChanged,
+                        message: "Copied, but the original was kept because it changed during the move.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                case .matches:
+                    break
+                }
+                let contentCheck: SourceContentCheck
+                do {
+                    contentCheck = try sourceContentsMatchPublished(
+                        source: source,
+                        destination: finalDestination,
+                        manifest: manifest
+                    )
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    contentCheck = .unverifiable
+                }
+                switch contentCheck {
+                case .match:
+                    break
+                case .changed:
+                    await warnKeptSource(
+                        kind: .sourceChanged,
+                        message: "Copied, but the original was kept because it changed during the move.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                case .unverifiable:
+                    await warnKeptSource(
+                        kind: .sourceNotRemoved,
+                        message: "Copied, but the original was kept because it could not be verified.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                }
+                switch checkSourceMetadata(source, manifest: manifest) {
+                case .missing:
+                    return
+                case .unverifiable:
+                    await warnKeptSource(
+                        kind: .sourceNotRemoved,
+                        message: "Copied, but the original was kept because it could not be verified.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                case .changed:
+                    await warnKeptSource(
+                        kind: .sourceChanged,
+                        message: "Copied, but the original was kept because it changed during the move.",
+                        source: source,
+                        destination: finalDestination
+                    )
+                    return
+                case .matches:
+                    break
+                }
+            }
             do {
                 try FileManager.default.removeItem(at: source)
             } catch {
@@ -484,7 +597,12 @@ private actor TransferRun {
 
     // MARK: Directory content
 
-    private func populateDirectory(source: URL, destination: URL) async throws {
+    private func populateDirectory(
+        source: URL,
+        destination: URL,
+        manifest: SourceManifest?,
+        relativePath: String
+    ) async throws {
         let fm = FileManager.default
         let before = directoryModificationDate(source)
         let children = try LocalFileSystem.contents(of: source, includeHidden: true)
@@ -493,18 +611,36 @@ private actor TransferRun {
             try Task.checkCancellation()
             currentName = child.name
             let target = destination.appendingPathComponent(child.name, isDirectory: child.isDirectory)
+            let childRelativePath = relativePath.isEmpty ? child.name : relativePath + "/" + child.name
+            if pathExists(at: target) {
+                throw TransferRunError.alreadyExists(child.name)
+            }
             let snapshot = fileSnapshot(at: child.url)
 
             if child.isSymbolicLink || snapshot?.type == .typeSymbolicLink {
-                try copySymbolicLink(from: child.url, to: target)
+                let linkTarget = try copySymbolicLink(from: child.url, to: target)
+                if let snapshot {
+                    manifest?.record(SourceEntry(path: childRelativePath, snapshot: snapshot, linkTarget: linkTarget))
+                }
                 advance(items: 1)
             } else if child.isDirectory || snapshot?.type == .typeDirectory {
                 try fm.createDirectory(at: target, withIntermediateDirectories: false)
-                try await populateDirectory(source: child.url, destination: target)
-                applyAttributes(from: child.url, to: target)
+                if let snapshot {
+                    manifest?.record(SourceEntry(path: childRelativePath, snapshot: snapshot, linkTarget: nil))
+                }
+                try await populateDirectory(
+                    source: child.url,
+                    destination: target,
+                    manifest: manifest,
+                    relativePath: childRelativePath
+                )
+                if let snapshot {
+                    applyAttributes(from: snapshot, to: target)
+                }
                 advance(items: 1)
             } else if snapshot?.type == .typeRegular {
-                try await copyRegularFile(from: child.url, to: target)
+                let copied = try await copyRegularFile(from: child.url, to: target)
+                manifest?.record(SourceEntry(path: childRelativePath, snapshot: copied, linkTarget: nil))
             } else {
                 throw TransferRunError.unsupportedItem(child.name)
             }
@@ -519,20 +655,26 @@ private actor TransferRun {
 
     // MARK: Bytes and links
 
-    private func copyRegularFile(from source: URL, to destination: URL) async throws {
-        let fm = FileManager.default
+    @discardableResult
+    private func copyRegularFile(from source: URL, to destination: URL) async throws -> FileSnapshot {
         guard let before = fileSnapshot(at: source) else {
             throw TransferRunError.sourceUnavailable(source.lastPathComponent)
         }
         guard before.type == .typeRegular else {
             throw TransferRunError.unsupportedItem(source.lastPathComponent)
         }
-        guard fm.createFile(atPath: destination.path, contents: nil) else {
+        let descriptor = destination.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return open(path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        }
+        guard descriptor >= 0 else {
+            if errno == EEXIST {
+                throw TransferRunError.alreadyExists(source.lastPathComponent)
+            }
             throw TransferRunError.couldNotCreate(source.lastPathComponent)
         }
-
+        let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         let input = try FileHandle(forReadingFrom: source)
-        let output = try FileHandle(forWritingTo: destination)
         defer {
             try? input.close()
             try? output.close()
@@ -575,14 +717,24 @@ private actor TransferRun {
             }
         }
 
-        applyAttributes(from: source, to: destination)
+        applyAttributes(from: before, to: destination)
         advance(items: 1)
+        return before
     }
 
-    private func copySymbolicLink(from source: URL, to destination: URL) throws {
+    @discardableResult
+    private func copySymbolicLink(from source: URL, to destination: URL) throws -> String {
         let fm = FileManager.default
         let linkTarget = try fm.destinationOfSymbolicLink(atPath: source.path)
-        try fm.createSymbolicLink(atPath: destination.path, withDestinationPath: linkTarget)
+        do {
+            try fm.createSymbolicLink(atPath: destination.path, withDestinationPath: linkTarget)
+        } catch {
+            if pathExists(at: destination) {
+                throw TransferRunError.alreadyExists(source.lastPathComponent)
+            }
+            throw error
+        }
+        return linkTarget
     }
 
     private func filesHaveEqualBytes(_ lhs: URL, _ rhs: URL) throws -> Bool {
@@ -601,18 +753,16 @@ private actor TransferRun {
         }
     }
 
-    private func applyAttributes(from source: URL, to destination: URL) {
-        let fm = FileManager.default
-        guard let attributes = try? fm.attributesOfItem(atPath: source.path) else { return }
+    private func applyAttributes(from snapshot: FileSnapshot, to destination: URL) {
         var selected: [FileAttributeKey: Any] = [:]
-        if let permissions = attributes[.posixPermissions] {
+        if let permissions = snapshot.permissions {
             selected[.posixPermissions] = permissions
         }
-        if let modified = attributes[.modificationDate] {
+        if let modified = snapshot.modificationDate {
             selected[.modificationDate] = modified
         }
         if !selected.isEmpty {
-            try? fm.setAttributes(selected, ofItemAtPath: destination.path)
+            try? FileManager.default.setAttributes(selected, ofItemAtPath: destination.path)
         }
     }
 
@@ -623,18 +773,160 @@ private actor TransferRun {
         let type = attributes[.type] as? FileAttributeType
         let size = (attributes[.size] as? NSNumber)?.int64Value
         let modified = attributes[.modificationDate] as? Date
-        return FileSnapshot(type: type, size: size, modificationDate: modified)
+        let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue
+        return FileSnapshot(type: type, size: size, modificationDate: modified, permissions: permissions)
+    }
+
+    private func pathExists(at url: URL) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
     }
 
     private func directoryModificationDate(_ url: URL) -> Date? {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
-    /// True when both paths are on the same mounted device, so renaming the
-    /// source to the destination is a fast, atomic move.
-    private func isSameVolume(_ lhs: URL, _ rhs: URL) -> Bool {
+    private enum SourcePresence {
+        case present
+        case missing
+        case unreadable
+    }
+
+    private enum SourceMetadataCheck {
+        case matches
+        case missing
+        case changed
+        case unverifiable
+    }
+
+    private func checkSourceMetadata(_ source: URL, manifest: SourceManifest) -> SourceMetadataCheck {
+        switch sourcePresence(at: source) {
+        case .missing:
+            return .missing
+        case .unreadable:
+            return .unverifiable
+        case .present:
+            guard let current = currentManifest(at: source) else { return .unverifiable }
+            return current == manifest.sortedEntries() ? .matches : .changed
+        }
+    }
+
+    private func sourcePresence(at url: URL) -> SourcePresence {
         #if canImport(Darwin) || canImport(Glibc)
-        guard let left = deviceID(at: lhs), let right = deviceID(at: rhs) else { return false }
+        var info = stat()
+        let result = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return lstat(path, &info)
+        }
+        if result == 0 { return .present }
+        switch errno {
+        case ENOENT, ENOTDIR:
+            return .missing
+        default:
+            return .unreadable
+        }
+        #else
+        return FileManager.default.fileExists(atPath: url.path) ? .present : .missing
+        #endif
+    }
+
+    private func warnKeptSource(
+        kind: TransferIssueKind,
+        message: String,
+        source: URL,
+        destination: URL
+    ) async {
+        warnings.append(
+            TransferIssue(
+                kind: kind,
+                sourceURL: source,
+                destinationURL: destination,
+                message: message
+            )
+        )
+        await emitProgress(force: true)
+    }
+
+    private func currentManifest(at source: URL) -> [SourceEntry]? {
+        guard let snapshot = fileSnapshot(at: source) else { return nil }
+        var entries: [SourceEntry] = []
+        guard appendManifestEntries(for: source, relativePath: "", snapshot: snapshot, to: &entries) else {
+            return nil
+        }
+        return entries.sorted { $0.path < $1.path }
+    }
+
+    private enum SourceContentCheck {
+        case match
+        case changed
+        case unverifiable
+    }
+
+    private func sourceContentsMatchPublished(
+        source: URL,
+        destination: URL,
+        manifest: SourceManifest
+    ) throws -> SourceContentCheck {
+        for entry in manifest.sortedEntries() where entry.snapshot.type == .typeRegular {
+            let sourceURL = relativeURL(base: source, path: entry.path)
+            let destinationURL = relativeURL(base: destination, path: entry.path)
+            do {
+                if try !filesHaveEqualBytes(sourceURL, destinationURL) {
+                    return .changed
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return .unverifiable
+            }
+        }
+        return .match
+    }
+
+    private func relativeURL(base: URL, path: String) -> URL {
+        guard !path.isEmpty else { return base }
+        return path.split(separator: "/").reduce(base) { url, component in
+            url.appendingPathComponent(String(component))
+        }
+    }
+
+    private func appendManifestEntries(
+        for url: URL,
+        relativePath: String,
+        snapshot: FileSnapshot,
+        to entries: inout [SourceEntry]
+    ) -> Bool {
+        let linkTarget: String?
+        if snapshot.type == .typeSymbolicLink {
+            guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: url.path) else {
+                return false
+            }
+            linkTarget = target
+        } else {
+            linkTarget = nil
+        }
+        entries.append(SourceEntry(path: relativePath, snapshot: snapshot, linkTarget: linkTarget))
+        if snapshot.type == .typeDirectory {
+            guard let children = try? LocalFileSystem.contents(of: url, includeHidden: true) else {
+                return false
+            }
+            for child in children {
+                guard let childSnapshot = fileSnapshot(at: child.url) else { return false }
+                let childPath = relativePath.isEmpty ? child.name : relativePath + "/" + child.name
+                if !appendManifestEntries(for: child.url, relativePath: childPath, snapshot: childSnapshot, to: &entries) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /// True when both paths are on the same mounted device, so renaming the
+    /// source to the destination is a fast, atomic move. The destination is
+    /// resolved so a symlink to another volume is not treated as local.
+    private func isSameVolume(_ source: URL, _ destination: URL) -> Bool {
+        #if canImport(Darwin) || canImport(Glibc)
+        guard let left = deviceID(at: source, followSymlinks: false),
+              let right = deviceID(at: destination, followSymlinks: true) else { return false }
         return left == right
         #else
         return false
@@ -642,10 +934,13 @@ private actor TransferRun {
     }
 
     #if canImport(Darwin) || canImport(Glibc)
-    private func deviceID(at url: URL) -> UInt64? {
+    private func deviceID(at url: URL, followSymlinks: Bool) -> UInt64? {
         var info = stat()
         let result = url.withUnsafeFileSystemRepresentation { path -> Int32 in
             guard let path else { return -1 }
+            if followSymlinks {
+                return stat(path, &info)
+            }
             return lstat(path, &info)
         }
         guard result == 0 else { return nil }
