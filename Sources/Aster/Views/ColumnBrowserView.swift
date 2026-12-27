@@ -220,8 +220,16 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         }
         column.onContextMenu = { [weak self, weak column] event in
             guard let self, let column else { return nil }
-            let selected = column.selectedItems
-            return self.onContextMenu?(selected.first, event)
+            let point = column.convert(event.locationInWindow, from: nil)
+            let row = column.row(at: point)
+            guard row >= 0, row < column.items.count else {
+                return self.onContextMenu?(nil, event)
+            }
+            let item = column.items[row]
+            if !column.selectedRowIndexes.contains(row) {
+                column.select(rows: IndexSet(integer: row), notify: false)
+            }
+            return self.onContextMenu?(item, event)
         }
         column.onMouseDown = { [weak self] in self?.onInteract?() }
         column.onConversionMouseDown = { [weak self, weak column] event in
@@ -278,6 +286,40 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         guard let column = columns.last,
               let row = column.items.firstIndex(where: { $0.id == id }) else { return }
         column.select(rows: IndexSet(integer: row), notify: false)
+    }
+
+    /// Routes a context-menu request to the column under the event point.
+    func auditMenu(for event: NSEvent) -> NSMenu? {
+        for column in columns {
+            let point = column.convert(event.locationInWindow, from: nil)
+            let row = column.row(at: point)
+            if row >= 0, row < column.items.count {
+                return column.menu(for: event)
+            }
+        }
+        return nil
+    }
+
+    /// Window point at the center of an item row in any column.
+    func auditWindowPoint(forItemID id: FileItem.ID) -> NSPoint? {
+        for column in columns {
+            guard let row = column.items.firstIndex(where: { $0.id == id }) else { continue }
+            column.scrollRowToVisible(row)
+            let rect = column.rect(ofRow: row)
+            let point = NSPoint(x: rect.midX, y: rect.midY)
+            return column.convert(point, to: nil)
+        }
+        return nil
+    }
+
+    /// Identifier of an item with the given name in any column.
+    func auditItemID(named name: String) -> FileItem.ID? {
+        for column in columns {
+            if let item = column.items.first(where: { $0.name == name }) {
+                return item.id
+            }
+        }
+        return nil
     }
 
     func finalColumnPasteboardURLs(forItemID id: FileItem.ID) -> [URL] {
