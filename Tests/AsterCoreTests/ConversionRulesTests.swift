@@ -211,6 +211,30 @@ final class ConversionRulesTests: XCTestCase {
         XCTAssertEqual(names, "2 files → PDF")
     }
 
+    func testPlanJoinOverride() throws {
+        let root = try TemporaryDirectory()
+        let png1 = try root.file("one.png")
+        let png2 = try root.file("two.png")
+        let rule = ConversionOutputRule(collisionPolicy: .addNumber)
+
+        let split = ConversionOutputPlanner.plan(
+            sources: [png1, png2], targetFormatID: "pdf",
+            rule: rule, isJoin: false,
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(split.count, 2)
+        XCTAssertTrue(split.allSatisfy { !$0.isJoin })
+        XCTAssertEqual(split.map { $0.outputURL?.lastPathComponent }, ["one.pdf", "two.pdf"])
+
+        let joined = ConversionOutputPlanner.plan(
+            sources: [png1, png2], targetFormatID: "jpeg",
+            rule: rule, isJoin: true,
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(joined.count, 1)
+        XCTAssertTrue(joined[0].isJoin)
+    }
+
     func testMenuAndDonutIncludeJoinTargetsAndPresets() throws {
         let root = try TemporaryDirectory()
         let png1 = try root.file("one.png")

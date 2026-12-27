@@ -366,6 +366,189 @@ final class ConversionCLITests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: outDir.appendingPathComponent("two.jpg").path))
     }
 
+    func testConvertDuplicateBasenamesGetDistinctOutputs() throws {
+        let root = try tempDirectory()
+        let (defaults, _) = suiteDefaults()
+        let helper = try makeFakeHelper(in: root)
+        let manager = makeManager(defaults: defaults, root: root)
+        let first = root.appendingPathComponent("a/photo.png")
+        let second = root.appendingPathComponent("b/photo.png")
+        try makePNG(first)
+        try makePNG(second)
+        let outDir = root.appendingPathComponent("out", isDirectory: true)
+
+        let run = runCLI(["convert", first.path, second.path, "--to", "jpeg", "-o", outDir.path, "--json"], defaults: defaults, workDirectory: root, helper: helper, manager: manager)
+        XCTAssertEqual(run.code, 0, run.out + run.err)
+        let summary = try XCTUnwrap(run.lines.last)
+        XCTAssertEqual(summary["event"] as? String, "summary")
+        let outputs = try XCTUnwrap(summary["outputs"] as? [String])
+        XCTAssertEqual(outputs.count, 2)
+        XCTAssertEqual(Set(outputs).count, 2, "outputs collided: \(outputs)")
+        let expected = [
+            outDir.appendingPathComponent("photo.jpg").path,
+            outDir.appendingPathComponent("photo (2).jpg").path
+        ]
+        XCTAssertEqual(Set(outputs), Set(expected))
+        for path in expected {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: path), "missing output \(path)")
+        }
+    }
+
+    func testConvertSameFolderDifferentExtensionsGetDistinctOutputs() throws {
+        let root = try tempDirectory()
+        let (defaults, _) = suiteDefaults()
+        let helper = try makeFakeHelper(in: root)
+        let manager = makeManager(defaults: defaults, root: root)
+        let folder = root.appendingPathComponent("src", isDirectory: true)
+        let png = folder.appendingPathComponent("photo.png")
+        let tiff = folder.appendingPathComponent("photo.tiff")
+        try makePNG(png)
+        try makePNG(tiff)
+
+        let run = runCLI(["convert", png.path, tiff.path, "--to", "jpeg", "--json"], defaults: defaults, workDirectory: root, helper: helper, manager: manager)
+        XCTAssertEqual(run.code, 0, run.out + run.err)
+        let summary = try XCTUnwrap(run.lines.last)
+        let outputs = try XCTUnwrap(summary["outputs"] as? [String])
+        let expected = [
+            folder.appendingPathComponent("photo.jpg").path,
+            folder.appendingPathComponent("photo (2).jpg").path
+        ]
+        XCTAssertEqual(Set(outputs), Set(expected))
+        for path in expected {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: path), "missing output \(path)")
+        }
+    }
+
+    func testConvertRecursiveDuplicateBasenamesGetDistinctOutputs() throws {
+        let root = try tempDirectory()
+        let (defaults, _) = suiteDefaults()
+        let helper = try makeFakeHelper(in: root)
+        let manager = makeManager(defaults: defaults, root: root)
+        let folder = root.appendingPathComponent("tree", isDirectory: true)
+        try makePNG(folder.appendingPathComponent("a/photo.png"))
+        try makePNG(folder.appendingPathComponent("b/photo.png"))
+        let outDir = root.appendingPathComponent("out", isDirectory: true)
+
+        let run = runCLI(["convert", folder.path, "--to", "jpeg", "-o", outDir.path, "-r", "--json"], defaults: defaults, workDirectory: root, helper: helper, manager: manager)
+        XCTAssertEqual(run.code, 0, run.out + run.err)
+        let summary = try XCTUnwrap(run.lines.last)
+        let outputs = try XCTUnwrap(summary["outputs"] as? [String])
+        let expected = [
+            outDir.appendingPathComponent("photo.jpg").path,
+            outDir.appendingPathComponent("photo (2).jpg").path
+        ]
+        XCTAssertEqual(Set(outputs), Set(expected))
+        for path in expected {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: path), "missing output \(path)")
+        }
+    }
+
+    func testConvertIndexAndCounterTokensIncrementAcrossSources() throws {
+        let root = try tempDirectory()
+        let (defaults, _) = suiteDefaults()
+        let helper = try makeFakeHelper(in: root)
+        let manager = makeManager(defaults: defaults, root: root)
+        let first = root.appendingPathComponent("src/a.png")
+        let second = root.appendingPathComponent("src/b.png")
+        try makePNG(first)
+        try makePNG(second)
+        let outDir = root.appendingPathComponent("out", isDirectory: true)
+
+        let run = runCLI(
+            ["convert", first.path, second.path, "--to", "jpeg", "-o", outDir.path, "--name-pattern", "out-{index}-{counter}.{ext}", "--json"],
+            defaults: defaults,
+            workDirectory: root,
+            helper: helper,
+            manager: manager
+        )
+        XCTAssertEqual(run.code, 0, run.out + run.err)
+        let summary = try XCTUnwrap(run.lines.last)
+        let outputs = try XCTUnwrap(summary["outputs"] as? [String])
+        let expected = [
+            outDir.appendingPathComponent("out-1-1.jpg").path,
+            outDir.appendingPathComponent("out-2-2.jpg").path
+        ]
+        XCTAssertEqual(Set(outputs), Set(expected))
+        for path in expected {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: path), "missing output \(path)")
+        }
+    }
+
+    func testConvertFailureCleanupKeepsEarlierSucceededOutput() throws {
+        let root = try tempDirectory()
+        let (defaults, _) = suiteDefaults()
+        let helper = try makeFakeHelper(in: root)
+        let manager = makeManager(defaults: defaults, root: root)
+        let ok = root.appendingPathComponent("a/photo.png")
+        let failing = root.appendingPathComponent("b/fail/photo.png")
+        try makePNG(ok)
+        try makePNG(failing)
+        let outDir = root.appendingPathComponent("out", isDirectory: true)
+
+        let run = runCLI(["convert", ok.path, failing.path, "--to", "jpeg", "-o", outDir.path, "--json"], defaults: defaults, workDirectory: root, helper: helper, manager: manager)
+        XCTAssertEqual(run.code, 1)
+        let firstOutput = outDir.appendingPathComponent("photo.jpg")
+        let secondOutput = outDir.appendingPathComponent("photo (2).jpg")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstOutput.path), "cleanup removed the succeeded output")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: secondOutput.path))
+        let summary = try XCTUnwrap(run.lines.last)
+        XCTAssertEqual(summary["ok"] as? Bool, false)
+        XCTAssertEqual(summary["outputs"] as? [String], [firstOutput.path])
+    }
+
+    func testConvertOverwriteFailureCleanupKeepsSharedSucceededOutput() throws {
+        let root = try tempDirectory()
+        let (defaults, _) = suiteDefaults()
+        let helper = try makeFakeHelper(in: root)
+        let manager = makeManager(defaults: defaults, root: root)
+        let ok = root.appendingPathComponent("a/photo.png")
+        let failing = root.appendingPathComponent("b/fail/photo.png")
+        try makePNG(ok)
+        try makePNG(failing)
+        let outDir = root.appendingPathComponent("out", isDirectory: true)
+
+        let run = runCLI(["convert", ok.path, failing.path, "--to", "jpeg", "-o", outDir.path, "--overwrite", "--json"], defaults: defaults, workDirectory: root, helper: helper, manager: manager)
+        XCTAssertEqual(run.code, 1)
+        let sharedOutput = outDir.appendingPathComponent("photo.jpg")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sharedOutput.path), "cleanup removed an output shared with a succeeded job")
+        let summary = try XCTUnwrap(run.lines.last)
+        XCTAssertEqual(summary["ok"] as? Bool, false)
+        XCTAssertEqual(summary["outputs"] as? [String], [sharedOutput.path])
+    }
+
+    func testConvertRespectsBatchJoinSwitch() throws {
+        let root = try tempDirectory()
+        let (defaults, _) = suiteDefaults()
+        let helper = try makeFakeHelper(in: root)
+        let manager = makeManager(defaults: defaults, root: root)
+        let settings = ConversionSettingsStore(defaults: defaults)
+        let first = root.appendingPathComponent("src/one.png")
+        let second = root.appendingPathComponent("src/two.png")
+        try makePNG(first)
+        try makePNG(second)
+        let joinedDir = root.appendingPathComponent("joined", isDirectory: true)
+        let splitDir = root.appendingPathComponent("split", isDirectory: true)
+
+        let joined = runCLI(["convert", first.path, second.path, "--to", "pdf", "-o", joinedDir.path, "--json"], defaults: defaults, workDirectory: root, helper: helper, manager: manager)
+        XCTAssertEqual(joined.code, 0, joined.out + joined.err)
+        let joinedSummary = try XCTUnwrap(joined.lines.last)
+        XCTAssertEqual((joinedSummary["counts"] as? [String: Any])?["succeeded"] as? Int, 1)
+        XCTAssertEqual(joinedSummary["outputs"] as? [String], [joinedDir.appendingPathComponent("one.pdf").path])
+
+        settings.set(false, forKey: "batch.enabled")
+        let split = runCLI(["convert", first.path, second.path, "--to", "pdf", "-o", splitDir.path, "--json"], defaults: defaults, workDirectory: root, helper: helper, manager: manager)
+        XCTAssertEqual(split.code, 0, split.out + split.err)
+        let splitSummary = try XCTUnwrap(split.lines.last)
+        XCTAssertEqual((splitSummary["counts"] as? [String: Any])?["succeeded"] as? Int, 2)
+        XCTAssertEqual(
+            Set(splitSummary["outputs"] as? [String] ?? []),
+            Set([
+                splitDir.appendingPathComponent("one.pdf").path,
+                splitDir.appendingPathComponent("two.pdf").path
+            ])
+        )
+    }
+
     func testConvertFailureAndPartialOutputRemoved() throws {
         let root = try tempDirectory()
         let (defaults, _) = suiteDefaults()
