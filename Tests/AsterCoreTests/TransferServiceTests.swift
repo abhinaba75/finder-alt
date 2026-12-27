@@ -615,6 +615,57 @@ final class TransferServiceTests: XCTestCase {
         let didEdit = await edited.value
         XCTAssertTrue(didEdit)
     }
+
+    func testCrossVolumeMoveWarnsWhenSourceCannotBeVerified() async throws {
+        #if canImport(Darwin) || canImport(Glibc)
+        if getuid() == 0 {
+            throw XCTSkip("Permission checks do not apply when running as root.")
+        }
+        #endif
+        let temp = try TemporaryDirectory()
+        let sourceFolder = try temp.directory("Source")
+        let source = try temp.file("Source/note.txt", data: Data("original".utf8))
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let destination = crossFixture.directory.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let locked = MutableFlag()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sourceFolder.path)
+        }
+
+        let callbacks = TransferCallbacks(
+            onProgress: { progress in
+                guard progress.completedItems == 1, progress.totalItems == 1 else { return }
+                let shouldLock = await locked.set()
+                if shouldLock {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sourceFolder.path)
+                }
+            },
+            onConflict: { _ in .keepBoth }
+        )
+
+        let summary = try await TransferService.transfer(
+            sources: [source],
+            destinationDirectory: destination,
+            operation: .move,
+            callbacks: callbacks
+        )
+
+        XCTAssertFalse(summary.isCompleteSuccess)
+        XCTAssertEqual(summary.completed.count, 1)
+        XCTAssertEqual(summary.failures.count, 0)
+        XCTAssertEqual(summary.warnings.count, 1)
+        XCTAssertEqual(summary.warnings.first?.kind, .sourceNotRemoved)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sourceFolder.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: source), Data("original".utf8))
+        let moved = try XCTUnwrap(summary.completed.first)
+        XCTAssertEqual(try Data(contentsOf: moved), Data("original".utf8))
+        let didLock = await locked.value
+        XCTAssertTrue(didLock)
+    }
 }
 
 private func testDeviceID(at url: URL) -> UInt64? {

@@ -477,21 +477,37 @@ private actor TransferRun {
 
         if operation == .move {
             if let manifest {
-                if fileSnapshot(at: source) == nil {
+                switch sourcePresence(at: source) {
+                case .missing:
                     // The source disappeared after publishing; there is nothing to remove.
                     return
-                }
-                if !sourceMatchesManifest(source, manifest: manifest) {
-                    warnings.append(
-                        TransferIssue(
-                            kind: .sourceChanged,
-                            sourceURL: source,
-                            destinationURL: finalDestination,
-                            message: "Copied, but the original was kept because it changed during the move."
-                        )
+                case .unreadable:
+                    await warnKeptSource(
+                        kind: .sourceNotRemoved,
+                        message: "Copied, but the original was kept because it could not be verified.",
+                        source: source,
+                        destination: finalDestination
                     )
-                    await emitProgress(force: true)
                     return
+                case .present:
+                    guard let current = currentManifest(at: source) else {
+                        await warnKeptSource(
+                            kind: .sourceNotRemoved,
+                            message: "Copied, but the original was kept because it could not be verified.",
+                            source: source,
+                            destination: finalDestination
+                        )
+                        return
+                    }
+                    if current != manifest.sortedEntries() {
+                        await warnKeptSource(
+                            kind: .sourceChanged,
+                            message: "Copied, but the original was kept because it changed during the move.",
+                            source: source,
+                            destination: finalDestination
+                        )
+                        return
+                    }
                 }
             }
             do {
@@ -724,9 +740,46 @@ private actor TransferRun {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
-    private func sourceMatchesManifest(_ source: URL, manifest: SourceManifest) -> Bool {
-        guard let current = currentManifest(at: source) else { return false }
-        return current == manifest.sortedEntries()
+    private enum SourcePresence {
+        case present
+        case missing
+        case unreadable
+    }
+
+    private func sourcePresence(at url: URL) -> SourcePresence {
+        #if canImport(Darwin) || canImport(Glibc)
+        var info = stat()
+        let result = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return lstat(path, &info)
+        }
+        if result == 0 { return .present }
+        switch errno {
+        case ENOENT, ENOTDIR:
+            return .missing
+        default:
+            return .unreadable
+        }
+        #else
+        return FileManager.default.fileExists(atPath: url.path) ? .present : .missing
+        #endif
+    }
+
+    private func warnKeptSource(
+        kind: TransferIssueKind,
+        message: String,
+        source: URL,
+        destination: URL
+    ) async {
+        warnings.append(
+            TransferIssue(
+                kind: kind,
+                sourceURL: source,
+                destinationURL: destination,
+                message: message
+            )
+        )
+        await emitProgress(force: true)
     }
 
     private func currentManifest(at source: URL) -> [SourceEntry]? {
