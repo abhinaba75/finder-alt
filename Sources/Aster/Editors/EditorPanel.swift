@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import AsterCore
 
 struct EditorProcessError: Error, LocalizedError, Sendable {
     let message: String
@@ -10,24 +11,17 @@ struct EditorProcessError: Error, LocalizedError, Sendable {
 /// for the editor status line. Used only after an explicit export action.
 enum EditorProcessRunner {
     static func run(binary: String, arguments: [String]) -> Result<Void, EditorProcessError> {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: binary)
-        process.arguments = arguments
-        let errorPipe = Pipe()
-        process.standardError = errorPipe
-        process.standardOutput = Pipe()
+        let result: SubprocessRunner.Result
         do {
-            try process.run()
+            result = try SubprocessRunner.run(executable: URL(fileURLWithPath: binary), arguments: arguments)
         } catch {
             return .failure(EditorProcessError(message: "Could not run \(binary): \(error.localizedDescription)"))
         }
-        process.waitUntilExit()
-        if process.terminationStatus == 0 {
+        if result.status == 0 {
             return .success(())
         }
-        let data = errorPipe.fileHandleForReading.readDataToEndOfFile()
-        let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let detail = text.isEmpty ? "Exit status \(process.terminationStatus)" : text
+        let text = String(data: result.stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let detail = text.isEmpty ? "Exit status \(result.status)" : text
         return .failure(EditorProcessError(message: String(detail.prefix(400))))
     }
 }

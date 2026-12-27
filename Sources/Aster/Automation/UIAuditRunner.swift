@@ -2966,6 +2966,35 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // Slice 10 native editors: process runner drains large child output without deadlocking.
+        let editorProcessStart = Date()
+        let editorProcessResult = await Task.detached {
+            EditorProcessRunner.run(
+                binary: "/bin/sh",
+                arguments: ["-c", "head -c 200000 /dev/zero | tr '\\0' 'x' >&2; exit 7"]
+            )
+        }.value
+        let editorProcessElapsed = Date().timeIntervalSince(editorProcessStart)
+        var editorProcessDetail = ""
+        var editorProcessFailed = false
+        if case .failure(let error) = editorProcessResult {
+            editorProcessFailed = true
+            editorProcessDetail = error.message
+        }
+        let editorProcessOK = editorProcessFailed
+            && editorProcessDetail.count == 400
+            && editorProcessDetail.allSatisfy { $0 == "x" }
+            && editorProcessElapsed < 10
+        addRow(
+            "editor.processRunner",
+            view: "filee",
+            action: "Run a child that writes 200 KB to stderr and exits non-zero through EditorProcessRunner",
+            expected: "The child finishes without deadlocking and the failure carries the trimmed stderr detail",
+            observed: "failed=\(editorProcessFailed) detailLength=\(editorProcessDetail.count) elapsed=\(String(format: "%.2f", editorProcessElapsed))s",
+            passed: editorProcessOK,
+            proof: "conversion-audit"
+        )
+
         let editorVideoOK = editorVideoTrim && editorVideoSquare && editorVideoSound && editorVideoNaming
             && editorVideoUndo && editorVideoOn && editorVideoMissing && editorVideoOff
         addRow(
