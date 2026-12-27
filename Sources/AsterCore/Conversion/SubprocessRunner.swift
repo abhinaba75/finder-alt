@@ -105,8 +105,22 @@ public enum SubprocessRunner {
             Thread.sleep(forTimeInterval: pollInterval)
         }
         process.waitUntilExit()
-        let stdout = outHandle == nil ? Data() : ((try? Data(contentsOf: outURL)) ?? Data())
-        let stderr = (try? Data(contentsOf: errURL)) ?? Data()
+        let stdout: Data
+        if outHandle == nil {
+            stdout = Data()
+        } else {
+            do {
+                stdout = try Data(contentsOf: outURL)
+            } catch {
+                throw Failure.outputUnavailable(error.localizedDescription)
+            }
+        }
+        let stderr: Data
+        do {
+            stderr = try Data(contentsOf: errURL)
+        } catch {
+            throw Failure.outputUnavailable(error.localizedDescription)
+        }
         return Result(
             status: process.terminationStatus,
             stdout: stdout,
