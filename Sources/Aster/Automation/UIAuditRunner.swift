@@ -3,6 +3,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ImageIO
+import PDFKit
 import AsterCore
 
 private struct AuditIssue: Codable {
@@ -2886,6 +2887,166 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // Slice 10 native editors: rotated PDF pages and dark-mode signature ink.
+        let editorRenderDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("aster-audit-pdf-render-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: editorRenderDir, withIntermediateDirectories: true)
+        let editorRotatedRaw = editorRenderDir.appendingPathComponent("rotated-raw.pdf")
+        var editorRotatedBox = CGRect(x: 0, y: 0, width: 500, height: 300)
+        if let ctx = CGContext(editorRotatedRaw as CFURL, mediaBox: &editorRotatedBox, nil) {
+            ctx.beginPDFPage(nil)
+            ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 250, height: 300))
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 250, y: 0, width: 250, height: 300))
+            ctx.endPDFPage()
+            ctx.closePDF()
+        }
+        let editorRotatedDraft = PDFDocument(url: editorRotatedRaw)
+        editorRotatedDraft?.page(at: 0)?.rotation = 90
+        let editorRotatedURL = editorRenderDir.appendingPathComponent("rotated.pdf")
+        _ = editorRotatedDraft?.write(to: editorRotatedURL)
+        let editorRotatedDoc = PDFDocument(url: editorRotatedURL)
+        let editorRotatedPage = editorRotatedDoc?.page(at: 0)
+        let editorRotatedDisplay = editorRotatedPage?.asterDisplaySize ?? .zero
+        let editorRotatedThumb = editorRotatedPage?.asterDisplayThumbnail()
+        let editorRotatedPreviewOK = editorRotatedDisplay == NSSize(width: 300, height: 500)
+            && editorRotatedThumb?.size == NSSize(width: 300, height: 500)
+            && auditColorName(editorRotatedThumb, x: 0.25, y: 0.25) == "red"
+            && auditColorName(editorRotatedThumb, x: 0.75, y: 0.25) == "red"
+            && auditColorName(editorRotatedThumb, x: 0.25, y: 0.75) == "blue"
+            && auditColorName(editorRotatedThumb, x: 0.75, y: 0.75) == "blue"
+
+        var editorRotatedSignModel = PDFSignModel(sourceURL: editorRotatedURL, pageCount: 1)
+        _ = editorRotatedSignModel.setTypedText("A. Das")
+        _ = editorRotatedSignModel.setPlacement(EditorRect(x: 0.25, y: 0.4, width: 0.5, height: 0.2))
+        let editorRotatedSigned = editorRotatedDoc.flatMap {
+            PDFSignRenderer.flattened(document: $0, model: editorRotatedSignModel, signature: editorRotatedSignModel.draft)
+        }
+        let editorRotatedSignedPage = editorRotatedSigned?.page(at: 0)
+        let editorRotatedSignedSize = editorRotatedSignedPage?.bounds(for: .mediaBox).size ?? .zero
+        let editorRotatedSignedThumb = editorRotatedSignedPage?.thumbnail(of: NSSize(width: 300, height: 500), for: .mediaBox)
+        let editorRotatedSignOK = editorRotatedSignedSize == NSSize(width: 300, height: 500)
+            && auditColorName(editorRotatedSignedThumb, x: 0.1, y: 0.1) == "red"
+            && auditColorName(editorRotatedSignedThumb, x: 0.9, y: 0.1) == "red"
+            && auditColorName(editorRotatedSignedThumb, x: 0.1, y: 0.9) == "blue"
+            && auditColorName(editorRotatedSignedThumb, x: 0.9, y: 0.9) == "blue"
+
+        let editorRotatedEdited = editorRotatedDoc.flatMap {
+            PDFPageEditorRenderer.render(document: $0, items: [PDFPageEditItem(originalIndex: 0)])
+        }
+        let editorRotatedEditedPage = editorRotatedEdited?.page(at: 0)
+        let editorRotatedEditedSize = editorRotatedEditedPage?.bounds(for: .mediaBox).size ?? .zero
+        let editorRotatedEditedThumb = editorRotatedEditedPage?.thumbnail(of: NSSize(width: 300, height: 500), for: .mediaBox)
+        let editorRotatedCrop = editorRotatedDoc.flatMap {
+            PDFPageEditorRenderer.render(
+                document: $0,
+                items: [PDFPageEditItem(originalIndex: 0, crop: EditorRect(x: 0, y: 0, width: 0.5, height: 0.5))]
+            )
+        }
+        let editorRotatedCropPage = editorRotatedCrop?.page(at: 0)
+        let editorRotatedCropSize = editorRotatedCropPage?.bounds(for: .mediaBox).size ?? .zero
+        let editorRotatedCropThumb = editorRotatedCropPage?.thumbnail(of: NSSize(width: 150, height: 250), for: .mediaBox)
+        let editorRotatedPagesOK = editorRotatedEditedSize == NSSize(width: 300, height: 500)
+            && auditColorName(editorRotatedEditedThumb, x: 0.1, y: 0.1) == "red"
+            && auditColorName(editorRotatedEditedThumb, x: 0.9, y: 0.1) == "red"
+            && auditColorName(editorRotatedEditedThumb, x: 0.1, y: 0.9) == "blue"
+            && auditColorName(editorRotatedEditedThumb, x: 0.9, y: 0.9) == "blue"
+            && editorRotatedCropSize == NSSize(width: 150, height: 250)
+            && auditColorName(editorRotatedCropThumb, x: 0.2, y: 0.2) == "red"
+            && auditColorName(editorRotatedCropThumb, x: 0.8, y: 0.8) == "red"
+
+        let editorRotatedNupModel = PDFNUpModel(sourceURL: editorRotatedURL, pageCount: 1)
+        let editorRotatedNup = editorRotatedDoc.flatMap {
+            PDFNUpRenderer.render(document: $0, model: editorRotatedNupModel)
+        }
+        let editorRotatedNupPage = editorRotatedNup?.page(at: 0)
+        let editorRotatedNupSize = editorRotatedNupPage?.bounds(for: .mediaBox).size ?? .zero
+        let editorRotatedNupThumb = editorRotatedNupSize.width > 0
+            ? editorRotatedNupPage?.thumbnail(of: editorRotatedNupSize, for: .mediaBox)
+            : nil
+        let editorRotatedNupBounds = auditContentBounds(editorRotatedNupThumb)
+        let editorRotatedNupAspect = editorRotatedNupBounds.height > 0
+            ? (editorRotatedNupBounds.width * editorRotatedNupSize.width) / (editorRotatedNupBounds.height * editorRotatedNupSize.height)
+            : 0
+        let editorRotatedNupOK = abs(editorRotatedNupSize.width - 595.28) < 0.01
+            && abs(editorRotatedNupSize.height - 841.89) < 0.01
+            && abs(editorRotatedNupAspect - 0.6) < 0.03
+            && auditColorName(editorRotatedNupThumb, x: editorRotatedNupBounds.midX, y: editorRotatedNupBounds.minY + editorRotatedNupBounds.height * 0.2) == "red"
+            && auditColorName(editorRotatedNupThumb, x: editorRotatedNupBounds.midX, y: editorRotatedNupBounds.minY + editorRotatedNupBounds.height * 0.8) == "blue"
+
+        var editorRotatedFinishModel = PDFFinishingModel(sourceURL: editorRotatedURL, fileSizeBytes: 1000)
+        _ = editorRotatedFinishModel.setOperation(.flatten)
+        let editorRotatedFlat = editorRotatedDoc.flatMap {
+            PDFFinishingRenderer.render(source: $0, model: editorRotatedFinishModel)
+        }
+        _ = editorRotatedFinishModel.setOperation(.compress)
+        let editorRotatedCompressed = editorRotatedDoc.flatMap {
+            PDFFinishingRenderer.render(source: $0, model: editorRotatedFinishModel)
+        }
+        let editorRotatedFlatPage = editorRotatedFlat?.page(at: 0)
+        let editorRotatedCompressedPage = editorRotatedCompressed?.page(at: 0)
+        let editorRotatedFlatSize = editorRotatedFlatPage?.bounds(for: .mediaBox).size ?? .zero
+        let editorRotatedCompressedSize = editorRotatedCompressedPage?.bounds(for: .mediaBox).size ?? .zero
+        let editorRotatedFlatThumb = editorRotatedFlatPage?.thumbnail(of: NSSize(width: 300, height: 500), for: .mediaBox)
+        let editorRotatedCompressedThumb = editorRotatedCompressedPage?.thumbnail(of: NSSize(width: 300, height: 500), for: .mediaBox)
+        let editorRotatedFinishOK = editorRotatedFlatSize == NSSize(width: 300, height: 500)
+            && editorRotatedCompressedSize == NSSize(width: 300, height: 500)
+            && auditColorName(editorRotatedFlatThumb, x: 0.25, y: 0.25) == "red"
+            && auditColorName(editorRotatedFlatThumb, x: 0.75, y: 0.75) == "blue"
+            && auditColorName(editorRotatedCompressedThumb, x: 0.25, y: 0.25) == "red"
+            && auditColorName(editorRotatedCompressedThumb, x: 0.75, y: 0.75) == "blue"
+
+        let editorInkURL = editorRenderDir.appendingPathComponent("white.pdf")
+        var editorInkBox = CGRect(x: 0, y: 0, width: 400, height: 300)
+        if let ctx = CGContext(editorInkURL as CFURL, mediaBox: &editorInkBox, nil) {
+            ctx.beginPDFPage(nil)
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(editorInkBox)
+            ctx.endPDFPage()
+            ctx.closePDF()
+        }
+        let editorInkDoc = PDFDocument(url: editorInkURL)
+        var editorInkModel = PDFSignModel(sourceURL: editorInkURL, pageCount: 1)
+        _ = editorInkModel.setTypedText("A. Das")
+        _ = editorInkModel.setPlacement(EditorRect(x: 0.1, y: 0.1, width: 0.8, height: 0.25))
+        var editorInkTyped: PDFDocument?
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            editorInkTyped = editorInkDoc.flatMap {
+                PDFSignRenderer.flattened(document: $0, model: editorInkModel, signature: editorInkModel.draft)
+            }
+        }
+        _ = editorInkModel.setDrawnStrokes([[EditorPoint(x: 0.1, y: 0.2), EditorPoint(x: 0.5, y: 0.8), EditorPoint(x: 0.9, y: 0.2)]])
+        var editorInkDrawn: PDFDocument?
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            editorInkDrawn = editorInkDoc.flatMap {
+                PDFSignRenderer.flattened(document: $0, model: editorInkModel, signature: editorInkModel.draft)
+            }
+        }
+        let editorInkTypedPage = editorInkTyped?.page(at: 0)
+        let editorInkDrawnPage = editorInkDrawn?.page(at: 0)
+        let editorInkTypedThumb = editorInkTypedPage?.thumbnail(of: NSSize(width: 400, height: 300), for: .mediaBox)
+        let editorInkDrawnThumb = editorInkDrawnPage?.thumbnail(of: NSSize(width: 400, height: 300), for: .mediaBox)
+        let editorInkTypedDark = auditDarkPixelCount(editorInkTypedThumb)
+        let editorInkDrawnDark = auditDarkPixelCount(editorInkDrawnThumb)
+        let editorInkOK = editorInkTypedPage?.bounds(for: .mediaBox).size == NSSize(width: 400, height: 300)
+            && editorInkDrawnPage?.bounds(for: .mediaBox).size == NSSize(width: 400, height: 300)
+            && editorInkTypedDark > 20
+            && editorInkDrawnDark > 20
+
+        let editorRenderOK = editorRotatedPreviewOK && editorRotatedSignOK && editorRotatedPagesOK
+            && editorRotatedNupOK && editorRotatedFinishOK && editorInkOK
+        addRow(
+            "editor.pdfRendering",
+            view: "filee",
+            action: "Render a 500x300 PDF page rotated 90 degrees through the Sign, Page Editor, N-up and Finishing renderers, and flatten typed and drawn signatures under dark appearance",
+            expected: "Display size is 300x500 for the rotated page, all four renderers keep the 300x500 page and its top-red/bottom-blue orientation, crops use display coordinates, N-up fits the portrait aspect, and dark-mode signatures draw dark ink on the white page",
+            observed: "preview=\(editorRotatedPreviewOK) sign=\(editorRotatedSignOK) pages=\(editorRotatedPagesOK) nup=\(editorRotatedNupOK) finish=\(editorRotatedFinishOK) ink=\(editorInkOK) inkDark=\(editorInkTypedDark)/\(editorInkDrawnDark) nupAspect=\(String(format: "%.2f", editorRotatedNupAspect))",
+            passed: editorRenderOK,
+            proof: "conversion-audit"
+        )
+        try? FileManager.default.removeItem(at: editorRenderDir)
+
         // Slice 10 native editors: Spreadsheet Print Studio setup, headers, fit to width and switch-off state.
         let editorPrintCSV = CSVTableParser.parse("Name,Amount\n\"Ada, A.\",10\n")
         let editorPrintCSVOK = editorPrintCSV.count == 2 && editorPrintCSV[1][0] == "Ada, A."
@@ -3065,6 +3226,58 @@ final class UIAuditRunner {
     }
 
     // MARK: - Reporting helpers
+
+    private func auditColorName(_ image: NSImage?, x: Double, y: Double) -> String {
+        guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return "none" }
+        let px = min(rep.pixelsWide - 1, max(0, Int(Double(rep.pixelsWide) * x)))
+        let py = min(rep.pixelsHigh - 1, max(0, Int(Double(rep.pixelsHigh) * y)))
+        guard let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { return "none" }
+        let r = c.redComponent, g = c.greenComponent, b = c.blueComponent
+        if r > 0.7 && g < 0.4 && b < 0.4 { return "red" }
+        if b > 0.7 && r < 0.4 && g < 0.4 { return "blue" }
+        if r > 0.9 && g > 0.9 && b > 0.9 { return "white" }
+        if r < 0.2 && g < 0.2 && b < 0.2 { return "dark" }
+        return String(format: "%.2f/%.2f/%.2f", r, g, b)
+    }
+
+    private func auditDarkPixelCount(_ image: NSImage?, threshold: Double = 0.5) -> Int {
+        guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return 0 }
+        var count = 0
+        for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let lum = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+                if lum < threshold { count += 1 }
+            }
+        }
+        return count
+    }
+
+    private func auditContentBounds(_ image: NSImage?) -> CGRect {
+        guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return .zero }
+        var minX = rep.pixelsWide
+        var minY = rep.pixelsHigh
+        var maxX = -1
+        var maxY = -1
+        for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if c.redComponent > 0.95 && c.greenComponent > 0.95 && c.blueComponent > 0.95 { continue }
+                minX = min(minX, x)
+                minY = min(minY, y)
+                maxX = max(maxX, x)
+                maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return .zero }
+        return CGRect(
+            x: Double(minX) / Double(rep.pixelsWide),
+            y: Double(minY) / Double(rep.pixelsHigh),
+            width: Double(maxX - minX + 1) / Double(rep.pixelsWide),
+            height: Double(maxY - minY + 1) / Double(rep.pixelsHigh)
+        )
+    }
 
     private func addIssue(kind: String, context: String, detail: String) {
         let key = "\(kind)|\(context)|\(detail)"

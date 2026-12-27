@@ -212,8 +212,7 @@ struct PDFPageEditorView: View {
         var loaded: [Int: NSImage] = [:]
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { continue }
-            let bounds = page.bounds(for: .mediaBox)
-            loaded[index] = page.thumbnail(of: bounds.size, for: .mediaBox)
+            loaded[index] = page.asterDisplayThumbnail()
         }
         thumbnails = loaded
     }
@@ -250,10 +249,10 @@ enum PDFPageEditorRenderer {
         let result = PDFDocument()
         for item in items {
             guard let sourcePage = document.page(at: item.originalIndex) else { return nil }
-            let bounds = sourcePage.bounds(for: .mediaBox)
-            guard bounds.width > 0, bounds.height > 0 else { return nil }
-            let thumbnail = sourcePage.thumbnail(of: bounds.size, for: .mediaBox)
-            guard let image = renderedImage(from: thumbnail, item: item, baseSize: bounds.size) else { return nil }
+            let baseSize = sourcePage.asterDisplaySize
+            guard baseSize.width > 0, baseSize.height > 0 else { return nil }
+            let thumbnail = sourcePage.asterDisplayThumbnail()
+            guard let image = renderedImage(from: thumbnail, item: item, baseSize: baseSize) else { return nil }
             guard let pdfPage = PDFPage(image: image) else { return nil }
             result.insert(pdfPage, at: result.pageCount)
         }

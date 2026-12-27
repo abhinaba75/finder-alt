@@ -220,9 +220,9 @@ enum PDFNUpRenderer {
             NSRect(x: 0, y: 0, width: sheetWidth, height: sheetHeight).fill()
             for slot in sheet.slots {
                 guard let pageIndex = slot.pageIndex, let page = document.page(at: pageIndex) else { continue }
-                let bounds = page.bounds(for: .mediaBox)
-                guard bounds.width > 0, bounds.height > 0 else { continue }
-                let thumb = page.thumbnail(of: bounds.size, for: .mediaBox)
+                let pageSize = page.asterDisplaySize
+                guard pageSize.width > 0, pageSize.height > 0 else { continue }
+                let thumb = page.asterDisplayThumbnail()
                 // Model coordinates are top-left; AppKit drawing is bottom-left.
                 let drawRect = NSRect(
                     x: CGFloat(slot.rect.x),
@@ -230,8 +230,8 @@ enum PDFNUpRenderer {
                     width: CGFloat(slot.rect.width),
                     height: CGFloat(slot.rect.height)
                 )
-                let scale = min(drawRect.width / bounds.width, drawRect.height / bounds.height)
-                let fitted = NSSize(width: bounds.width * scale, height: bounds.height * scale)
+                let scale = min(drawRect.width / pageSize.width, drawRect.height / pageSize.height)
+                let fitted = NSSize(width: pageSize.width * scale, height: pageSize.height * scale)
                 let target = NSRect(
                     x: drawRect.midX - fitted.width / 2,
                     y: drawRect.midY - fitted.height / 2,
