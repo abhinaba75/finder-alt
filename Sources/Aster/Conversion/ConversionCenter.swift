@@ -400,9 +400,11 @@ final class ConversionCenter: ObservableObject {
             preset = found
         }
         var rule = effectiveRule(preset: preset)
-        if let preset, !preset.matches(sources: sources, isSwitchOn: { [settings] key in
-            settings.isOn(key: key)
-        }) {
+        if let preset, !preset.matches(
+            sources: sources,
+            engineAvailable: { [weak self] id in self?.isEngineAvailable(id) ?? false },
+            isSwitchOn: { [settings] key in settings.isOn(key: key) }
+        ) {
             return []
         }
         if rule.locationKind == .chosenFolder, rule.chosenFolderURL == nil {

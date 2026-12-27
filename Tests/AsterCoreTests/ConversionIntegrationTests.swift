@@ -1,6 +1,12 @@
 import Foundation
 import XCTest
 @testable import AsterCore
+#if os(macOS)
+import CoreGraphics
+import CoreText
+import ImageIO
+import UniformTypeIdentifiers
+#endif
 
 /// Runs the real AsterConvert helper when its binary is present. The test is
 /// skipped on machines where the helper is not built (for example Linux).
@@ -18,7 +24,9 @@ final class ConversionIntegrationTests: XCTestCase {
         let current = URL(fileURLWithPath: manager.currentDirectoryPath)
         var candidates: [URL] = [
             current.appendingPathComponent(".build/debug/AsterConvert"),
-            current.appendingPathComponent(".build/release/AsterConvert")
+            current.appendingPathComponent(".build/release/AsterConvert"),
+            current.appendingPathComponent(".build/out/Products/Debug/AsterConvert"),
+            current.appendingPathComponent(".build/out/Products/Release/AsterConvert")
         ]
         if let buildEntries = try? manager.contentsOfDirectory(at: current.appendingPathComponent(".build"), includingPropertiesForKeys: nil) {
             for entry in buildEntries {
@@ -423,6 +431,93 @@ final class ConversionIntegrationTests: XCTestCase {
         }
         return crc ^ 0xFFFFFFFF
     }
+
+    func testHelperReadsTextFromPDFHEICAndBMP() throws {
+        guard let helper = helperURL() else {
+            throw XCTSkip("AsterConvert helper binary is not built.")
+        }
+        #if os(macOS)
+        let directory = try TemporaryDirectory()
+        let pdf = directory.url.appendingPathComponent("scan.pdf")
+        let heic = directory.url.appendingPathComponent("photo.heic")
+        let bmp = directory.url.appendingPathComponent("image.bmp")
+        guard let image = Self.textImage() else {
+            return XCTFail("Could not render the OCR fixture image")
+        }
+        XCTAssertTrue(Self.writeImage(image, to: heic, type: .heic))
+        XCTAssertTrue(Self.writeImage(image, to: bmp, type: .bmp))
+        XCTAssertTrue(Self.writeTextPDF(to: pdf))
+
+        let client = ConversionClient(helperURL: helper)
+        defer { client.stop() }
+        let queue = ConversionQueue(transport: client, maxConcurrentJobs: 2)
+        let text = try XCTUnwrap(FileFormatCatalogue.format(forID: "text"))
+        let jobs = [pdf, heic, bmp].map { queue.enqueue(source: $0, target: text) }
+        XCTAssertTrue(waitUntil(timeout: 120) { queue.jobs.allSatisfy { !$0.state.isActive } }, "helper did not finish the OCR jobs")
+        for job in jobs {
+            let finished = try XCTUnwrap(queue.jobs.first { $0.id == job.id })
+            XCTAssertEqual(finished.state, .succeeded, "\(job.sourceURL.lastPathComponent): \(finished.error ?? "")")
+            let output = try String(contentsOf: finished.outputURL, encoding: .utf8)
+            XCTAssertTrue(output.uppercased().contains("HELLO"), "\(job.sourceURL.lastPathComponent): \(output)")
+        }
+        #else
+        throw XCTSkip("OCR fixtures need macOS ImageIO and CoreText.")
+        #endif
+    }
+
+    #if os(macOS)
+    private static func textLine() -> CTLine {
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 72, nil)
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+        ]
+        return CTLineCreateWithAttributedString(NSAttributedString(string: "HELLO ASTER", attributes: attributes))
+    }
+
+    private static func textImage() -> CGImage? {
+        let width = 640
+        let height = 200
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.textPosition = CGPoint(x: 40, y: 70)
+        CTLineDraw(textLine(), context)
+        return context.makeImage()
+    }
+
+    private static func writeImage(_ image: CGImage, to url: URL, type: UTType) -> Bool {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
+            return false
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination)
+    }
+
+    private static func writeTextPDF(to url: URL) -> Bool {
+        var mediaBox = CGRect(x: 0, y: 0, width: 640, height: 200)
+        guard let consumer = CGDataConsumer(url: url as CFURL),
+              let context = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            return false
+        }
+        context.beginPDFPage(nil)
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(mediaBox)
+        context.textPosition = CGPoint(x: 40, y: 70)
+        CTLineDraw(textLine(), context)
+        context.endPDFPage()
+        context.closePDF()
+        return true
+    }
+    #endif
 }
 
 private final class HelperSession: @unchecked Sendable {

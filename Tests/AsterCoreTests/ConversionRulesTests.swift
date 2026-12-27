@@ -312,6 +312,43 @@ final class ConversionRulesTests: XCTestCase {
         XCTAssertTrue(joinPreset.matches(sources: [png, png2], isSwitchOn: { _ in true }))
     }
 
+    func testPresetMatchingUsesEngineAvailability() throws {
+        let root = try TemporaryDirectory()
+        let mov = try root.file("clip.mov")
+        let mp4 = try root.file("clip.mp4")
+        let wav = try root.file("song.wav")
+        let docx = try root.file("letter.docx")
+        let allEngines: (String) -> Bool = { _ in true }
+        let noEngines: (String) -> Bool = { _ in false }
+        let allOn: (String) -> Bool = { _ in true }
+
+        let videoPreset = try XCTUnwrap(ConversionPreset.defaultPresets.first { $0.id == "builtin.video.mp4-720p" })
+        let framePreset = try XCTUnwrap(ConversionPreset.defaultPresets.first { $0.id == "builtin.video.frame-png" })
+        let audioPreset = try XCTUnwrap(ConversionPreset.defaultPresets.first { $0.id == "builtin.audio.mp3" })
+        let documentPreset = ConversionPreset(id: "docx-pdf", name: "DOCX to PDF", sourceFamily: "family.documents", targetFormatID: "pdf")
+
+        XCTAssertTrue(videoPreset.matches(sources: [mov], engineAvailable: allEngines, isSwitchOn: allOn))
+        XCTAssertTrue(framePreset.matches(sources: [mp4], engineAvailable: allEngines, isSwitchOn: allOn))
+        XCTAssertTrue(audioPreset.matches(sources: [wav], engineAvailable: allEngines, isSwitchOn: allOn))
+        XCTAssertTrue(documentPreset.matches(sources: [docx], engineAvailable: allEngines, isSwitchOn: allOn))
+
+        XCTAssertFalse(videoPreset.matches(sources: [mov], engineAvailable: noEngines, isSwitchOn: allOn))
+        XCTAssertFalse(audioPreset.matches(sources: [wav], engineAvailable: noEngines, isSwitchOn: allOn))
+        XCTAssertFalse(documentPreset.matches(sources: [docx], engineAvailable: noEngines, isSwitchOn: allOn))
+        XCTAssertFalse(videoPreset.matches(sources: [mov], engineAvailable: { $0 != ConversionEngineID.ffmpeg }, isSwitchOn: allOn))
+
+        let menu = ConversionMenuBuilder.plan(for: [mov], presets: [videoPreset], engineAvailable: allEngines, isSwitchOn: allOn)
+        XCTAssertTrue(menu?.targets.contains(where: { $0.presetID == videoPreset.id }) ?? false)
+        let menuNoEngines = ConversionMenuBuilder.plan(for: [mov], presets: [videoPreset], engineAvailable: noEngines, isSwitchOn: allOn)
+        XCTAssertFalse(menuNoEngines?.targets.contains(where: { $0.presetID == videoPreset.id }) ?? true)
+        let donut = ConversionMenuBuilder.donutPlan(for: [wav], presets: [audioPreset], engineAvailable: allEngines, isSwitchOn: allOn)
+        XCTAssertTrue(donut?.targets.contains(where: { $0.presetID == audioPreset.id }) ?? false)
+
+        let store = ConversionPresetStore(defaults: suiteDefaults())
+        XCTAssertTrue(store.matching(sources: [mov], engineAvailable: allEngines, isSwitchOn: allOn).contains { $0.id == videoPreset.id })
+        XCTAssertFalse(store.matching(sources: [mov], engineAvailable: noEngines, isSwitchOn: allOn).contains { $0.id == videoPreset.id })
+    }
+
     // MARK: Rule store and archive
 
     func testRuleStorePersistsAndResets() {

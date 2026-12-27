@@ -109,6 +109,10 @@ public enum ConversionSupport {
     public static let imageFormatIDs = ["png", "jpeg", "heic", "webp", "tiff", "bmp"]
     /// Image targets offered for PDF input.
     public static let pdfImageFormatIDs = ["png", "jpeg", "tiff", "bmp"]
+    /// Image source formats Tesseract/Leptonica can read directly. HEIC, BMP
+    /// (ImageIO writes bitfields BMPs Leptonica rejects), WebP and other
+    /// image formats use the built-in Vision OCR instead.
+    public static let tesseractImageFormatIDs: Set<String> = ["png", "jpeg", "tiff", "gif", "jp2", "netpbm"]
     /// Text codec targets and sources.
     public static let textFormatIDs = ["text", "markdown", "html"]
     /// Source format ids that the text codec reads and writes.
@@ -409,7 +413,9 @@ public enum ConversionSupport {
         } else if source.category == .image {
             planned = imageFormatIDs.map { PlannedTarget(formatID: $0, kind: .imageIO, engineID: nil) }
             planned.append(PlannedTarget(formatID: "pdf", kind: .imageToPDF, engineID: nil))
-            planned.append(PlannedTarget(formatID: "text", kind: .tesseract, engineID: ConversionEngineID.tesseract))
+            if tesseractImageFormatIDs.contains(id) {
+                planned.append(PlannedTarget(formatID: "text", kind: .tesseract, engineID: ConversionEngineID.tesseract))
+            }
             planned.append(PlannedTarget(formatID: "text", kind: .visionOCR, engineID: nil))
             planned.append(PlannedTarget(formatID: "gltf", kind: .modelConvert, disabledReason: "No image to 3D engine is installed"))
         } else if source.category == .threeD {
@@ -435,7 +441,6 @@ public enum ConversionSupport {
         } else if source.category == .pdf {
             planned = pdfImageFormatIDs.map { PlannedTarget(formatID: $0, kind: .pdfToImage, engineID: nil) }
             planned.append(PlannedTarget(formatID: "docx", kind: .libreOffice, engineID: ConversionEngineID.libreOffice))
-            planned.append(PlannedTarget(formatID: "text", kind: .tesseract, engineID: ConversionEngineID.tesseract))
             planned.append(PlannedTarget(formatID: "text", kind: .visionOCR, engineID: nil))
             for target in ["pdfa", "eps", "ps"] {
                 planned.append(PlannedTarget(formatID: target, kind: .ghostscript, engineID: ConversionEngineID.ghostscript))
@@ -821,7 +826,7 @@ public enum ConversionMenuBuilder {
         if isSwitchOn("presets.custom") {
             let existingPresets = Set(common.compactMap(\.presetID))
             for preset in presets where preset.isValid && !existingPresets.contains(preset.id)
-                && preset.matches(sources: files, isSwitchOn: isSwitchOn) {
+                && preset.matches(sources: files, engineAvailable: engineAvailable, isSwitchOn: isSwitchOn) {
                 common.append(ConversionTargetOption(
                     formatID: preset.targetFormatID,
                     title: preset.name,

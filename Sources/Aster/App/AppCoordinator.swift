@@ -262,9 +262,11 @@ final class AppCoordinator {
 
     func validateFinderService(urls: [URL]) -> Result<ConversionMenuPlan, FinderServiceError> {
         let conversion = context.conversion
-        return ConversionFinderService.validate(urls: urls) { key in
-            conversion.isSwitchOn(key)
-        }
+        return ConversionFinderService.validate(
+            urls: urls,
+            engineAvailable: { id in conversion.isEngineAvailable(id) },
+            isSwitchOn: { key in conversion.isSwitchOn(key) }
+        )
     }
 
     /// Queues files sent by the Finder Service. When `presentMenu` is true it
