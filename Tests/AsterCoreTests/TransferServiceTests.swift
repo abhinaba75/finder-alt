@@ -583,15 +583,15 @@ final class TransferServiceTests: XCTestCase {
         }
         let destination = crossFixture.directory.appendingPathComponent("Destination", isDirectory: true)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        let edited = MutableFlag()
+        let tracker = FolderEditTracker(children: ["a.bin", "b.bin"])
 
         let callbacks = TransferCallbacks(
             onProgress: { progress in
-                guard progress.completedItems == 1, let current = progress.currentItemName else { return }
-                let shouldEdit = await edited.set()
-                guard shouldEdit else { return }
-                let copiedChild = current == "a.bin" ? "b.bin" : "a.bin"
-                let url = sourceFolder.appendingPathComponent(copiedChild)
+                guard let child = await tracker.childToEdit(
+                    current: progress.currentItemName,
+                    completedItems: progress.completedItems
+                ) else { return }
+                let url = sourceFolder.appendingPathComponent(child)
                 try? Data(repeating: 2, count: 2 * 1024 * 1024 + 1).write(to: url)
             },
             onConflict: { _ in .keepBoth }
@@ -612,7 +612,7 @@ final class TransferServiceTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: sourceFolder.path))
         let moved = try XCTUnwrap(summary.completed.first)
         XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
-        let didEdit = await edited.value
+        let didEdit = await tracker.didEdit
         XCTAssertTrue(didEdit)
     }
 
@@ -707,6 +707,31 @@ private func makeCrossVolumeDirectory(sameAs local: URL) -> URL? {
 
 private protocol ConflictResolving: Sendable {
     func resolve(_ conflict: TransferConflict) async -> ConflictResolution
+}
+
+/// Tracks the first staged child and returns it once the second child starts
+/// copying, so the edit always targets an already-copied sibling.
+private actor FolderEditTracker {
+    private let children: Set<String>
+    private var firstChild: String?
+    private var edited = false
+
+    init(children: Set<String>) {
+        self.children = children
+    }
+
+    func childToEdit(current: String?, completedItems: Int) -> String? {
+        guard !edited, let current, children.contains(current) else { return nil }
+        if completedItems == 0 {
+            if firstChild == nil { firstChild = current }
+            return nil
+        }
+        guard completedItems == 1, let firstChild, current != firstChild else { return nil }
+        edited = true
+        return firstChild
+    }
+
+    var didEdit: Bool { edited }
 }
 
 /// Pauses the first progress callback so a test can cancel mid-file.
