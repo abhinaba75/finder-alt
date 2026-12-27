@@ -508,6 +508,30 @@ private actor TransferRun {
                         )
                         return
                     }
+                    switch sourceContentsMatchPublished(
+                        source: source,
+                        destination: finalDestination,
+                        manifest: manifest
+                    ) {
+                    case .match:
+                        break
+                    case .changed:
+                        await warnKeptSource(
+                            kind: .sourceChanged,
+                            message: "Copied, but the original was kept because it changed during the move.",
+                            source: source,
+                            destination: finalDestination
+                        )
+                        return
+                    case .unverifiable:
+                        await warnKeptSource(
+                            kind: .sourceNotRemoved,
+                            message: "Copied, but the original was kept because it could not be verified.",
+                            source: source,
+                            destination: finalDestination
+                        )
+                        return
+                    }
                 }
             }
             do {
@@ -692,7 +716,7 @@ private actor TransferRun {
         return linkTarget
     }
 
-    private func filesHaveEqualBytes(_ lhs: URL, _ rhs: URL) throws -> Bool {
+    private func filesHaveEqualBytes(_ lhs: URL, _ rhs: URL, checkCancellation: Bool = true) throws -> Bool {
         let left = try FileHandle(forReadingFrom: lhs)
         let right = try FileHandle(forReadingFrom: rhs)
         defer {
@@ -700,7 +724,9 @@ private actor TransferRun {
             try? right.close()
         }
         while true {
-            try Task.checkCancellation()
+            if checkCancellation {
+                try Task.checkCancellation()
+            }
             let a = try left.read(upToCount: chunkSize) ?? Data()
             let b = try right.read(upToCount: chunkSize) ?? Data()
             if a != b { return false }
@@ -789,6 +815,38 @@ private actor TransferRun {
             return nil
         }
         return entries.sorted { $0.path < $1.path }
+    }
+
+    private enum SourceContentCheck {
+        case match
+        case changed
+        case unverifiable
+    }
+
+    private func sourceContentsMatchPublished(
+        source: URL,
+        destination: URL,
+        manifest: SourceManifest
+    ) -> SourceContentCheck {
+        for entry in manifest.sortedEntries() where entry.snapshot.type == .typeRegular {
+            let sourceURL = relativeURL(base: source, path: entry.path)
+            let destinationURL = relativeURL(base: destination, path: entry.path)
+            do {
+                if try !filesHaveEqualBytes(sourceURL, destinationURL, checkCancellation: false) {
+                    return .changed
+                }
+            } catch {
+                return .unverifiable
+            }
+        }
+        return .match
+    }
+
+    private func relativeURL(base: URL, path: String) -> URL {
+        guard !path.isEmpty else { return base }
+        return path.split(separator: "/").reduce(base) { url, component in
+            url.appendingPathComponent(String(component))
+        }
     }
 
     private func appendManifestEntries(

@@ -64,6 +64,12 @@ actor MutableFlag {
     }
 }
 
+func keepingAlive<T, Result>(_ value: T, during body: () async throws -> Result) async throws -> Result {
+    let result = try await body()
+    withExtendedLifetime(value) {}
+    return result
+}
+
 func filesystemDeviceID(at url: URL) -> UInt64? {
     #if canImport(Darwin) || canImport(Glibc)
     var info = stat()

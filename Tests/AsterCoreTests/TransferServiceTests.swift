@@ -395,13 +395,15 @@ final class TransferServiceTests: XCTestCase {
         try Data("second".utf8).write(to: sourceFolder.appendingPathComponent("A.txt"))
         let destination = try temp.directory("Destination")
 
-        let summary = try await TransferService.transfer(
-            sources: [sourceFolder],
-            destinationDirectory: destination,
-            operation: .copy,
-            verifyContents: true,
-            callbacks: callbacks()
-        )
+        let summary = try await keepingAlive(caseFixture) {
+            try await TransferService.transfer(
+                sources: [sourceFolder],
+                destinationDirectory: destination,
+                operation: .copy,
+                verifyContents: true,
+                callbacks: callbacks()
+            )
+        }
 
         if directoryIsCaseSensitive(destination) {
             XCTAssertTrue(summary.isCompleteSuccess, "\(summary.failures)")
@@ -434,13 +436,15 @@ final class TransferServiceTests: XCTestCase {
         try Data("regular".utf8).write(to: sourceFolder.appendingPathComponent("Alink"))
         let destination = try temp.directory("Destination")
 
-        let summary = try await TransferService.transfer(
-            sources: [sourceFolder],
-            destinationDirectory: destination,
-            operation: .copy,
-            verifyContents: true,
-            callbacks: callbacks()
-        )
+        let summary = try await keepingAlive(caseFixture) {
+            try await TransferService.transfer(
+                sources: [sourceFolder],
+                destinationDirectory: destination,
+                operation: .copy,
+                verifyContents: true,
+                callbacks: callbacks()
+            )
+        }
 
         if directoryIsCaseSensitive(destination) {
             XCTAssertTrue(summary.isCompleteSuccess, "\(summary.failures)")
@@ -470,13 +474,15 @@ final class TransferServiceTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: externalLink.path, withDestinationPath: crossFixture.directory.path)
 
         let progress = ProgressCollector()
-        let summary = try await TransferService.transfer(
-            sources: [source],
-            destinationDirectory: externalLink,
-            operation: .move,
-            verifyContents: true,
-            callbacks: callbacks(progress: progress)
-        )
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [source],
+                destinationDirectory: externalLink,
+                operation: .move,
+                verifyContents: true,
+                callbacks: callbacks(progress: progress)
+            )
+        }
 
         XCTAssertTrue(summary.isCompleteSuccess, "\(summary.failures)")
         let moved = try XCTUnwrap(summary.completed.first)
@@ -505,26 +511,28 @@ final class TransferServiceTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: externalLink.path, withDestinationPath: crossFixture.directory.path)
         let gate = TransferGate()
 
-        let task = Task {
-            try await TransferService.transfer(
-                sources: [source],
-                destinationDirectory: externalLink,
-                operation: .move,
-                callbacks: TransferCallbacks(
-                    onProgress: { progress in
-                        if progress.completedBytes > 0 {
-                            await gate.pauseOnce()
-                        }
-                    },
-                    onConflict: { _ in .keepBoth }
+        let summary = try await keepingAlive(crossFixture) {
+            let task = Task {
+                try await TransferService.transfer(
+                    sources: [source],
+                    destinationDirectory: externalLink,
+                    operation: .move,
+                    callbacks: TransferCallbacks(
+                        onProgress: { progress in
+                            if progress.completedBytes > 0 {
+                                await gate.pauseOnce()
+                            }
+                        },
+                        onConflict: { _ in .keepBoth }
+                    )
                 )
-            )
-        }
+            }
 
-        await gate.waitUntilPaused()
-        task.cancel()
-        await gate.resume()
-        let summary = try await task.value
+            await gate.waitUntilPaused()
+            task.cancel()
+            await gate.resume()
+            return try await task.value
+        }
         XCTAssertTrue(summary.cancelled, "Cross-volume move to a symlinked destination must honor cancellation: \(summary)")
         XCTAssertTrue(summary.completed.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
@@ -552,12 +560,14 @@ final class TransferServiceTests: XCTestCase {
             onConflict: { _ in .keepBoth }
         )
 
-        let summary = try await TransferService.transfer(
-            sources: [source],
-            destinationDirectory: destination,
-            operation: .move,
-            callbacks: callbacks
-        )
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [source],
+                destinationDirectory: destination,
+                operation: .move,
+                callbacks: callbacks
+            )
+        }
 
         XCTAssertFalse(summary.isCompleteSuccess)
         XCTAssertEqual(summary.completed.count, 1)
@@ -566,6 +576,57 @@ final class TransferServiceTests: XCTestCase {
         XCTAssertEqual(summary.warnings.first?.kind, .sourceChanged)
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
         XCTAssertEqual(try Data(contentsOf: source), Data("modified!".utf8))
+        let moved = try XCTUnwrap(summary.completed.first)
+        XCTAssertEqual(try Data(contentsOf: moved), Data("original".utf8))
+        let didEdit = await edited.value
+        XCTAssertTrue(didEdit)
+    }
+
+    func testCrossVolumeMoveKeepsSourceWhenSameSizeEditRestoresModificationDate() async throws {
+        let temp = try TemporaryDirectory()
+        let source = try temp.file("Source/note.txt", data: Data("original".utf8))
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+            ofItemAtPath: source.path
+        )
+        let originalDate = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: source.path)[.modificationDate] as? Date
+        )
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let destination = crossFixture.directory.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let edited = MutableFlag()
+
+        let callbacks = TransferCallbacks(
+            onProgress: { progress in
+                guard progress.completedItems == 1, progress.totalItems == 1 else { return }
+                let shouldEdit = await edited.set()
+                if shouldEdit {
+                    try? Data("modified".utf8).write(to: source)
+                    try? FileManager.default.setAttributes([.modificationDate: originalDate], ofItemAtPath: source.path)
+                }
+            },
+            onConflict: { _ in .keepBoth }
+        )
+
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [source],
+                destinationDirectory: destination,
+                operation: .move,
+                callbacks: callbacks
+            )
+        }
+
+        XCTAssertFalse(summary.isCompleteSuccess)
+        XCTAssertEqual(summary.completed.count, 1)
+        XCTAssertEqual(summary.failures.count, 0)
+        XCTAssertEqual(summary.warnings.count, 1)
+        XCTAssertEqual(summary.warnings.first?.kind, .sourceChanged)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: source), Data("modified".utf8))
         let moved = try XCTUnwrap(summary.completed.first)
         XCTAssertEqual(try Data(contentsOf: moved), Data("original".utf8))
         let didEdit = await edited.value
@@ -597,12 +658,14 @@ final class TransferServiceTests: XCTestCase {
             onConflict: { _ in .keepBoth }
         )
 
-        let summary = try await TransferService.transfer(
-            sources: [sourceFolder],
-            destinationDirectory: destination,
-            operation: .move,
-            callbacks: callbacks
-        )
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [sourceFolder],
+                destinationDirectory: destination,
+                operation: .move,
+                callbacks: callbacks
+            )
+        }
 
         XCTAssertFalse(summary.isCompleteSuccess)
         XCTAssertEqual(summary.completed.count, 1)
@@ -646,12 +709,14 @@ final class TransferServiceTests: XCTestCase {
             onConflict: { _ in .keepBoth }
         )
 
-        let summary = try await TransferService.transfer(
-            sources: [source],
-            destinationDirectory: destination,
-            operation: .move,
-            callbacks: callbacks
-        )
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [source],
+                destinationDirectory: destination,
+                operation: .move,
+                callbacks: callbacks
+            )
+        }
 
         XCTAssertFalse(summary.isCompleteSuccess)
         XCTAssertEqual(summary.completed.count, 1)
