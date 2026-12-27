@@ -110,9 +110,13 @@ public enum ConversionOutputNaming {
         let directory = source.deletingLastPathComponent()
         let base = source.deletingPathExtension().lastPathComponent
         let ext = targetExtension.lowercased()
+        let reservedKeys = Set(reserved.map { ConversionPathIdentity.key(for: URL(fileURLWithPath: $0)) })
+        let sourceKey = ConversionPathIdentity.key(for: source)
         var candidate = directory.appendingPathComponent("\(base).\(ext)")
         var counter = 2
-        while reserved.contains(candidate.standardizedFileURL.path) || fileExists(candidate.path) {
+        while reservedKeys.contains(ConversionPathIdentity.key(for: candidate))
+            || ConversionPathIdentity.key(for: candidate) == sourceKey
+            || fileExists(candidate.path) {
             candidate = directory.appendingPathComponent("\(base) (\(counter)).\(ext)")
             counter += 1
         }

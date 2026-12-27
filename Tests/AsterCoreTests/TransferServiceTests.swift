@@ -383,6 +383,397 @@ final class TransferServiceTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [])
     }
+
+    func testCaseCollidingChildrenAreRejectedWithoutOverwriting() async throws {
+        let temp = try TemporaryDirectory()
+        guard let caseFixture = makeCaseSensitiveFixture(sameAs: temp.url) else {
+            throw XCTSkip("No case-sensitive filesystem is available for a case-collision test.")
+        }
+        let sourceFolder = caseFixture.directory.appendingPathComponent("Source", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceFolder, withIntermediateDirectories: true)
+        try Data("first".utf8).write(to: sourceFolder.appendingPathComponent("a.txt"))
+        try Data("second".utf8).write(to: sourceFolder.appendingPathComponent("A.txt"))
+        let destination = try temp.directory("Destination")
+
+        let summary = try await keepingAlive(caseFixture) {
+            try await TransferService.transfer(
+                sources: [sourceFolder],
+                destinationDirectory: destination,
+                operation: .copy,
+                verifyContents: true,
+                callbacks: callbacks()
+            )
+        }
+
+        if directoryIsCaseSensitive(destination) {
+            XCTAssertTrue(summary.isCompleteSuccess, "\(summary.failures)")
+            let copied = try XCTUnwrap(summary.completed.first)
+            XCTAssertEqual(try Data(contentsOf: copied.appendingPathComponent("a.txt")), Data("first".utf8))
+            XCTAssertEqual(try Data(contentsOf: copied.appendingPathComponent("A.txt")), Data("second".utf8))
+        } else {
+            XCTAssertFalse(summary.isCompleteSuccess)
+            XCTAssertEqual(summary.failures.count, 1)
+            XCTAssertTrue(summary.failures.first?.message.contains("already exists") == true, "\(summary.failures)")
+            XCTAssertTrue(summary.completed.isEmpty)
+            XCTAssertTrue(temp.names(in: destination).isEmpty)
+            XCTAssertEqual(try Data(contentsOf: sourceFolder.appendingPathComponent("a.txt")), Data("first".utf8))
+            XCTAssertEqual(try Data(contentsOf: sourceFolder.appendingPathComponent("A.txt")), Data("second".utf8))
+        }
+    }
+
+    func testCaseCollidingSymlinkAndRegularFileAreRejectedWithoutOverwriting() async throws {
+        let temp = try TemporaryDirectory()
+        guard let caseFixture = makeCaseSensitiveFixture(sameAs: temp.url) else {
+            throw XCTSkip("No case-sensitive filesystem is available for a case-collision test.")
+        }
+        let sourceFolder = caseFixture.directory.appendingPathComponent("Source", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceFolder, withIntermediateDirectories: true)
+        let outside = try temp.file("outside.txt", data: Data("outside".utf8))
+        try FileManager.default.createSymbolicLink(
+            atPath: sourceFolder.appendingPathComponent("alink").path,
+            withDestinationPath: outside.path
+        )
+        try Data("regular".utf8).write(to: sourceFolder.appendingPathComponent("Alink"))
+        let destination = try temp.directory("Destination")
+
+        let summary = try await keepingAlive(caseFixture) {
+            try await TransferService.transfer(
+                sources: [sourceFolder],
+                destinationDirectory: destination,
+                operation: .copy,
+                verifyContents: true,
+                callbacks: callbacks()
+            )
+        }
+
+        if directoryIsCaseSensitive(destination) {
+            XCTAssertTrue(summary.isCompleteSuccess, "\(summary.failures)")
+            let copied = try XCTUnwrap(summary.completed.first)
+            let linkType = try FileManager.default.attributesOfItem(atPath: copied.appendingPathComponent("alink").path)[.type] as? FileAttributeType
+            XCTAssertEqual(linkType, .typeSymbolicLink)
+            XCTAssertEqual(try Data(contentsOf: copied.appendingPathComponent("Alink")), Data("regular".utf8))
+        } else {
+            XCTAssertFalse(summary.isCompleteSuccess)
+            XCTAssertEqual(summary.failures.count, 1)
+            XCTAssertTrue(summary.completed.isEmpty)
+            XCTAssertTrue(temp.names(in: destination).isEmpty)
+            let linkType = try FileManager.default.attributesOfItem(atPath: sourceFolder.appendingPathComponent("alink").path)[.type] as? FileAttributeType
+            XCTAssertEqual(linkType, .typeSymbolicLink)
+            XCTAssertEqual(try Data(contentsOf: sourceFolder.appendingPathComponent("Alink")), Data("regular".utf8))
+        }
+    }
+
+    func testCrossVolumeMoveToSymlinkedDestinationUsesStagedPath() async throws {
+        let temp = try TemporaryDirectory()
+        let data = Data(repeating: 4, count: 4 * 1024 * 1024)
+        let source = try temp.file("Source/archive.bin", data: data)
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let externalLink = temp.url.appendingPathComponent("External")
+        try FileManager.default.createSymbolicLink(atPath: externalLink.path, withDestinationPath: crossFixture.directory.path)
+
+        let progress = ProgressCollector()
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [source],
+                destinationDirectory: externalLink,
+                operation: .move,
+                verifyContents: true,
+                callbacks: callbacks(progress: progress)
+            )
+        }
+
+        XCTAssertTrue(summary.isCompleteSuccess, "\(summary.failures)")
+        let moved = try XCTUnwrap(summary.completed.first)
+        XCTAssertEqual(moved.lastPathComponent, "archive.bin")
+        XCTAssertEqual(try Data(contentsOf: moved), data)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        let updates = await progress.updates
+        XCTAssertTrue(
+            updates.contains { $0.completedBytes > 0 && $0.completedItems == 0 },
+            "Cross-volume move to a symlinked destination must report byte progress: \(updates)"
+        )
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: crossFixture.directory.path).filter { $0.hasSuffix(".partial") },
+            []
+        )
+    }
+
+    func testCrossVolumeMoveToSymlinkedDestinationHonorsCancellation() async throws {
+        let temp = try TemporaryDirectory()
+        let data = Data(repeating: 6, count: 4 * 1024 * 1024)
+        let source = try temp.file("Source/archive.bin", data: data)
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let externalLink = temp.url.appendingPathComponent("External")
+        try FileManager.default.createSymbolicLink(atPath: externalLink.path, withDestinationPath: crossFixture.directory.path)
+        let gate = TransferGate()
+
+        let summary = try await keepingAlive(crossFixture) {
+            let task = Task {
+                try await TransferService.transfer(
+                    sources: [source],
+                    destinationDirectory: externalLink,
+                    operation: .move,
+                    callbacks: TransferCallbacks(
+                        onProgress: { progress in
+                            if progress.completedBytes > 0 {
+                                await gate.pauseOnce()
+                            }
+                        },
+                        onConflict: { _ in .keepBoth }
+                    )
+                )
+            }
+
+            await gate.waitUntilPaused()
+            task.cancel()
+            await gate.resume()
+            return try await task.value
+        }
+        XCTAssertTrue(summary.cancelled, "Cross-volume move to a symlinked destination must honor cancellation: \(summary)")
+        XCTAssertTrue(summary.completed.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: crossFixture.directory.path), [])
+    }
+
+    func testCrossVolumeMoveHonorsCancellationBeforeRemovingSource() async throws {
+        let temp = try TemporaryDirectory()
+        let source = try temp.file("Source/note.txt", data: Data("original".utf8))
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let destination = crossFixture.directory.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let gate = TransferGate()
+
+        let task = Task {
+            try await keepingAlive(crossFixture) {
+                try await TransferService.transfer(
+                    sources: [source],
+                    destinationDirectory: destination,
+                    operation: .move,
+                    callbacks: TransferCallbacks(
+                        onProgress: { progress in
+                            if progress.completedItems == 1, progress.totalItems == 1 {
+                                await gate.pauseOnce()
+                            }
+                        },
+                        onConflict: { _ in .keepBoth }
+                    )
+                )
+            }
+        }
+
+        await gate.waitUntilPaused()
+        task.cancel()
+        await gate.resume()
+        let summary = try await task.value
+        XCTAssertTrue(summary.cancelled, "Cancellation during post-publish verification must be honored: \(summary)")
+        XCTAssertEqual(summary.completed.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        let moved = try XCTUnwrap(summary.completed.first)
+        XCTAssertEqual(try Data(contentsOf: moved), Data("original".utf8))
+    }
+
+    func testCrossVolumeMoveKeepsSourceWhenFileEditedAfterPublish() async throws {
+        let temp = try TemporaryDirectory()
+        let source = try temp.file("Source/note.txt", data: Data("original".utf8))
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let destination = crossFixture.directory.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let edited = MutableFlag()
+
+        let callbacks = TransferCallbacks(
+            onProgress: { progress in
+                guard progress.completedItems == 1, progress.totalItems == 1 else { return }
+                let shouldEdit = await edited.set()
+                if shouldEdit {
+                    try? Data("modified!".utf8).write(to: source)
+                }
+            },
+            onConflict: { _ in .keepBoth }
+        )
+
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [source],
+                destinationDirectory: destination,
+                operation: .move,
+                callbacks: callbacks
+            )
+        }
+
+        XCTAssertFalse(summary.isCompleteSuccess)
+        XCTAssertEqual(summary.completed.count, 1)
+        XCTAssertEqual(summary.failures.count, 0)
+        XCTAssertEqual(summary.warnings.count, 1)
+        XCTAssertEqual(summary.warnings.first?.kind, .sourceChanged)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: source), Data("modified!".utf8))
+        let moved = try XCTUnwrap(summary.completed.first)
+        XCTAssertEqual(try Data(contentsOf: moved), Data("original".utf8))
+        let didEdit = await edited.value
+        XCTAssertTrue(didEdit)
+    }
+
+    func testCrossVolumeMoveKeepsSourceWhenSameSizeEditRestoresModificationDate() async throws {
+        let temp = try TemporaryDirectory()
+        let source = try temp.file("Source/note.txt", data: Data("original".utf8))
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+            ofItemAtPath: source.path
+        )
+        let originalDate = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: source.path)[.modificationDate] as? Date
+        )
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let destination = crossFixture.directory.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let edited = MutableFlag()
+
+        let callbacks = TransferCallbacks(
+            onProgress: { progress in
+                guard progress.completedItems == 1, progress.totalItems == 1 else { return }
+                let shouldEdit = await edited.set()
+                if shouldEdit {
+                    try? Data("modified".utf8).write(to: source)
+                    try? FileManager.default.setAttributes([.modificationDate: originalDate], ofItemAtPath: source.path)
+                }
+            },
+            onConflict: { _ in .keepBoth }
+        )
+
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [source],
+                destinationDirectory: destination,
+                operation: .move,
+                callbacks: callbacks
+            )
+        }
+
+        XCTAssertFalse(summary.isCompleteSuccess)
+        XCTAssertEqual(summary.completed.count, 1)
+        XCTAssertEqual(summary.failures.count, 0)
+        XCTAssertEqual(summary.warnings.count, 1)
+        XCTAssertEqual(summary.warnings.first?.kind, .sourceChanged)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        let sourceDate = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: source.path)[.modificationDate] as? Date
+        )
+        XCTAssertEqual(sourceDate, originalDate)
+        XCTAssertEqual(try Data(contentsOf: source), Data("modified".utf8))
+        let moved = try XCTUnwrap(summary.completed.first)
+        XCTAssertEqual(try Data(contentsOf: moved), Data("original".utf8))
+        let didEdit = await edited.value
+        XCTAssertTrue(didEdit)
+    }
+
+    func testCrossVolumeMoveKeepsSourceWhenFolderChildEditedDuringCopy() async throws {
+        let temp = try TemporaryDirectory()
+        let sourceFolder = try temp.directory("Source")
+        let chunk = Data(repeating: 1, count: 2 * 1024 * 1024)
+        try chunk.write(to: sourceFolder.appendingPathComponent("a.bin"))
+        try chunk.write(to: sourceFolder.appendingPathComponent("b.bin"))
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let destination = crossFixture.directory.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let tracker = FolderEditTracker(children: ["a.bin", "b.bin"])
+
+        let callbacks = TransferCallbacks(
+            onProgress: { progress in
+                guard let child = await tracker.childToEdit(
+                    current: progress.currentItemName,
+                    completedItems: progress.completedItems
+                ) else { return }
+                let url = sourceFolder.appendingPathComponent(child)
+                try? Data(repeating: 2, count: 2 * 1024 * 1024 + 1).write(to: url)
+            },
+            onConflict: { _ in .keepBoth }
+        )
+
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [sourceFolder],
+                destinationDirectory: destination,
+                operation: .move,
+                callbacks: callbacks
+            )
+        }
+
+        XCTAssertFalse(summary.isCompleteSuccess)
+        XCTAssertEqual(summary.completed.count, 1)
+        XCTAssertEqual(summary.failures.count, 0)
+        XCTAssertEqual(summary.warnings.count, 1)
+        XCTAssertEqual(summary.warnings.first?.kind, .sourceChanged)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sourceFolder.path))
+        let moved = try XCTUnwrap(summary.completed.first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
+        let didEdit = await tracker.didEdit
+        XCTAssertTrue(didEdit)
+    }
+
+    func testCrossVolumeMoveWarnsWhenSourceCannotBeVerified() async throws {
+        #if canImport(Darwin) || canImport(Glibc)
+        if getuid() == 0 {
+            throw XCTSkip("Permission checks do not apply when running as root.")
+        }
+        #endif
+        let temp = try TemporaryDirectory()
+        let sourceFolder = try temp.directory("Source")
+        let source = try temp.file("Source/note.txt", data: Data("original".utf8))
+        guard let crossFixture = makeCrossVolumeFixture(sameAs: temp.url) else {
+            throw XCTSkip("No second writable filesystem is available for a cross-volume test.")
+        }
+        let destination = crossFixture.directory.appendingPathComponent("Destination", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let locked = MutableFlag()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sourceFolder.path)
+        }
+
+        let callbacks = TransferCallbacks(
+            onProgress: { progress in
+                guard progress.completedItems == 1, progress.totalItems == 1 else { return }
+                let shouldLock = await locked.set()
+                if shouldLock {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sourceFolder.path)
+                }
+            },
+            onConflict: { _ in .keepBoth }
+        )
+
+        let summary = try await keepingAlive(crossFixture) {
+            try await TransferService.transfer(
+                sources: [source],
+                destinationDirectory: destination,
+                operation: .move,
+                callbacks: callbacks
+            )
+        }
+
+        XCTAssertFalse(summary.isCompleteSuccess)
+        XCTAssertEqual(summary.completed.count, 1)
+        XCTAssertEqual(summary.failures.count, 0)
+        XCTAssertEqual(summary.warnings.count, 1)
+        XCTAssertEqual(summary.warnings.first?.kind, .sourceNotRemoved)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sourceFolder.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: source), Data("original".utf8))
+        let moved = try XCTUnwrap(summary.completed.first)
+        XCTAssertEqual(try Data(contentsOf: moved), Data("original".utf8))
+        let didLock = await locked.value
+        XCTAssertTrue(didLock)
+    }
 }
 
 private func testDeviceID(at url: URL) -> UInt64? {
@@ -424,6 +815,31 @@ private func makeCrossVolumeDirectory(sameAs local: URL) -> URL? {
 
 private protocol ConflictResolving: Sendable {
     func resolve(_ conflict: TransferConflict) async -> ConflictResolution
+}
+
+/// Tracks the first staged child and returns it once the second child starts
+/// copying, so the edit always targets an already-copied sibling.
+private actor FolderEditTracker {
+    private let children: Set<String>
+    private var firstChild: String?
+    private var edited = false
+
+    init(children: Set<String>) {
+        self.children = children
+    }
+
+    func childToEdit(current: String?, completedItems: Int) -> String? {
+        guard !edited, let current, children.contains(current) else { return nil }
+        if completedItems == 0 {
+            if firstChild == nil { firstChild = current }
+            return nil
+        }
+        guard completedItems == 1, let firstChild, current != firstChild else { return nil }
+        edited = true
+        return firstChild
+    }
+
+    var didEdit: Bool { edited }
 }
 
 /// Pauses the first progress callback so a test can cancel mid-file.

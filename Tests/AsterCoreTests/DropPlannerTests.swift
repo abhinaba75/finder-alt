@@ -70,4 +70,45 @@ final class DropPlannerTests: XCTestCase {
         XCTAssertEqual(plan.actions.count, 2)
         XCTAssertTrue(plan.actions.allSatisfy { $0.operation == .move })
     }
+
+    func testDefaultSameVolumeResolvesSymlinkedDestination() throws {
+        let temp = try TemporaryDirectory()
+        let file = try temp.file("source/photo.jpg")
+        let localLink = temp.url.appendingPathComponent("LocalLink")
+        try FileManager.default.createSymbolicLink(atPath: localLink.path, withDestinationPath: temp.url.path)
+        XCTAssertTrue(DropPlanner.defaultSameVolume(file, temp.url))
+        XCTAssertTrue(DropPlanner.defaultSameVolume(file, localLink))
+
+        guard let other = otherDevicePath(sameAs: temp.url) else {
+            throw XCTSkip("No second filesystem is available for a symlink destination test.")
+        }
+        let externalLink = temp.url.appendingPathComponent("External")
+        try FileManager.default.createSymbolicLink(atPath: externalLink.path, withDestinationPath: other.path)
+        XCTAssertFalse(DropPlanner.defaultSameVolume(file, externalLink))
+
+        let plan = try DropPlanner.plan(sources: [file], destinationDirectory: externalLink, modifier: .none)
+        XCTAssertEqual(plan.actions, [DropAction(source: file.standardizedFileURL, operation: .copy)])
+    }
+
+    func testDropValidationUsesCopyForSymlinkedCrossVolumeDestination() throws {
+        let temp = try TemporaryDirectory()
+        let file = try temp.file("source/photo.jpg")
+        guard let other = otherDevicePath(sameAs: temp.url) else {
+            throw XCTSkip("No second filesystem is available for a symlink destination test.")
+        }
+        let externalLink = temp.url.appendingPathComponent("External")
+        try FileManager.default.createSymbolicLink(atPath: externalLink.path, withDestinationPath: other.path)
+        let validation = DropValidationRules.validate(
+            urls: [file],
+            destination: externalLink,
+            destinationName: externalLink.lastPathComponent,
+            modifier: .none,
+            toTrash: false,
+            trashDirectory: temp.url.appendingPathComponent("Trash", isDirectory: true)
+        )
+        XCTAssertTrue(validation.isAllowed)
+        XCTAssertEqual(validation.copyCount, 1)
+        XCTAssertEqual(validation.moveCount, 0)
+        XCTAssertEqual(validation.message, "Copy 1 item to External")
+    }
 }
