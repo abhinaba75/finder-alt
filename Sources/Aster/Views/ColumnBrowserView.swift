@@ -220,8 +220,16 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         }
         column.onContextMenu = { [weak self, weak column] event in
             guard let self, let column else { return nil }
-            let selected = column.selectedItems
-            return self.onContextMenu?(selected.first, event)
+            let point = column.convert(event.locationInWindow, from: nil)
+            let row = column.row(at: point)
+            guard row >= 0, row < column.items.count else {
+                return self.onContextMenu?(nil, event)
+            }
+            let item = column.items[row]
+            if !column.selectedRowIndexes.contains(row) {
+                column.select(rows: IndexSet(integer: row), notify: false)
+            }
+            return self.onContextMenu?(item, event)
         }
         column.onMouseDown = { [weak self] in self?.onInteract?() }
         column.onConversionMouseDown = { [weak self, weak column] event in
@@ -278,6 +286,18 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         guard let column = columns.last,
               let row = column.items.firstIndex(where: { $0.id == id }) else { return }
         column.select(rows: IndexSet(integer: row), notify: false)
+    }
+
+    /// Routes a context-menu request to the column under the event point.
+    func auditMenu(for event: NSEvent) -> NSMenu? {
+        for column in columns {
+            let point = column.convert(event.locationInWindow, from: nil)
+            let row = column.row(at: point)
+            if row >= 0, row < column.items.count {
+                return column.menu(for: event)
+            }
+        }
+        return nil
     }
 
     func finalColumnPasteboardURLs(forItemID id: FileItem.ID) -> [URL] {

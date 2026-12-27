@@ -4300,6 +4300,140 @@ final class UIAuditRunner {
         try? self.fileManager.removeItem(at: renameNew)
         try? self.fileManager.removeItem(at: renameOriginal)
 
+        // Icon view incremental updates keep cell actions on the right item.
+        let iconFolder = fixtureRoot.appendingPathComponent("InteractionIcons", isDirectory: true)
+        try? self.fileManager.createDirectory(at: iconFolder, withIntermediateDirectories: true)
+        let iconA = iconFolder.appendingPathComponent("a-folder", isDirectory: true)
+        let iconB = iconFolder.appendingPathComponent("b-folder", isDirectory: true)
+        let iconC = iconFolder.appendingPathComponent("c-folder", isDirectory: true)
+        try? self.fileManager.createDirectory(at: iconA, withIntermediateDirectories: true)
+        try? self.fileManager.createDirectory(at: iconB, withIntermediateDirectories: true)
+        try? self.fileManager.createDirectory(at: iconC, withIntermediateDirectories: true)
+        right.model.viewMode = .icons
+        _ = await navigate(right, to: iconFolder)
+        await settle(0.25)
+        let iconSorted = right.model.items.map(\.name) == ["a-folder", "b-folder", "c-folder"]
+            && right.auditRenderedMatchesModel()
+        try? self.fileManager.removeItem(at: iconA)
+        right.model.refresh()
+        let iconShifted = await waitFor(4) {
+            right.model.items.map(\.name) == ["b-folder", "c-folder"]
+                && right.auditRenderedMatchesModel()
+        }
+        await settle(0.25)
+        var iconClickOK = false
+        var iconDragOK = false
+        var iconMenuOK = false
+        var iconOpenOK = false
+        var iconObserved = "sorted=\(iconSorted), shifted=\(iconShifted)"
+        if let iconBID = right.model.items.first(where: { $0.name == "b-folder" })?.id,
+           let cell = right.auditIconCell(forItemID: iconBID) {
+            let clickEvent = NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: NSPoint(x: 10, y: 10),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: 0
+            )
+            if let clickEvent { cell.onClick?(clickEvent) }
+            let selectedAfterClick = right.model.selectedItems.map(\.name)
+            iconClickOK = selectedAfterClick == ["b-folder"]
+            iconDragOK = right.auditSourceURLsForSelection().map(\.lastPathComponent) == ["b-folder"]
+            let menuEvent = NSEvent.mouseEvent(
+                with: .rightMouseDown,
+                location: NSPoint(x: 10, y: 10),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: 0
+            )
+            let menu = menuEvent.flatMap { cell.onMenu?($0) }
+            let menuTitles = menu?.items.map(\.title) ?? []
+            iconMenuOK = menuTitles.contains("Compress “b-folder”")
+                && right.model.selectedItems.map(\.name) == ["b-folder"]
+            right.auditClearIconDragState()
+            let doubleEvent = NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: NSPoint(x: 10, y: 10),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 2,
+                pressure: 0
+            )
+            if let doubleEvent { cell.onDoubleClick?(doubleEvent) }
+            iconOpenOK = await waitFor(4) {
+                right.model.currentURL.standardizedFileURL.path == iconB.standardizedFileURL.path
+                    && right.model.state == .loaded
+            }
+            iconObserved = "sorted=\(iconSorted), shifted=\(iconShifted), selected=\(selectedAfterClick), menu=\(menuTitles.prefix(6)), opened=\(right.model.currentURL.lastPathComponent)"
+        }
+        addRow(
+            "interaction-icon-incremental-target",
+            view: "icons",
+            action: "delete the first icon so the diff shifts the next cell, then click, right-click and double-click the shifted cell",
+            expected: "click selects and drag source is the shifted item; context menu targets it; double-click opens it",
+            observed: iconObserved,
+            passed: iconSorted && iconShifted && iconClickOK && iconDragOK && iconMenuOK && iconOpenOK,
+            proof: "Icon cell closures resolve the item by identifier after performBatchUpdates"
+        )
+        right.model.viewMode = .list
+        _ = await navigate(right, to: self.targetDir)
+        await settle(0.2)
+
+        // Column view context menu targets the right-clicked row.
+        let columnFolder = fixtureRoot.appendingPathComponent("InteractionColumns", isDirectory: true)
+        try? self.fileManager.createDirectory(at: columnFolder, withIntermediateDirectories: true)
+        let columnA = columnFolder.appendingPathComponent("a-first.txt")
+        let columnB = columnFolder.appendingPathComponent("b-second.txt")
+        try? writeFile(columnA, text: "a")
+        try? writeFile(columnB, text: "b")
+        right.model.viewMode = .columns
+        _ = await navigate(right, to: columnFolder)
+        await settle(0.3)
+        let columnAID = right.model.items.first(where: { $0.name == "a-first.txt" })?.id
+        let columnBID = right.model.items.first(where: { $0.name == "b-second.txt" })?.id
+        var columnMenuOK = false
+        var columnEmptyOK = false
+        var columnObserved = "items=\(right.model.items.map(\.name))"
+        if let columnAID, let columnBID {
+            right.auditSetSelection([columnAID])
+            await settle(0.15)
+            let menu = right.auditColumnContextMenu(forItemID: columnBID)
+            let titles = menu?.items.map(\.title) ?? []
+            let selected = right.model.selectedItems.map(\.name)
+            columnMenuOK = titles.contains("Compress “b-second.txt”") && selected == ["b-second.txt"]
+            right.auditSetSelection([])
+            await settle(0.15)
+            let emptyMenu = right.auditColumnContextMenu(forItemID: columnBID)
+            let emptyTitles = emptyMenu?.items.map(\.title) ?? []
+            columnEmptyOK = emptyTitles.contains("Compress “b-second.txt”")
+                && !emptyTitles.contains("New Folder")
+                && right.model.selectedItems.map(\.name) == ["b-second.txt"]
+            columnObserved = "selected=\(selected), menu=\(titles.prefix(6)), emptySelectionMenu=\(emptyTitles.prefix(6))"
+        }
+        addRow(
+            "interaction-column-context-menu",
+            view: "columns",
+            action: "select the first file, right-click the second row, then clear selection and right-click it again",
+            expected: "the menu targets the right-clicked row and selects it even with no prior selection",
+            observed: columnObserved,
+            passed: columnMenuOK && columnEmptyOK,
+            proof: "ColumnTableView.menu(for:) resolves the row at the event point before building the menu"
+        )
+        right.model.viewMode = .list
+        _ = await navigate(right, to: self.targetDir)
+        await settle(0.2)
+
         // Sidebar collapse/expand, row click navigation and file view focus.
         workspace.auditSetSidebar(width: 240, collapsed: false)
         await settle(0.2)

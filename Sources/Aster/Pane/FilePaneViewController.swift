@@ -96,8 +96,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             self?.focusFileViewAfterNavigation()
         }
         browser.onContextMenu = { [weak self] item, event in
-            self?.activate()
-            return self?.contextMenu(for: item, event: event)
+            guard let self else { return nil }
+            self.activate()
+            if let item, !self.model.selectedIDs.contains(item.id) {
+                self.model.selectedIDs = [item.id]
+            }
+            return self.contextMenu(for: item, event: event)
         }
         browser.onDeleteKey = { [weak self] in self?.moveSelectionToTrash() }
         browser.onRenameKey = { [weak self] in self?.beginRenameSelection() }
@@ -1866,20 +1870,13 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     }
 
     nonisolated private static func runProcess(_ launchPath: String, _ arguments: [String], currentDirectory: URL?) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: launchPath)
-        process.arguments = arguments
-        if let currentDirectory {
-            process.currentDirectoryURL = currentDirectory
-        }
-        let pipe = Pipe()
-        process.standardError = pipe
-        process.standardOutput = pipe
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let message = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let result = try ProcessRunner.run(
+            executable: URL(fileURLWithPath: launchPath),
+            arguments: arguments,
+            currentDirectory: currentDirectory
+        )
+        guard result.terminationStatus == 0 else {
+            let message = String(data: result.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             throw ArchiveError(message: message.isEmpty ? "The archive could not be created." : message)
         }
     }
@@ -2851,6 +2848,34 @@ extension FilePaneViewController {
         return .none
     }
 
+    func auditIconCell(forItemID id: FileItem.ID) -> FileCollectionViewItem? {
+        guard model.viewMode == .icons,
+              let index = model.items.firstIndex(where: { $0.id == id }) else { return nil }
+        let indexPath = IndexPath(item: index, section: 0)
+        view.layoutSubtreeIfNeeded()
+        iconCollection.scrollToItems(at: Set([indexPath]), scrollPosition: [])
+        iconCollection.layoutSubtreeIfNeeded()
+        return iconCollection.item(at: indexPath) as? FileCollectionViewItem
+    }
+
+    func auditColumnContextMenu(forItemID id: FileItem.ID) -> NSMenu? {
+        guard model.viewMode == .columns else { return nil }
+        view.layoutSubtreeIfNeeded()
+        guard let point = columnBrowser.windowPoint(forItemID: id),
+              let event = NSEvent.mouseEvent(
+                  with: .rightMouseDown,
+                  location: point,
+                  modifierFlags: [],
+                  timestamp: 0,
+                  windowNumber: view.window?.windowNumber ?? 0,
+                  context: nil,
+                  eventNumber: 0,
+                  clickCount: 1,
+                  pressure: 0
+              ) else { return nil }
+        return columnBrowser.auditMenu(for: event)
+    }
+
     func auditWindowPoint(forItemID id: FileItem.ID) -> NSPoint? {
         guard let index = model.items.firstIndex(where: { $0.id == id }) else { return nil }
         view.layoutSubtreeIfNeeded()
@@ -3182,33 +3207,33 @@ extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDe
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = model.items[indexPath.item]
+        let itemID = item.id
         let cell = collectionView.makeItem(withIdentifier: FileCollectionViewItem.identifier, for: indexPath)
         if let fileCell = cell as? FileCollectionViewItem {
             let image = iconThumbnails[item.id] ?? context.thumbnails.icon(for: item)
             fileCell.configure(item: item, icon: image, tags: item.tags)
             fileCell.onClick = { [weak self] event in
-                self?.handleIconClick(indexPath: indexPath, event: event)
+                self?.handleIconClick(itemID: itemID, event: event)
             }
             fileCell.onDoubleClick = { [weak self] _ in
-                guard let self, indexPath.item < self.model.items.count else { return }
+                guard let self, let current = self.model.items.first(where: { $0.id == itemID }) else { return }
                 self.activate()
-                self.open(self.model.items[indexPath.item])
+                self.open(current)
             }
             fileCell.onDrag = { [weak self] event in
-                self?.handleIconDrag(indexPath: indexPath, event: event, sourceView: fileCell.dragSourceView)
+                self?.handleIconDrag(event: event, sourceView: fileCell.dragSourceView)
             }
             fileCell.onMouseUp = { [weak self] _ in
                 self?.handleIconMouseUp()
             }
-            fileCell.onMenu = { [weak self, weak fileCell] event in
-                guard let self, indexPath.item < self.model.items.count else { return nil }
+            fileCell.onMenu = { [weak self] event in
+                guard let self, let current = self.model.items.first(where: { $0.id == itemID }) else { return nil }
                 self.activate()
-                let item = self.model.items[indexPath.item]
-                if !self.model.selectedIDs.contains(item.id) {
-                    self.model.selectedIDs = [item.id]
-                    self.iconAnchorID = item.id
+                if !self.model.selectedIDs.contains(current.id) {
+                    self.model.selectedIDs = [current.id]
+                    self.iconAnchorID = current.id
                 }
-                return self.contextMenu(for: item, event: event)
+                return self.contextMenu(for: current, event: event)
             }
             fileCell.onDragEnded = { [weak self] in
                 self?.iconDragActive = false
@@ -3216,7 +3241,7 @@ extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDe
                 self?.iconPressedItemID = nil
             }
             fileCell.onConversionMouseDown = { [weak self] event in
-                self?.handleIconConversionMouseDown(indexPath: indexPath, event: event) ?? false
+                self?.handleIconConversionMouseDown(itemID: itemID, event: event) ?? false
             }
             fileCell.onConversionMouseDragged = { [weak self] event in
                 self?.handleConversionDrag(event) ?? false
@@ -3228,11 +3253,11 @@ extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDe
         return cell
     }
 
-    private func handleIconClick(indexPath: IndexPath, event: NSEvent) {
-        guard indexPath.item < model.items.count else { return }
+    private func handleIconClick(itemID: FileItem.ID, event: NSEvent) {
+        guard let index = model.index(for: itemID), model.items.indices.contains(index) else { return }
         activate()
         view.window?.makeFirstResponder(iconCollection)
-        let item = model.items[indexPath.item]
+        let item = model.items[index]
         let id = item.id
         iconPressedItemID = id
         iconMouseDownPoint = event.locationInWindow
@@ -3252,8 +3277,8 @@ extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDe
             model.selectedIDs = next
         } else if flags.contains(.shift), let anchorID = iconAnchorID,
                   let anchorIndex = model.items.firstIndex(where: { $0.id == anchorID }) {
-            let low = min(anchorIndex, indexPath.item)
-            let high = max(anchorIndex, indexPath.item)
+            let low = min(anchorIndex, index)
+            let high = max(anchorIndex, index)
             iconPendingCollapseID = nil
             model.selectedIDs = Set(model.items[low...high].map(\.id))
         } else {
@@ -3291,7 +3316,7 @@ extension FilePaneViewController: NSCollectionViewDataSource, NSCollectionViewDe
         return []
     }
 
-    private func handleIconDrag(indexPath: IndexPath, event: NSEvent, sourceView: FileItemRootView) {
+    private func handleIconDrag(event: NSEvent, sourceView: FileItemRootView) {
         guard !iconDragStarted,
               let start = iconMouseDownPoint,
               let pressedID = iconPressedItemID else { return }
@@ -3706,9 +3731,9 @@ extension FilePaneViewController {
         return true
     }
 
-    func handleIconConversionMouseDown(indexPath: IndexPath, event: NSEvent) -> Bool {
-        guard let window = view.window, isGestureModifier(event), indexPath.item < model.items.count else { return false }
-        let item = model.items[indexPath.item]
+    func handleIconConversionMouseDown(itemID: FileItem.ID, event: NSEvent) -> Bool {
+        guard let window = view.window, isGestureModifier(event),
+              let item = model.items.first(where: { $0.id == itemID }) else { return false }
         activate()
         window.makeFirstResponder(iconCollection)
         let alreadySelected = model.selectedIDs.contains(item.id)
