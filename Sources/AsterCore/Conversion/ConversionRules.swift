@@ -474,12 +474,14 @@ public enum ConversionOutputPlanner {
 
     /// Builds one planned job per output. A join produces one job with all
     /// sources in merge order. `manualOrder` overrides ordering for manual.
+    /// `isJoin` overrides the batch-join check when the caller has already decided.
     public static func plan(
         sources: [URL],
         targetFormatID: String,
         rule: ConversionOutputRule,
         manualOrder: [URL]? = nil,
         presetName: String? = nil,
+        isJoin: Bool? = nil,
         reserved: Set<String> = [],
         date: Date = Date(),
         modificationDate: @escaping (URL) -> Date? = { url in
@@ -488,7 +490,7 @@ public enum ConversionOutputPlanner {
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> [ConversionPlannedJob] {
         guard let ext = ConversionSupport.outputExtension(forFormatID: targetFormatID) else { return [] }
-        let join = ConversionBatchJoin.canJoin(sources: sources, targetFormatID: targetFormatID)
+        let join = isJoin ?? ConversionBatchJoin.canJoin(sources: sources, targetFormatID: targetFormatID)
         var used = Set(reserved.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
 
         func isTaken(_ url: URL) -> Bool {
