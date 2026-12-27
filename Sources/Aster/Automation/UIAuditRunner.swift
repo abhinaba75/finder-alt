@@ -3127,6 +3127,60 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // Slice 10 native editors: OCR preview and page images follow rotated PDF pages.
+        let editorOCRRotateDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("aster-audit-ocr-rotate-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: editorOCRRotateDir, withIntermediateDirectories: true)
+        let editorOCRRotateRaw = editorOCRRotateDir.appendingPathComponent("rotated-raw.pdf")
+        var editorOCRRotateBox = CGRect(x: 0, y: 0, width: 500, height: 300)
+        if let ctx = CGContext(editorOCRRotateRaw as CFURL, mediaBox: &editorOCRRotateBox, nil) {
+            ctx.beginPDFPage(nil)
+            ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 250, height: 300))
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 250, y: 0, width: 250, height: 300))
+            ctx.endPDFPage()
+            ctx.closePDF()
+        }
+        let editorOCRRotateDraft = PDFDocument(url: editorOCRRotateRaw)
+        editorOCRRotateDraft?.page(at: 0)?.rotation = 90
+        let editorOCRRotateURL = editorOCRRotateDir.appendingPathComponent("rotated.pdf")
+        _ = editorOCRRotateDraft?.write(to: editorOCRRotateURL)
+        let editorOCRRotatePage = PDFDocument(url: editorOCRRotateURL)?.page(at: 0)
+        let editorOCRPreviewThumb = editorOCRRotatePage?.asterDisplayThumbnail()
+        let editorOCRPreviewOK = editorOCRPreviewThumb?.size == NSSize(width: 300, height: 500)
+            && auditColorName(editorOCRPreviewThumb, x: 0.25, y: 0.25) == "red"
+            && auditColorName(editorOCRPreviewThumb, x: 0.75, y: 0.75) == "blue"
+        var editorOCRPageImages: [NSImage] = []
+        var editorOCRPageImageFailed = false
+        switch OCRRunner.loadPageImages(url: editorOCRRotateURL, kind: .pdf, pageStart: 0, pageEnd: 0) {
+        case .success(let images):
+            editorOCRPageImages = images
+        case .failure:
+            editorOCRPageImageFailed = true
+        }
+        let editorOCRPageImage = editorOCRPageImages.first
+        let editorOCRPageImageOK = !editorOCRPageImageFailed
+            && editorOCRPageImages.count == 1
+            && editorOCRPageImage?.size == NSSize(width: 300, height: 500)
+            && auditColorName(editorOCRPageImage, x: 0.25, y: 0.25) == "red"
+            && auditColorName(editorOCRPageImage, x: 0.75, y: 0.75) == "blue"
+        let editorOCRUnrotatedThumb = PDFDocument(url: editorOCRRotateRaw)?.page(at: 0)?.asterDisplayThumbnail()
+        let editorOCRUnrotatedOK = editorOCRUnrotatedThumb?.size == NSSize(width: 500, height: 300)
+            && auditColorName(editorOCRUnrotatedThumb, x: 0.25, y: 0.5) == "red"
+            && auditColorName(editorOCRUnrotatedThumb, x: 0.75, y: 0.5) == "blue"
+        let editorOCRRotateOK = editorOCRPreviewOK && editorOCRPageImageOK && editorOCRUnrotatedOK
+        addRow(
+            "editor.ocrRotatedPage",
+            view: "filee",
+            action: "Render a 500x300 PDF page rotated 90 degrees through the OCR preview thumbnail and OCR page-image loader, and an unrotated page through the same paths",
+            expected: "The rotated preview and OCR page image are 300x500 with the red half on top and blue half on bottom; the unrotated page stays 500x300 with red on the left and blue on the right",
+            observed: "preview=\(editorOCRPreviewOK) pageImage=\(editorOCRPageImageOK) unrotated=\(editorOCRUnrotatedOK) size=\(editorOCRPageImage?.size.width ?? 0)x\(editorOCRPageImage?.size.height ?? 0)",
+            passed: editorOCRRotateOK,
+            proof: "conversion-audit"
+        )
+        try? FileManager.default.removeItem(at: editorOCRRotateDir)
+
         // Slice 10 native editors: process runner drains large child output without deadlocking.
         let editorProcessStart = Date()
         let editorProcessResult = await Task.detached {
