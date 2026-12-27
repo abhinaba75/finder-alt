@@ -248,9 +248,12 @@ enum ArchiveConverter {
             appendUInt32(UInt32(index + 1))
             appendString(file.path)
             appendUInt64(UInt64(file.data.count))
-            body.append(file.data)
+            appendUInt32(crc32(file.data))
         }
         appendUInt32(0)
+        for file in files {
+            body.append(file.data)
+        }
         appendUInt32(crc32(body))
         try body.write(to: output, options: .atomic)
     }
@@ -292,24 +295,19 @@ enum ArchiveConverter {
     }
 
     private static func run(_ executable: String, _ arguments: [String], currentDirectory: URL? = nil, isCancelled: () -> Bool) throws -> ToolResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        if let currentDirectory { process.currentDirectoryURL = currentDirectory }
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
+        let result: SubprocessRunner.Result
         do {
-            try process.run()
+            result = try SubprocessRunner.run(
+                executable: URL(fileURLWithPath: executable),
+                arguments: arguments,
+                currentDirectory: currentDirectory,
+                isCancelled: isCancelled
+            )
         } catch {
             throw EngineError(code: ConversionErrorCode.unavailable.rawValue, message: "\(URL(fileURLWithPath: executable).lastPathComponent) could not be started.")
         }
-        if isCancelled() { process.terminate() }
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return ToolResult(status: process.terminationStatus, stdout: outData, stderr: errData)
+        if result.cancelled { throw EngineError.cancelled }
+        return ToolResult(status: result.status, stdout: result.stdout, stderr: result.stderr)
     }
 
     private static func runToFile(_ executable: String, _ arguments: [String], destination: URL, isCancelled: () -> Bool) throws -> ToolResult {
@@ -318,20 +316,18 @@ enum ArchiveConverter {
             throw EngineError(code: ConversionErrorCode.unwritable.rawValue, message: "The extracted file could not be written.")
         }
         defer { try? handle.close() }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        let errPipe = Pipe()
-        process.standardOutput = handle
-        process.standardError = errPipe
+        let result: SubprocessRunner.Result
         do {
-            try process.run()
+            result = try SubprocessRunner.run(
+                executable: URL(fileURLWithPath: executable),
+                arguments: arguments,
+                stdoutFile: handle,
+                isCancelled: isCancelled
+            )
         } catch {
             throw EngineError(code: ConversionErrorCode.unavailable.rawValue, message: "\(URL(fileURLWithPath: executable).lastPathComponent) could not be started.")
         }
-        if isCancelled() { process.terminate() }
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return ToolResult(status: process.terminationStatus, stdout: Data(), stderr: errData)
+        if result.cancelled { throw EngineError.cancelled }
+        return ToolResult(status: result.status, stdout: Data(), stderr: result.stderr)
     }
 }

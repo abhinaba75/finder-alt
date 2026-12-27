@@ -339,35 +339,26 @@ enum ExternalEngineConverter {
     }
 
     private static func runProcess(executable: URL, arguments: [String], isCancelled: () -> Bool) throws -> ProcessResult {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-        process.environment = env
+        let result: SubprocessRunner.Result
         do {
-            try process.run()
+            result = try SubprocessRunner.run(
+                executable: executable,
+                arguments: arguments,
+                environment: env,
+                isCancelled: isCancelled
+            )
         } catch {
             throw EngineError(code: ConversionErrorCode.unavailable.rawValue, message: "The engine could not start. \(error.localizedDescription)")
         }
-        while process.isRunning {
-            if isCancelled() {
-                process.terminate()
-                process.waitUntilExit()
-                throw EngineError.cancelled
-            }
-            Thread.sleep(forTimeInterval: 0.03)
+        if result.cancelled {
+            throw EngineError.cancelled
         }
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
         return ProcessResult(
-            status: process.terminationStatus,
-            stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: String(data: errData, encoding: .utf8) ?? ""
+            status: result.status,
+            stdout: String(data: result.stdout, encoding: .utf8) ?? "",
+            stderr: String(data: result.stderr, encoding: .utf8) ?? ""
         )
     }
 

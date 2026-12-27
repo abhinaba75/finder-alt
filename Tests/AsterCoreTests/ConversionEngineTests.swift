@@ -420,6 +420,102 @@ final class ConversionEngineTests: XCTestCase {
         directory.appendingPathComponent("soffice")
     }
 
+    private func makeNoisyTarGz(at url: URL) throws {
+        var tar = Data()
+        func appendHeader(name: String, size: Int) {
+            var header = [UInt8](repeating: 0, count: 512)
+            func put(_ text: String, at offset: Int, length: Int) {
+                let bytes = Array(text.utf8.prefix(length))
+                for (index, byte) in bytes.enumerated() { header[offset + index] = byte }
+            }
+            put(name, at: 0, length: 100)
+            put("0000644", at: 100, length: 8)
+            put("0000000", at: 108, length: 8)
+            put("0000000", at: 116, length: 8)
+            put(String(format: "%011o", size), at: 124, length: 12)
+            put("00000000000", at: 136, length: 12)
+            for index in 148..<156 { header[index] = 0x20 }
+            header[156] = UInt8(ascii: "0")
+            put("ustar", at: 257, length: 6)
+            put("00", at: 263, length: 2)
+            let checksum = header.reduce(0) { $0 + Int($1) }
+            put(String(format: "%06o", checksum), at: 148, length: 8)
+            header[154] = 0
+            header[155] = 0x20
+            tar.append(contentsOf: header)
+        }
+        func appendFile(name: String, content: Data) {
+            appendHeader(name: name, size: content.count)
+            tar.append(content)
+            let remainder = content.count % 512
+            if remainder != 0 { tar.append(Data(count: 512 - remainder)) }
+        }
+        let content = Data("x".utf8)
+        appendFile(name: "a", content: content)
+        for index in 0..<3000 {
+            appendFile(name: "a/b\(index)", content: content)
+        }
+        tar.append(Data(count: 1024))
+        let tarURL = url.deletingLastPathComponent().appendingPathComponent("noisy.tar")
+        try tar.write(to: tarURL)
+        defer { try? FileManager.default.removeItem(at: tarURL) }
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        let gzip = Process()
+        gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
+        gzip.arguments = ["-c", tarURL.path]
+        gzip.standardOutput = handle
+        try gzip.run()
+        gzip.waitUntilExit()
+        XCTAssertEqual(gzip.terminationStatus, 0)
+    }
+
+    func testUnpackProcessDrainsLargeStderr() throws {
+        let base = try tempDirectory()
+        let archive = base.appendingPathComponent("noisy.tar.gz")
+        try makeNoisyTarGz(at: archive)
+        let data = try Data(contentsOf: archive)
+        let (defaults, _) = suiteDefaults()
+        let descriptor = customDescriptor(
+            id: "libreoffice",
+            archiveName: "noisy.tar.gz",
+            sha256: ConversionSHA256.hex(data: data),
+            sizeBytes: Int64(data.count),
+            kind: .tarGz,
+            expectedBinary: "soffice"
+        )
+        let manager = ConversionEngineManager(
+            defaults: defaults,
+            appSupportRoot: base.appendingPathComponent("engines"),
+            appBundleRoot: base.appendingPathComponent("none"),
+            searchDirectories: [],
+            environment: ["PATH": ""],
+            descriptors: [descriptor]
+        )
+        let finished = expectation(description: "unpack finishes")
+        let outcome = EngineInstallOutcome()
+        DispatchQueue.global().async {
+            do {
+                let url = try manager.installOffline(engineID: "libreoffice", from: archive)
+                outcome.set(.success(url))
+            } catch let error as ConversionEngineError {
+                outcome.set(.failure(error))
+            } catch {
+                outcome.set(.failure(.unpackFailed(error.localizedDescription)))
+            }
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 20)
+        guard case .failure(let error)? = outcome.get() else {
+            return XCTFail("Expected the noisy package to fail unpacking.")
+        }
+        guard case .unpackFailed(let message) = error else {
+            return XCTFail("Expected unpackFailed, got \(error)")
+        }
+        XCTAssertFalse(message.isEmpty)
+    }
+
     func testSHA256KnownVector() {
         XCTAssertEqual(ConversionSHA256.hex(data: Data("abc".utf8)), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         XCTAssertEqual(ConversionSHA256.hex(data: Data()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
@@ -521,4 +617,21 @@ private final class FakeDownloader: ConversionEngineDownloading {
 
 private final class CancelBucket {
     var cancelled = false
+}
+
+private final class EngineInstallOutcome: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Result<URL, ConversionEngineError>?
+
+    func set(_ result: Result<URL, ConversionEngineError>) {
+        lock.lock()
+        value = result
+        lock.unlock()
+    }
+
+    func get() -> Result<URL, ConversionEngineError>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
 }

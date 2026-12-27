@@ -1472,27 +1472,29 @@ public final class ConversionEngineManager: @unchecked Sendable {
     }
 
     private func runUnpackProcess(executable: String, arguments: [String], flag: InstallCancelFlag) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
+        let result: SubprocessRunner.Result
         do {
-            try process.run()
+            result = try SubprocessRunner.run(
+                executable: URL(fileURLWithPath: executable),
+                arguments: arguments,
+                timeout: 300,
+                isCancelled: { flag.isCancelled }
+            )
         } catch {
             throw ConversionEngineError.unpackFailed(error.localizedDescription)
         }
-        while process.isRunning {
-            if flag.isCancelled {
-                process.terminate()
-                process.waitUntilExit()
-                throw ConversionEngineError.cancelled("Install")
-            }
-            Thread.sleep(forTimeInterval: 0.02)
+        if result.cancelled {
+            throw ConversionEngineError.cancelled("Install")
         }
-        guard process.terminationStatus == 0 else {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        if result.timedOut {
+            throw ConversionEngineError.unpackFailed("The package took too long to unpack.")
+        }
+        guard result.status == 0 else {
+            var data = result.stderr
+            if !result.stdout.isEmpty {
+                if !data.isEmpty { data.append(0x0A) }
+                data.append(result.stdout)
+            }
             let text = String(data: data, encoding: .utf8) ?? ""
             throw ConversionEngineError.unpackFailed(text.isEmpty ? "Unpack command failed." : text)
         }
