@@ -172,7 +172,7 @@ struct PDFFinishingView: View {
         .onAppear {
             document = PDFDocument(url: url)
             if let page = document?.page(at: 0) {
-                previewImage = page.thumbnail(of: page.bounds(for: .mediaBox).size, for: .mediaBox)
+                previewImage = page.asterDisplayThumbnail()
             }
         }
     }
@@ -239,9 +239,9 @@ enum PDFFinishingRenderer {
         let result = PDFDocument()
         for index in 0..<source.pageCount {
             guard let page = source.page(at: index) else { return nil }
-            let bounds = page.bounds(for: .mediaBox)
-            guard bounds.width > 0, bounds.height > 0 else { continue }
-            let thumbnail = page.thumbnail(of: bounds.size, for: .mediaBox)
+            let pageSize = page.asterDisplaySize
+            guard pageSize.width > 0, pageSize.height > 0 else { continue }
+            let thumbnail = page.asterDisplayThumbnail()
             let image: NSImage
             if model.operation == .compress, let compressed = compressedImage(thumbnail, quality: model.compressionQuality) {
                 image = compressed

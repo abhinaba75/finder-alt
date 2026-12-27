@@ -182,7 +182,7 @@ struct PDFSignView: View {
 
     private var previewAspectRatio: CGFloat {
         if let page = document?.page(at: model.pageIndex) {
-            let size = page.bounds(for: .mediaBox).size
+            let size = page.asterDisplaySize
             if size.width > 0 && size.height > 0 { return size.width / size.height }
         }
         return 0.707
@@ -219,8 +219,7 @@ struct PDFSignView: View {
             previewImage = nil
             return
         }
-        let bounds = page.bounds(for: .mediaBox)
-        previewImage = page.thumbnail(of: bounds.size, for: .mediaBox)
+        previewImage = page.asterDisplayThumbnail()
     }
 
     private func save() {
@@ -333,20 +332,23 @@ final class SignatureCanvasView: NSView {
 /// Flattens a PDF page by rendering it to an image and drawing the signature
 /// on top before writing the new document.
 enum PDFSignRenderer {
+    // Fixed dark ink so signatures stay visible on white PDF pages in dark mode.
+    private static let inkColor = NSColor.black
+
     static func flattened(document: PDFDocument, model: PDFSignModel, signature: PDFSignatureDraft) -> PDFDocument? {
         let result = PDFDocument()
         let pageCount = document.pageCount
         guard pageCount > 0 else { return nil }
         for index in 0..<pageCount {
             guard let page = document.page(at: index) else { return nil }
-            let bounds = page.bounds(for: .mediaBox)
-            guard bounds.width > 0, bounds.height > 0 else { return nil }
-            let thumbnail = page.thumbnail(of: bounds.size, for: .mediaBox)
-            let image = NSImage(size: bounds.size)
+            let pageSize = page.asterDisplaySize
+            guard pageSize.width > 0, pageSize.height > 0 else { return nil }
+            let thumbnail = page.asterDisplayThumbnail()
+            let image = NSImage(size: pageSize)
             image.lockFocus()
-            thumbnail.draw(in: NSRect(origin: .zero, size: bounds.size))
+            thumbnail.draw(in: NSRect(origin: .zero, size: pageSize))
             if index == model.pageIndex, !signature.isEmpty {
-                drawSignature(signature, in: model.placement, pageSize: bounds.size)
+                drawSignature(signature, in: model.placement, pageSize: pageSize)
             }
             image.unlockFocus()
             guard let flattenedPage = PDFPage(image: image) else { return nil }
@@ -373,7 +375,7 @@ enum PDFSignRenderer {
             let fontSize = max(9, rect.height * 0.55)
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont(name: "Snell Roundhand", size: fontSize) ?? NSFont.systemFont(ofSize: fontSize, weight: .medium),
-                .foregroundColor: NSColor.labelColor,
+                .foregroundColor: inkColor,
                 .paragraphStyle: style
             ]
             let attributed = NSAttributedString(string: text, attributes: attributes)
@@ -386,7 +388,7 @@ enum PDFSignRenderer {
             )
             attributed.draw(in: drawRect)
         case .drawn:
-            NSColor.labelColor.setStroke()
+            inkColor.setStroke()
             for stroke in signature.strokes where stroke.count > 1 {
                 let path = NSBezierPath()
                 path.lineWidth = max(1.5, rect.height * 0.04)
