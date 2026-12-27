@@ -300,6 +300,28 @@ final class ColumnBrowserView: NSView, NSTableViewDataSource, NSTableViewDelegat
         return nil
     }
 
+    /// Window point at the center of an item row in any column.
+    func auditWindowPoint(forItemID id: FileItem.ID) -> NSPoint? {
+        for column in columns {
+            guard let row = column.items.firstIndex(where: { $0.id == id }) else { continue }
+            column.scrollRowToVisible(row)
+            let rect = column.rect(ofRow: row)
+            let point = NSPoint(x: rect.midX, y: rect.midY)
+            return column.convert(point, to: nil)
+        }
+        return nil
+    }
+
+    /// Identifier of an item with the given name in any column.
+    func auditItemID(named name: String) -> FileItem.ID? {
+        for column in columns {
+            if let item = column.items.first(where: { $0.name == name }) {
+                return item.id
+            }
+        }
+        return nil
+    }
+
     func finalColumnPasteboardURLs(forItemID id: FileItem.ID) -> [URL] {
         guard let column = columns.last,
               let row = column.items.firstIndex(where: { $0.id == id }) else { return [] }

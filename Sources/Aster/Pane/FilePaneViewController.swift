@@ -98,7 +98,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         browser.onContextMenu = { [weak self] item, event in
             guard let self else { return nil }
             self.activate()
-            if let item, !self.model.selectedIDs.contains(item.id) {
+            if let item, self.model.index(for: item.id) != nil, !self.model.selectedIDs.contains(item.id) {
                 self.model.selectedIDs = [item.id]
             }
             return self.contextMenu(for: item, event: event)
@@ -1524,8 +1524,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         }
     }
 
-    func openSelection() {
-        let selected = model.selectedItems
+    func openSelection(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
@@ -1550,8 +1550,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     // MARK: Clipboard and file actions
 
-    func copySelection() {
-        let selected = model.selectedItems
+    func copySelection(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
@@ -1560,8 +1560,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         context.clipboard.clearCut()
     }
 
-    func cutSelection() {
-        let selected = model.selectedItems
+    func cutSelection(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
@@ -1577,8 +1577,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         pasteboard.writeObjects(urls.map { $0 as NSURL })
     }
 
-    func copySelectedPaths() {
-        let selected = model.selectedItems
+    func copySelectedPaths(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
@@ -1683,8 +1683,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         }
     }
 
-    func duplicateSelection() {
-        let selected = model.selectedItems
+    func duplicateSelection(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
@@ -1716,8 +1716,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         }
     }
 
-    func moveSelectionToTrash() {
-        let selected = model.selectedItems
+    func moveSelectionToTrash(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
@@ -1771,8 +1771,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         }
     }
 
-    func deleteImmediately() {
-        let selected = model.selectedItems
+    func deleteImmediately(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
@@ -1813,8 +1813,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         }
     }
 
-    func compressSelection() {
-        let selected = model.selectedItems
+    func compressSelection(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
@@ -1886,17 +1886,18 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         var errorDescription: String? { message }
     }
 
-    func revealSelectionInFinder() {
-        let url = model.selectedItems.isEmpty ? model.currentURL : nil
+    func revealSelectionInFinder(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
+        let url = selected.isEmpty ? model.currentURL : nil
         if let url {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         } else {
-            NSWorkspace.shared.activateFileViewerSelecting(model.selectedItems.map(\.url))
+            NSWorkspace.shared.activateFileViewerSelecting(selected.map(\.url))
         }
     }
 
-    func getInfoSelection() {
-        let selected = model.selectedItems
+    func getInfoSelection(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
@@ -1907,8 +1908,8 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
-    func openWithApp(_ appURL: URL) {
-        let urls = model.selectedItems.map(\.url)
+    func openWithApp(_ appURL: URL, items: [FileItem]? = nil) {
+        let urls = (items ?? model.selectedItems).map(\.url)
         guard !urls.isEmpty else {
             NSSound.beep()
             return
@@ -1922,8 +1923,9 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         }
     }
 
-    func chooseApplicationForSelection() {
-        guard !model.selectedItems.isEmpty else {
+    func chooseApplicationForSelection(items: [FileItem]? = nil) {
+        let selected = items ?? model.selectedItems
+        guard !selected.isEmpty else {
             NSSound.beep()
             return
         }
@@ -1937,7 +1939,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .OK, let appURL = panel.url else { return }
-            self?.openWithApp(appURL)
+            self?.openWithApp(appURL, items: selected)
         }
         if let window = view.window {
             panel.beginSheetModal(for: window, completionHandler: completion)
@@ -2009,10 +2011,17 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     // MARK: Inline rename
 
-    func beginRenameSelection() {
+    func beginRenameSelection(items: [FileItem]? = nil) {
         guard !model.isShowingStaleContent else { return }
-        guard model.selectedItems.count == 1, let item = model.selectedItems.first else {
+        let selected = items ?? model.selectedItems
+        guard selected.count == 1, let item = selected.first else {
             NSSound.beep()
+            return
+        }
+        if model.index(for: item.id) == nil {
+            pendingRenameID = item.id
+            model.revealInFolder(item.parentURL, selecting: item.id)
+            focusFileViewAfterNavigation()
             return
         }
         guard let rawFrame = renameFrame(for: item) else {
@@ -2133,12 +2142,31 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     // MARK: Context menu
 
+    private struct ContextMenuTarget {
+        let items: [FileItem]
+        let payload: Any?
+    }
+
+    private func contextItems(from sender: Any?) -> [FileItem]? {
+        ((sender as? NSMenuItem)?.representedObject as? ContextMenuTarget)?.items
+    }
+
+    private func contextPayload(from sender: Any?) -> Any? {
+        ((sender as? NSMenuItem)?.representedObject as? ContextMenuTarget)?.payload
+    }
+
     func contextMenu(for item: FileItem?, event: NSEvent) -> NSMenu? {
         guard !model.isShowingStaleContent else { return nil }
         let menu = NSMenu(title: "Context")
         menu.autoenablesItems = false
         let selected = model.selectedItems
-        let count = selected.count
+        let targets: [FileItem]
+        if let item, !selected.contains(where: { $0.id == item.id }) {
+            targets = [item]
+        } else {
+            targets = selected
+        }
+        let count = targets.count
 
         func add(_ title: String, _ action: Selector, represented: Any? = nil, enabled: Bool = true, destructive: Bool = false) {
             let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -2149,8 +2177,12 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             menu.addItem(menuItem)
         }
 
+        func addItem(_ title: String, _ action: Selector, enabled: Bool = true, destructive: Bool = false) {
+            add(title, action, represented: ContextMenuTarget(items: targets, payload: nil), enabled: enabled, destructive: destructive)
+        }
+
         if item != nil {
-            add(count > 1 ? "Open \(count) Items" : "Open", #selector(openItemAction(_:)))
+            addItem(count > 1 ? "Open \(count) Items" : "Open", #selector(openItemAction(_:)))
 
             let apps = NSWorkspace.shared.urlsForApplications(toOpen: (item ?? selected.first)?.url ?? model.currentURL)
                 .sorted { $0.deletingPathExtension().lastPathComponent.localizedStandardCompare($1.deletingPathExtension().lastPathComponent) == .orderedAscending }
@@ -2160,40 +2192,41 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             for app in apps.prefix(10) {
                 let appItem = NSMenuItem(title: app.deletingPathExtension().lastPathComponent, action: #selector(openWithAppAction(_:)), keyEquivalent: "")
                 appItem.target = self
-                appItem.representedObject = app
+                appItem.representedObject = ContextMenuTarget(items: targets, payload: app)
                 submenu.addItem(appItem)
             }
             if !apps.isEmpty { submenu.addItem(.separator()) }
             let other = NSMenuItem(title: "Other…", action: #selector(chooseApplicationAction(_:)), keyEquivalent: "")
             other.target = self
+            other.representedObject = ContextMenuTarget(items: targets, payload: nil)
             submenu.addItem(other)
             openWith.submenu = submenu
             menu.addItem(openWith)
-            if let convertItem = convertMenuItem() {
+            if let convertItem = convertMenuItem(targets: targets) {
                 menu.addItem(convertItem)
             }
 
             menu.addItem(.separator())
-            add("Get Info", #selector(getInfoAction(_:)))
-            add("Rename", #selector(renameAction(_:)), enabled: count == 1)
-            add("Duplicate", #selector(duplicateAction(_:)))
-            add(count > 1 ? "Compress \(count) Items" : "Compress “\(item?.name ?? "")”", #selector(compressAction(_:)))
-            add("Quick Look", #selector(quickLookAction(_:)))
+            addItem("Get Info", #selector(getInfoAction(_:)))
+            addItem("Rename", #selector(renameAction(_:)), enabled: count == 1)
+            addItem("Duplicate", #selector(duplicateAction(_:)))
+            addItem(count > 1 ? "Compress \(count) Items" : "Compress “\(item?.name ?? "")”", #selector(compressAction(_:)))
+            addItem("Quick Look", #selector(quickLookAction(_:)))
             menu.addItem(.separator())
-            add(count > 1 ? "Copy \(count) Selected Items" : "Copy", #selector(copySelectionAction(_:)))
-            add("Cut", #selector(cutSelectionAction(_:)))
+            addItem(count > 1 ? "Copy \(count) Selected Items" : "Copy", #selector(copySelectionAction(_:)))
+            addItem("Cut", #selector(cutSelectionAction(_:)))
             let hasFilesOnPasteboard = canPasteFromPasteboard() && !model.isVirtual
             add("Paste Items", #selector(pasteAction(_:)), enabled: hasFilesOnPasteboard)
             add("Move Items Here", #selector(pasteMoveAction(_:)), enabled: hasFilesOnPasteboard)
-            add(count > 1 ? "Copy \(count) Paths" : "Copy Path", #selector(copyPathAction(_:)))
+            addItem(count > 1 ? "Copy \(count) Paths" : "Copy Path", #selector(copyPathAction(_:)))
             menu.addItem(.separator())
-            add("Move to Trash", #selector(trashAction(_:)))
-            add("Delete Immediately…", #selector(deleteImmediatelyAction(_:)), destructive: true)
+            addItem("Move to Trash", #selector(trashAction(_:)))
+            addItem("Delete Immediately…", #selector(deleteImmediatelyAction(_:)), destructive: true)
             menu.addItem(.separator())
-            add("Reveal in Finder", #selector(revealAction(_:)))
+            addItem("Reveal in Finder", #selector(revealAction(_:)))
         } else {
             add("New Folder", #selector(newFolderAction(_:)), enabled: !model.isVirtual)
-            if let convertItem = convertMenuItem() {
+            if let convertItem = convertMenuItem(targets: targets) {
                 menu.addItem(convertItem)
             }
             let hasFilesOnPasteboard = canPasteFromPasteboard() && !model.isVirtual
@@ -2235,7 +2268,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     /// own file list.
     private var convertMenuSources: [URL] = []
 
-    private func buildConvertSubmenu(plan: ConversionMenuPlan, title: String) -> NSMenu {
+    private func buildConvertSubmenu(plan: ConversionMenuPlan, title: String, targets: [FileItem]) -> NSMenu {
         let submenu = NSMenu(title: title)
         submenu.autoenablesItems = false
         let language = context.conversion.conversionLanguage
@@ -2254,7 +2287,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
             for target in plan.targets where target.presetID == nil {
                 let targetItem = NSMenuItem(title: target.title, action: #selector(convertToAction(_:)), keyEquivalent: "")
                 targetItem.target = self
-                targetItem.representedObject = target.formatID
+                targetItem.representedObject = ContextMenuTarget(items: targets, payload: target.formatID)
                 submenu.addItem(targetItem)
             }
             let presets = plan.targets.filter { $0.presetID != nil }
@@ -2265,7 +2298,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
                 for target in presets {
                     let presetItem = NSMenuItem(title: target.title, action: #selector(applyPresetAction(_:)), keyEquivalent: "")
                     presetItem.target = self
-                    presetItem.representedObject = target.presetID
+                    presetItem.representedObject = ContextMenuTarget(items: targets, payload: target.presetID)
                     submenu.addItem(presetItem)
                 }
             }
@@ -2275,19 +2308,19 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     /// Builds the Convert to submenu from the catalogue and the Filee
     /// switches. Returns nil when the entry point is turned off.
-    private func convertMenuItem() -> NSMenuItem? {
-        let sources = model.selectedItems.map(\.url)
+    private func convertMenuItem(targets: [FileItem]) -> NSMenuItem? {
+        let sources = targets.map(\.url)
         guard let plan = context.conversion.menuPlan(for: sources) else { return nil }
         convertMenuSources = plan.sources
         let title = ConversionLocalizer.text(.convertToEllipsis, language: context.conversion.conversionLanguage)
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.submenu = buildConvertSubmenu(plan: plan, title: title)
+        item.submenu = buildConvertSubmenu(plan: plan, title: title, targets: targets)
         item.isEnabled = !plan.targets.isEmpty
         return item
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        let count = model.selectedItems.count
+        let count = contextItems(from: menuItem)?.count ?? model.selectedItems.count
         switch menuItem.action {
         case #selector(copySelectionAction(_:)),
              #selector(cutSelectionAction(_:)),
@@ -2315,35 +2348,37 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
         }
     }
 
-    @objc private func openItemAction(_ sender: Any?) { openSelection() }
+    @objc private func openItemAction(_ sender: Any?) { openSelection(items: contextItems(from: sender)) }
     @objc private func openWithAppAction(_ sender: NSMenuItem) {
-        guard let appURL = sender.representedObject as? URL else { return }
-        openWithApp(appURL)
+        guard let appURL = contextPayload(from: sender) as? URL else { return }
+        openWithApp(appURL, items: contextItems(from: sender))
     }
-    @objc private func chooseApplicationAction(_ sender: Any?) { chooseApplicationForSelection() }
-    @objc private func getInfoAction(_ sender: Any?) { getInfoSelection() }
-    @objc private func renameAction(_ sender: Any?) { beginRenameSelection() }
-    @objc private func duplicateAction(_ sender: Any?) { duplicateSelection() }
-    @objc private func compressAction(_ sender: Any?) { compressSelection() }
-    @objc private func quickLookAction(_ sender: Any?) { toggleQuickLook() }
-    @objc private func copySelectionAction(_ sender: Any?) { copySelection() }
-    @objc private func cutSelectionAction(_ sender: Any?) { cutSelection() }
+    @objc private func chooseApplicationAction(_ sender: Any?) { chooseApplicationForSelection(items: contextItems(from: sender)) }
+    @objc private func getInfoAction(_ sender: Any?) { getInfoSelection(items: contextItems(from: sender)) }
+    @objc private func renameAction(_ sender: Any?) { beginRenameSelection(items: contextItems(from: sender)) }
+    @objc private func duplicateAction(_ sender: Any?) { duplicateSelection(items: contextItems(from: sender)) }
+    @objc private func compressAction(_ sender: Any?) { compressSelection(items: contextItems(from: sender)) }
+    @objc private func quickLookAction(_ sender: Any?) { toggleQuickLook(items: contextItems(from: sender)) }
+    @objc private func copySelectionAction(_ sender: Any?) { copySelection(items: contextItems(from: sender)) }
+    @objc private func cutSelectionAction(_ sender: Any?) { cutSelection(items: contextItems(from: sender)) }
     @objc private func pasteAction(_ sender: Any?) { _ = pasteFromPasteboard(move: false) }
     @objc private func pasteMoveAction(_ sender: Any?) { _ = pasteFromPasteboard(move: true) }
-    @objc private func copyPathAction(_ sender: Any?) { copySelectedPaths() }
-    @objc private func trashAction(_ sender: Any?) { moveSelectionToTrash() }
-    @objc private func deleteImmediatelyAction(_ sender: Any?) { deleteImmediately() }
-    @objc private func revealAction(_ sender: Any?) { revealSelectionInFinder() }
+    @objc private func copyPathAction(_ sender: Any?) { copySelectedPaths(items: contextItems(from: sender)) }
+    @objc private func trashAction(_ sender: Any?) { moveSelectionToTrash(items: contextItems(from: sender)) }
+    @objc private func deleteImmediatelyAction(_ sender: Any?) { deleteImmediately(items: contextItems(from: sender)) }
+    @objc private func revealAction(_ sender: Any?) { revealSelectionInFinder(items: contextItems(from: sender)) }
     @objc private func convertToAction(_ sender: NSMenuItem) {
-        guard let formatID = sender.representedObject as? String else { return }
-        let sources = convertMenuSources.isEmpty ? model.selectedItems.map(\.url) : convertMenuSources
+        guard let formatID = contextPayload(from: sender) as? String else { return }
+        let targetURLs = contextItems(from: sender)?.map(\.url) ?? []
+        let sources = targetURLs.isEmpty ? convertMenuSources : targetURLs
         convertMenuSources = []
         context.conversion.enqueue(sources: sources, targetFormatID: formatID)
     }
 
     @objc private func applyPresetAction(_ sender: NSMenuItem) {
-        guard let presetID = sender.representedObject as? String else { return }
-        let sources = convertMenuSources.isEmpty ? model.selectedItems.map(\.url) : convertMenuSources
+        guard let presetID = contextPayload(from: sender) as? String else { return }
+        let targetURLs = contextItems(from: sender)?.map(\.url) ?? []
+        let sources = targetURLs.isEmpty ? convertMenuSources : targetURLs
         convertMenuSources = []
         context.conversion.applyPreset(id: presetID, sources: sources)
     }
@@ -2787,24 +2822,28 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
 
     // MARK: Quick Look
 
+    private var quickLookItems: [FileItem]?
+
     private var quickLookSelectedItems: [FileItem] {
-        model.selectedItems
+        quickLookItems ?? model.selectedItems
     }
 
-    func toggleQuickLook() {
+    func toggleQuickLook(items: [FileItem]? = nil) {
         guard !model.isShowingStaleContent else { return }
         guard let panel = QLPreviewPanel.shared() else { return }
         if panel.isVisible {
             if let source = panel.dataSource as? FilePaneViewController, source === self {
+                quickLookItems = nil
                 panel.orderOut(nil)
                 return
             }
         }
-        let selected = model.selectedItems
+        let selected = items ?? model.selectedItems
         guard !selected.isEmpty else {
             NSSound.beep()
             return
         }
+        quickLookItems = items
         activate()
         panel.dataSource = self
         panel.delegate = self
@@ -2816,7 +2855,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private func refreshQuickLookIfOwned() {
         guard let panel = QLPreviewPanel.shared(), panel.isVisible,
               let source = panel.dataSource as? FilePaneViewController, source === self else { return }
-        if model.selectedItems.isEmpty {
+        if quickLookItems == nil, model.selectedItems.isEmpty {
             panel.orderOut(nil)
             return
         }
@@ -2827,6 +2866,7 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     private func stopQuickLookIfOwned() {
         guard let panel = QLPreviewPanel.shared(),
               let source = panel.dataSource as? FilePaneViewController, source === self else { return }
+        quickLookItems = nil
         panel.orderOut(nil)
         panel.dataSource = nil
         panel.delegate = nil
@@ -2861,7 +2901,7 @@ extension FilePaneViewController {
     func auditColumnContextMenu(forItemID id: FileItem.ID) -> NSMenu? {
         guard model.viewMode == .columns else { return nil }
         view.layoutSubtreeIfNeeded()
-        guard let point = columnBrowser.windowPoint(forItemID: id),
+        guard let point = columnBrowser.auditWindowPoint(forItemID: id),
               let event = NSEvent.mouseEvent(
                   with: .rightMouseDown,
                   location: point,
@@ -2874,6 +2914,10 @@ extension FilePaneViewController {
                   pressure: 0
               ) else { return nil }
         return columnBrowser.auditMenu(for: event)
+    }
+
+    func auditColumnItemID(named name: String) -> FileItem.ID? {
+        columnBrowser.auditItemID(named: name)
     }
 
     func auditWindowPoint(forItemID id: FileItem.ID) -> NSPoint? {
@@ -3862,7 +3906,7 @@ extension FilePaneViewController {
         }
         convertMenuSources = plan.sources
         let title = ConversionLocalizer.text(.convertToEllipsis, language: context.conversion.conversionLanguage)
-        let menu = buildConvertSubmenu(plan: plan, title: title)
+        let menu = buildConvertSubmenu(plan: plan, title: title, targets: [])
         guard !menu.items.isEmpty else { return }
         let origin: NSPoint
         if let screenPoint, let window = view.window {
@@ -3879,7 +3923,7 @@ extension FilePaneViewController {
         guard context.conversion.isSwitchOn("enabled"),
               let plan = context.conversion.actionPlan(for: sources),
               plan.isEnabled else { return nil }
-        return buildConvertSubmenu(plan: plan, title: "Convert to…").items.map(\.title)
+        return buildConvertSubmenu(plan: plan, title: "Convert to…", targets: []).items.map(\.title)
     }
 
     /// Audit helper: layout direction of the Convert to menu for a selection.
@@ -3887,7 +3931,7 @@ extension FilePaneViewController {
         guard context.conversion.isSwitchOn("enabled"),
               let plan = context.conversion.actionPlan(for: sources) else { return nil }
         let title = ConversionLocalizer.text(.convertToEllipsis, language: context.conversion.conversionLanguage)
-        let menu = buildConvertSubmenu(plan: plan, title: title)
+        let menu = buildConvertSubmenu(plan: plan, title: title, targets: [])
         return menu.userInterfaceLayoutDirection == .rightToLeft ? "rtl" : "ltr"
     }
 
@@ -3897,7 +3941,7 @@ extension FilePaneViewController {
               let plan = context.conversion.actionPlan(for: sources) else { return nil }
         let language = context.conversion.conversionLanguage
         return ConversionLocalizer.text(.convertToEllipsis, language: language)
-            + "|" + buildConvertSubmenu(plan: plan, title: ConversionLocalizer.text(.convertToEllipsis, language: language)).title
+            + "|" + buildConvertSubmenu(plan: plan, title: ConversionLocalizer.text(.convertToEllipsis, language: language), targets: []).title
     }
 
     /// Opens the donut for the current selection from the keyboard command.

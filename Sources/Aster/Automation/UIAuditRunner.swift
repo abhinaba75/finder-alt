@@ -4430,6 +4430,54 @@ final class UIAuditRunner {
             passed: columnMenuOK && columnEmptyOK,
             proof: "ColumnTableView.menu(for:) resolves the row at the event point before building the menu"
         )
+
+        // Ancestor column: right-clicking a row targets it without replacing the current selection.
+        let columnParent = columnFolder.appendingPathComponent("parent-folder", isDirectory: true)
+        let columnChild = columnParent.appendingPathComponent("child-folder", isDirectory: true)
+        try? self.fileManager.createDirectory(at: columnChild, withIntermediateDirectories: true)
+        let ancestorA = columnParent.appendingPathComponent("parent-a.txt")
+        let ancestorB = columnParent.appendingPathComponent("parent-b.txt")
+        let inner = columnChild.appendingPathComponent("inner.txt")
+        try? writeFile(ancestorA, text: "a")
+        try? writeFile(ancestorB, text: "b")
+        try? writeFile(inner, text: "inner")
+        _ = await navigate(right, to: columnChild)
+        await settle(0.3)
+        _ = await waitFor(3) { right.auditColumnItemID(named: "parent-b.txt") != nil }
+        let innerID = right.model.items.first(where: { $0.name == "inner.txt" })?.id
+        let ancestorBID = right.auditColumnItemID(named: "parent-b.txt")
+        var ancestorMenuOK = false
+        var ancestorActionOK = false
+        var ancestorSelectionOK = false
+        var ancestorObserved = "items=\(right.model.items.map(\.name))"
+        if let innerID, let ancestorBID {
+            right.auditSetSelection([innerID])
+            await settle(0.15)
+            let menu = right.auditColumnContextMenu(forItemID: ancestorBID)
+            let titles = menu?.items.map(\.title) ?? []
+            let selected = right.model.selectedItems.map(\.name)
+            ancestorSelectionOK = selected == ["inner.txt"]
+            let renameItem = menu?.items.first(where: { $0.title == "Rename" })
+            ancestorMenuOK = titles.contains("Compress “parent-b.txt”") && renameItem?.isEnabled == true
+            NSPasteboard.general.clearContents()
+            if let copyPathItem = menu?.items.first(where: { $0.title == "Copy Path" }),
+               let action = copyPathItem.action {
+                _ = NSApp.sendAction(action, to: copyPathItem.target, from: copyPathItem)
+            }
+            let copiedPath = NSPasteboard.general.string(forType: .string) ?? ""
+            ancestorActionOK = copiedPath == ancestorB.path
+            NSPasteboard.general.clearContents()
+            ancestorObserved = "selected=\(selected), menu=\(titles.prefix(6)), renameEnabled=\(renameItem?.isEnabled ?? false), copied=\(copiedPath)"
+        }
+        addRow(
+            "interaction-column-ancestor-context-menu",
+            view: "columns",
+            action: "open a child folder, select its file, right-click a file in the ancestor column and choose Copy Path",
+            expected: "the menu targets the ancestor row, Rename is enabled, Copy Path copies the ancestor path, and the current selection stays",
+            observed: ancestorObserved,
+            passed: ancestorMenuOK && ancestorActionOK && ancestorSelectionOK,
+            proof: "Context menu items carry their target items so ancestor rows resolve without replacing the pane selection"
+        )
         right.model.viewMode = .list
         _ = await navigate(right, to: self.targetDir)
         await settle(0.2)
