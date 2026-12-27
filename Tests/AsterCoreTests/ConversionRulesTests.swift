@@ -453,4 +453,127 @@ final class ConversionRulesTests: XCTestCase {
         XCTAssertEqual(queue.jobs.first?.state, .failed)
         XCTAssertEqual(trashed, 0)
     }
+
+    // MARK: Case-insensitive path identity and directory outputs
+
+    func testCaseInsensitiveSourceProtectionNumbersOutput() throws {
+        let root = try TemporaryDirectory()
+        try XCTSkipUnless(ConversionPathIdentity.isCaseInsensitiveVolume(for: root.url), "Requires a case-insensitive volume")
+        let source = try root.file("Report.PDF", data: Data("original".utf8))
+
+        let overwrite = ConversionOutputPlanner.plan(
+            sources: [source], targetFormatID: "pdfa",
+            rule: ConversionOutputRule(namePattern: "{name}.{ext}", collisionPolicy: .overwrite)
+        )
+        XCTAssertNil(overwrite[0].conflict, "source protection must number the output instead of conflicting with the source")
+        XCTAssertEqual(overwrite[0].outputURL?.lastPathComponent, "Report (2).pdf")
+        XCTAssertNotEqual(ConversionPathIdentity.key(for: try XCTUnwrap(overwrite[0].outputURL)), ConversionPathIdentity.key(for: source))
+
+        let ask = ConversionOutputPlanner.plan(
+            sources: [source], targetFormatID: "pdfa",
+            rule: ConversionOutputRule(namePattern: "{name}.{ext}", collisionPolicy: .ask)
+        )
+        XCTAssertNil(ask[0].conflict, "source protection must number the output instead of asking about the source")
+        XCTAssertEqual(ask[0].outputURL?.lastPathComponent, "Report (2).pdf")
+
+        let sameName = source.deletingLastPathComponent().appendingPathComponent("Report.pdf")
+        let forced = ConversionPlannedJob(sources: [source], outputURL: sameName, conflict: .overwrite, conflictURL: sameName)
+        let resolved = ConversionOutputPlanner.resolve(forced, decision: .overwrite)
+        XCTAssertEqual(resolved.outputURL?.lastPathComponent, "Report (2).pdf")
+        XCTAssertNotEqual(ConversionPathIdentity.key(for: try XCTUnwrap(resolved.outputURL)), ConversionPathIdentity.key(for: source))
+
+        let output = try XCTUnwrap(overwrite[0].outputURL)
+        try Data("converted".utf8).write(to: output)
+        XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), "original")
+        XCTAssertEqual(try String(contentsOf: output, encoding: .utf8), "converted")
+    }
+
+    func testCaseInsensitiveJoinSourceProtectionAndManualOrder() throws {
+        let root = try TemporaryDirectory()
+        try XCTSkipUnless(ConversionPathIdentity.isCaseInsensitiveVolume(for: root.url), "Requires a case-insensitive volume")
+        let a = try root.file("A.TXT", data: Data("a".utf8))
+        let b = try root.file("B.TXT", data: Data("b".utf8))
+
+        let plan = ConversionOutputPlanner.plan(
+            sources: [a, b], targetFormatID: "text",
+            rule: ConversionOutputRule(namePattern: "{name}.{ext}", collisionPolicy: .overwrite)
+        )
+        XCTAssertEqual(plan.count, 1)
+        XCTAssertTrue(plan[0].isJoin)
+        XCTAssertNil(plan[0].conflict, "join output must not conflict with its own source")
+        XCTAssertEqual(plan[0].outputURL?.lastPathComponent, "A (2).txt")
+        XCTAssertNotEqual(ConversionPathIdentity.key(for: try XCTUnwrap(plan[0].outputURL)), ConversionPathIdentity.key(for: a))
+
+        let manual = ConversionOutputPlanner.plan(
+            sources: [a, b], targetFormatID: "text",
+            rule: ConversionOutputRule(namePattern: "{name}.{ext}", collisionPolicy: .overwrite, mergeOrder: .manual),
+            manualOrder: [root.url.appendingPathComponent("b.txt"), root.url.appendingPathComponent("a.txt")]
+        )
+        XCTAssertEqual(manual[0].sources.map(\.lastPathComponent), ["B.TXT", "A.TXT"])
+        XCTAssertEqual(manual[0].outputURL?.lastPathComponent, "B (2).txt")
+    }
+
+    func testCaseInsensitiveBatchCollisionNumbersOutput() throws {
+        let root = try TemporaryDirectory()
+        try XCTSkipUnless(ConversionPathIdentity.isCaseInsensitiveVolume(for: root.url), "Requires a case-insensitive volume")
+        let first = try root.file("one/Photo.png")
+        let second = try root.file("two/photo.png")
+        let out = try root.directory("out")
+
+        let plan = ConversionOutputPlanner.plan(
+            sources: [first, second], targetFormatID: "jpeg",
+            rule: ConversionOutputRule(locationKind: .chosenFolder, chosenFolderPath: out.path, collisionPolicy: .addNumber),
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(plan.map { $0.outputURL?.lastPathComponent }, ["Photo.jpg", "photo (2).jpg"])
+        let keys = plan.compactMap { $0.outputURL.map { ConversionPathIdentity.key(for: $0) } }
+        XCTAssertEqual(Set(keys).count, 2)
+
+        let sourceInOut = try root.file("out/photo.png")
+        let naming = ConversionOutputNaming.outputURL(
+            for: sourceInOut,
+            targetExtension: "jpg",
+            reserved: [out.appendingPathComponent("Photo.jpg").path],
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(naming.lastPathComponent, "photo (2).jpg")
+    }
+
+    func testDirectoryOutputIsNeverOverwritten() throws {
+        let root = try TemporaryDirectory()
+        let source = try root.file("notes.txt", data: Data("hello\n".utf8))
+        let folder = try root.directory("notes.md")
+        let precious = try root.file("notes.md/precious.txt", data: Data("keep".utf8))
+
+        for policy in [ConversionCollisionPolicy.overwrite, .ask, .addNumber] {
+            let plan = ConversionOutputPlanner.plan(
+                sources: [source], targetFormatID: "markdown",
+                rule: ConversionOutputRule(namePattern: "{name}.{ext}", collisionPolicy: policy)
+            )
+            XCTAssertNil(plan[0].conflict, "\(policy)")
+            XCTAssertEqual(plan[0].outputURL?.lastPathComponent, "notes (2).md", "\(policy)")
+        }
+
+        let skip = ConversionOutputPlanner.plan(
+            sources: [source], targetFormatID: "markdown",
+            rule: ConversionOutputRule(namePattern: "{name}.{ext}", collisionPolicy: .skip)
+        )
+        XCTAssertNil(skip[0].outputURL)
+        XCTAssertNotNil(skip[0].skippedReason)
+
+        let forced = ConversionPlannedJob(sources: [source], outputURL: folder, conflict: .overwrite, conflictURL: folder)
+        let resolved = ConversionOutputPlanner.resolve(forced, decision: .overwrite)
+        XCTAssertEqual(resolved.outputURL?.lastPathComponent, "notes (2).md")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: precious.path))
+
+        let transport = RulesFakeTransport()
+        let queue = ConversionQueue(transport: transport)
+        let job = queue.enqueue(
+            sources: [source],
+            target: FileFormatCatalogue.format(forID: "markdown")!,
+            options: ConversionEnqueueOptions(overwrite: true)
+        )
+        XCTAssertEqual(job?.outputURL.lastPathComponent, "notes (2).md")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: precious.path))
+    }
 }

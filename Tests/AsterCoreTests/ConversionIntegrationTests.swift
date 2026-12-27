@@ -99,4 +99,84 @@ final class ConversionIntegrationTests: XCTestCase {
         XCTAssertTrue(htmlText.contains("<title>notes</title>"))
         XCTAssertTrue(htmlText.contains("Hello Aster"))
     }
+
+    func testHelperRefusesDirectoryOutputAndCaseInsensitiveSourceOverwrite() throws {
+        guard let helper = helperURL() else {
+            throw XCTSkip("AsterConvert helper binary is not built.")
+        }
+        let directory = try TemporaryDirectory()
+        let text = try directory.file("a.txt", data: Data("hello\n".utf8))
+        let folder = try directory.directory("a.md")
+        let precious = try directory.file("a.md/precious.txt", data: Data("keep".utf8))
+
+        let client = ConversionClient(helperURL: helper)
+        defer { client.stop() }
+        let queue = ConversionQueue(transport: client, maxConcurrentJobs: 1)
+        let markdown = try XCTUnwrap(FileFormatCatalogue.format(forID: "markdown"))
+
+        let dirJob = queue.enqueue(
+            sources: [text],
+            target: markdown,
+            options: ConversionEnqueueOptions(outputURL: folder, overwrite: true)
+        )!
+        XCTAssertTrue(waitUntil { queue.jobs.first { $0.id == dirJob.id }?.state.isActive == false }, "helper did not finish the directory job")
+        let finishedDir = try XCTUnwrap(queue.jobs.first { $0.id == dirJob.id })
+        XCTAssertEqual(finishedDir.state, .failed)
+        XCTAssertEqual(finishedDir.errorCode, "write")
+        XCTAssertTrue(finishedDir.error?.contains("folder") ?? false)
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory))
+        XCTAssertTrue(isDirectory.boolValue)
+        XCTAssertEqual(try String(contentsOf: precious, encoding: .utf8), "keep")
+
+        let planned = ConversionOutputPlanner.plan(
+            sources: [text],
+            targetFormatID: "markdown",
+            rule: ConversionOutputRule(namePattern: "{name}.{ext}", collisionPolicy: .overwrite)
+        )
+        let plannedOutput = try XCTUnwrap(planned.first?.outputURL)
+        XCTAssertEqual(plannedOutput.lastPathComponent, "a (2).md")
+        let numberedJob = queue.enqueue(
+            sources: [text],
+            target: markdown,
+            options: ConversionEnqueueOptions(outputURL: plannedOutput, overwrite: true)
+        )!
+        XCTAssertTrue(waitUntil { queue.jobs.first { $0.id == numberedJob.id }?.state.isActive == false }, "helper did not finish the numbered job")
+        let finishedNumbered = try XCTUnwrap(queue.jobs.first { $0.id == numberedJob.id })
+        XCTAssertEqual(finishedNumbered.state, .succeeded, finishedNumbered.error ?? "")
+        XCTAssertEqual(try String(contentsOf: plannedOutput, encoding: .utf8), "hello\n")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: precious.path))
+
+        try XCTSkipUnless(ConversionPathIdentity.isCaseInsensitiveVolume(for: directory.url), "Requires a case-insensitive volume")
+        let source = try directory.file("Report.TXT", data: Data("original".utf8))
+        let samePath = directory.url.appendingPathComponent("report.txt")
+        let guardJob = queue.enqueue(
+            sources: [source],
+            target: markdown,
+            options: ConversionEnqueueOptions(outputURL: samePath, overwrite: true)
+        )!
+        XCTAssertTrue(waitUntil { queue.jobs.first { $0.id == guardJob.id }?.state.isActive == false }, "helper did not finish the source guard job")
+        let finishedGuard = try XCTUnwrap(queue.jobs.first { $0.id == guardJob.id })
+        XCTAssertEqual(finishedGuard.state, .failed)
+        XCTAssertEqual(finishedGuard.errorCode, "invalid")
+        XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), "original")
+
+        let a = try directory.file("A.TXT", data: Data("a".utf8))
+        let b = try directory.file("B.TXT", data: Data("b".utf8))
+        let textTarget = try XCTUnwrap(FileFormatCatalogue.format(forID: "text"))
+        let mergeJob = queue.enqueue(
+            sources: [a, b],
+            target: textTarget,
+            options: ConversionEnqueueOptions(
+                outputURL: directory.url.appendingPathComponent("a.txt"),
+                overwrite: true,
+                mergeSources: [a, b]
+            )
+        )!
+        XCTAssertTrue(waitUntil { queue.jobs.first { $0.id == mergeJob.id }?.state.isActive == false }, "helper did not finish the merge guard job")
+        let finishedMerge = try XCTUnwrap(queue.jobs.first { $0.id == mergeJob.id })
+        XCTAssertEqual(finishedMerge.state, .failed)
+        XCTAssertEqual(finishedMerge.errorCode, "invalid")
+        XCTAssertEqual(try String(contentsOf: a, encoding: .utf8), "a")
+    }
 }

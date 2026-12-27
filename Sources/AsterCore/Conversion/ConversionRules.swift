@@ -485,22 +485,28 @@ public enum ConversionOutputPlanner {
         modificationDate: @escaping (URL) -> Date? = { url in
             (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
         },
-        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        fileIsDirectory: (String) -> Bool = { path in
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
     ) -> [ConversionPlannedJob] {
         guard let ext = ConversionSupport.outputExtension(forFormatID: targetFormatID) else { return [] }
         let join = ConversionBatchJoin.canJoin(sources: sources, targetFormatID: targetFormatID)
-        var used = Set(reserved.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        var used = Set(reserved.map { ConversionPathIdentity.key(for: URL(fileURLWithPath: $0)) })
 
         func isTaken(_ url: URL) -> Bool {
             let path = url.standardizedFileURL.path
-            return used.contains(path) || fileExists(path)
+            return used.contains(ConversionPathIdentity.key(for: url)) || fileExists(path) || fileIsDirectory(path)
         }
 
-        func addNumberCandidate(for candidate: URL) -> URL {
+        func addNumberCandidate(for candidate: URL, avoiding sourceKeys: Set<String>) -> URL {
             var number = 2
             var next = candidate.deletingLastPathComponent()
                 .appendingPathComponent(ConversionNaming.numberedFileName(candidate.lastPathComponent, number: number))
-            while isTaken(next) || next.standardizedFileURL.path == candidate.standardizedFileURL.path {
+            while isTaken(next)
+                || sourceKeys.contains(ConversionPathIdentity.key(for: next))
+                || ConversionPathIdentity.key(for: next) == ConversionPathIdentity.key(for: candidate) {
                 number += 1
                 next = candidate.deletingLastPathComponent()
                     .appendingPathComponent(ConversionNaming.numberedFileName(candidate.lastPathComponent, number: number))
@@ -521,27 +527,43 @@ public enum ConversionOutputPlanner {
                 presetName: presetName
             )
             var candidate = directory.appendingPathComponent(fileName)
-            let sourcePaths = Set(ordered.map { $0.standardizedFileURL.path })
+            let sourceKeys = Set(ordered.map { ConversionPathIdentity.key(for: $0) })
 
             // The source file is never overwritten, whatever the policy.
-            if sourcePaths.contains(candidate.standardizedFileURL.path) {
-                candidate = addNumberCandidate(for: candidate)
-                used.insert(candidate.standardizedFileURL.path)
+            if sourceKeys.contains(ConversionPathIdentity.key(for: candidate)) {
+                candidate = addNumberCandidate(for: candidate, avoiding: sourceKeys)
+                used.insert(ConversionPathIdentity.key(for: candidate))
                 return ConversionPlannedJob(sources: ordered, outputURL: candidate, isJoin: join)
             }
 
             if !isTaken(candidate) {
-                used.insert(candidate.standardizedFileURL.path)
+                used.insert(ConversionPathIdentity.key(for: candidate))
                 return ConversionPlannedJob(sources: ordered, outputURL: candidate, isJoin: join)
+            }
+
+            // An existing folder is never replaced, whatever the policy.
+            if fileIsDirectory(candidate.standardizedFileURL.path) {
+                if rule.collisionPolicy == .skip {
+                    return ConversionPlannedJob(
+                        sources: ordered,
+                        outputURL: nil,
+                        conflictURL: candidate,
+                        skippedReason: "“\(candidate.lastPathComponent)” already exists.",
+                        isJoin: join
+                    )
+                }
+                let next = addNumberCandidate(for: candidate, avoiding: sourceKeys)
+                used.insert(ConversionPathIdentity.key(for: next))
+                return ConversionPlannedJob(sources: ordered, outputURL: next, isJoin: join)
             }
 
             switch rule.collisionPolicy {
             case .addNumber:
-                let next = addNumberCandidate(for: candidate)
-                used.insert(next.standardizedFileURL.path)
+                let next = addNumberCandidate(for: candidate, avoiding: sourceKeys)
+                used.insert(ConversionPathIdentity.key(for: next))
                 return ConversionPlannedJob(sources: ordered, outputURL: next, isJoin: join)
             case .overwrite:
-                used.insert(candidate.standardizedFileURL.path)
+                used.insert(ConversionPathIdentity.key(for: candidate))
                 return ConversionPlannedJob(
                     sources: ordered,
                     outputURL: candidate,
@@ -550,7 +572,7 @@ public enum ConversionOutputPlanner {
                     isJoin: join
                 )
             case .ask:
-                used.insert(candidate.standardizedFileURL.path)
+                used.insert(ConversionPathIdentity.key(for: candidate))
                 return ConversionPlannedJob(
                     sources: ordered,
                     outputURL: candidate,
@@ -572,10 +594,21 @@ public enum ConversionOutputPlanner {
         if join {
             let ordered: [URL]
             if let manualOrder, !manualOrder.isEmpty {
-                let allowed = Set(sources.map { $0.standardizedFileURL.path })
-                let filtered = manualOrder.filter { allowed.contains($0.standardizedFileURL.path) }
-                let missing = sources.filter { !filtered.map { $0.standardizedFileURL.path }.contains($0.standardizedFileURL.path) }
-                ordered = filtered + missing
+                let sourceByKey = Dictionary(
+                    sources.map { (ConversionPathIdentity.key(for: $0), $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                var seen = Set<String>()
+                var manual: [URL] = []
+                for url in manualOrder {
+                    let key = ConversionPathIdentity.key(for: url)
+                    guard let source = sourceByKey[key], seen.insert(key).inserted else { continue }
+                    manual.append(source)
+                }
+                for source in sources where seen.insert(ConversionPathIdentity.key(for: source)).inserted {
+                    manual.append(source)
+                }
+                ordered = manual
             } else {
                 ordered = ConversionMergeOrdering.ordered(sources, order: rule.mergeOrder, modificationDate: modificationDate)
             }
@@ -592,15 +625,39 @@ public enum ConversionOutputPlanner {
         _ job: ConversionPlannedJob,
         decision: ConversionConflictDecision,
         reserved: Set<String> = [],
-        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        fileIsDirectory: (String) -> Bool = { path in
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
     ) -> ConversionPlannedJob {
-        guard let conflictURL = job.conflictURL, let conflict = job.conflict else { return job }
+        guard let conflictURL = job.conflictURL, job.conflict != nil else { return job }
+        let reservedKeys = Set(reserved.map { ConversionPathIdentity.key(for: URL(fileURLWithPath: $0)) })
+        let sourceKeys = Set(job.sources.map { ConversionPathIdentity.key(for: $0) })
+
+        func numbered() -> ConversionPlannedJob {
+            var number = 2
+            var candidate = conflictURL.deletingLastPathComponent().appendingPathComponent(
+                ConversionNaming.numberedFileName(conflictURL.lastPathComponent, number: number)
+            )
+            while reservedKeys.contains(ConversionPathIdentity.key(for: candidate))
+                || sourceKeys.contains(ConversionPathIdentity.key(for: candidate))
+                || fileExists(candidate.path)
+                || fileIsDirectory(candidate.path) {
+                number += 1
+                candidate = conflictURL.deletingLastPathComponent().appendingPathComponent(
+                    ConversionNaming.numberedFileName(conflictURL.lastPathComponent, number: number)
+                )
+            }
+            return ConversionPlannedJob(sources: job.sources, outputURL: candidate, conflict: nil, isJoin: job.isJoin)
+        }
+
         switch decision {
         case .ask:
             return job
         case .overwrite:
-            if conflict == .ask, !fileExists(conflictURL.path) {
-                return ConversionPlannedJob(sources: job.sources, outputURL: conflictURL, conflict: nil, isJoin: job.isJoin)
+            if fileIsDirectory(conflictURL.path) || sourceKeys.contains(ConversionPathIdentity.key(for: conflictURL)) {
+                return numbered()
             }
             return ConversionPlannedJob(sources: job.sources, outputURL: conflictURL, conflict: nil, isJoin: job.isJoin)
         case .skip:
@@ -612,17 +669,7 @@ public enum ConversionOutputPlanner {
                 isJoin: job.isJoin
             )
         case .addNumber:
-            var number = 2
-            var candidate = conflictURL.deletingLastPathComponent().appendingPathComponent(
-                ConversionNaming.numberedFileName(conflictURL.lastPathComponent, number: number)
-            )
-            while reserved.contains(candidate.standardizedFileURL.path) || fileExists(candidate.path) {
-                number += 1
-                candidate = conflictURL.deletingLastPathComponent().appendingPathComponent(
-                    ConversionNaming.numberedFileName(conflictURL.lastPathComponent, number: number)
-                )
-            }
-            return ConversionPlannedJob(sources: job.sources, outputURL: candidate, conflict: nil, isJoin: job.isJoin)
+            return numbered()
         }
     }
 }

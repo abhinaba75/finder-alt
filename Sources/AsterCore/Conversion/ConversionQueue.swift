@@ -102,7 +102,10 @@ public final class ConversionQueue {
                 for: first,
                 targetExtension: extensionName,
                 reserved: reserved,
-                fileExists: options.overwrite ? { _ in false } : { FileManager.default.fileExists(atPath: $0) }
+                fileExists: options.overwrite ? { path in
+                    var isDirectory: ObjCBool = false
+                    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+                } : { FileManager.default.fileExists(atPath: $0) }
             )
         }
         let job = ConversionJob(
@@ -329,10 +332,14 @@ public final class ConversionQueue {
             if state == .succeeded {
                 storage[index].fraction = 1
                 if let trash = options?.trashOriginal, (options?.mergeSources.count ?? 0) <= 1 {
-                    do {
-                        try trash(storage[index].sourceURL)
-                    } catch {
-                        storage[index].notice = "Conversion finished, but the original could not be moved to Trash. Both files are kept."
+                    if ConversionPathIdentity.key(for: storage[index].sourceURL) == ConversionPathIdentity.key(for: storage[index].outputURL) {
+                        storage[index].notice = "Conversion finished, but the original was kept because the output is the same file."
+                    } else {
+                        do {
+                            try trash(storage[index].sourceURL)
+                        } catch {
+                            storage[index].notice = "Conversion finished, but the original could not be moved to Trash. Both files are kept."
+                        }
                     }
                 }
             }
