@@ -35,7 +35,7 @@ enum ConversionEngine {
         guard FileManager.default.fileExists(atPath: source.path) else {
             return .failure(EngineError(code: ConversionErrorCode.unreadable.rawValue, message: "The source file cannot be found."))
         }
-        guard source.standardizedFileURL.path != output.standardizedFileURL.path else {
+        guard !ConversionPathIdentity.matches(source, output) else {
             return .failure(EngineError(code: ConversionErrorCode.invalid.rawValue, message: "The output cannot replace the source file."))
         }
         let engineManager = ConversionEngineManager()
@@ -131,7 +131,7 @@ enum ConversionEngine {
             guard FileManager.default.fileExists(atPath: source.path) else {
                 return .failure(EngineError(code: ConversionErrorCode.unreadable.rawValue, message: "“\(source.lastPathComponent)” cannot be found."))
             }
-            guard source.standardizedFileURL.path != output.standardizedFileURL.path else {
+            guard !ConversionPathIdentity.matches(source, output) else {
                 return .failure(EngineError(code: ConversionErrorCode.invalid.rawValue, message: "The output cannot replace a source file."))
             }
         }
@@ -186,7 +186,12 @@ enum ConversionEngine {
                 try? FileManager.default.removeItem(at: temp)
                 return .failure(.cancelled)
             }
-            if FileManager.default.fileExists(atPath: output.path) {
+            var outputIsDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: output.path, isDirectory: &outputIsDirectory) {
+                if outputIsDirectory.boolValue {
+                    try? FileManager.default.removeItem(at: temp)
+                    return .failure(EngineError(code: ConversionErrorCode.unwritable.rawValue, message: "The output path is a folder and cannot be replaced."))
+                }
                 _ = try FileManager.default.replaceItemAt(output, withItemAt: temp)
             } else {
                 try FileManager.default.moveItem(at: temp, to: output)
