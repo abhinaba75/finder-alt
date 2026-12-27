@@ -2367,18 +2367,21 @@ final class FilePaneViewController: NSViewController, NSMenuItemValidation, NSTe
     @objc private func trashAction(_ sender: Any?) { moveSelectionToTrash(items: contextItems(from: sender)) }
     @objc private func deleteImmediatelyAction(_ sender: Any?) { deleteImmediately(items: contextItems(from: sender)) }
     @objc private func revealAction(_ sender: Any?) { revealSelectionInFinder(items: contextItems(from: sender)) }
+    private func convertSources(for sender: NSMenuItem) -> [URL] {
+        let targetURLs = contextItems(from: sender)?.map(\.url) ?? []
+        return convertMenuSources.isEmpty ? targetURLs : convertMenuSources
+    }
+
     @objc private func convertToAction(_ sender: NSMenuItem) {
         guard let formatID = contextPayload(from: sender) as? String else { return }
-        let targetURLs = contextItems(from: sender)?.map(\.url) ?? []
-        let sources = targetURLs.isEmpty ? convertMenuSources : targetURLs
+        let sources = convertSources(for: sender)
         convertMenuSources = []
         context.conversion.enqueue(sources: sources, targetFormatID: formatID)
     }
 
     @objc private func applyPresetAction(_ sender: NSMenuItem) {
         guard let presetID = contextPayload(from: sender) as? String else { return }
-        let targetURLs = contextItems(from: sender)?.map(\.url) ?? []
-        let sources = targetURLs.isEmpty ? convertMenuSources : targetURLs
+        let sources = convertSources(for: sender)
         convertMenuSources = []
         context.conversion.applyPreset(id: presetID, sources: sources)
     }
@@ -2918,6 +2921,25 @@ extension FilePaneViewController {
 
     func auditColumnItemID(named name: String) -> FileItem.ID? {
         columnBrowser.auditItemID(named: name)
+    }
+
+    func auditContextConvertSources(forItemID id: FileItem.ID, targetTitle: String) -> [URL]? {
+        guard let item = model.items.first(where: { $0.id == id }),
+              let event = NSEvent.mouseEvent(
+                  with: .rightMouseDown,
+                  location: NSPoint(x: 10, y: 10),
+                  modifierFlags: [],
+                  timestamp: 0,
+                  windowNumber: view.window?.windowNumber ?? 0,
+                  context: nil,
+                  eventNumber: 0,
+                  clickCount: 1,
+                  pressure: 0
+              ),
+              let menu = contextMenu(for: item, event: event),
+              let convertItem = menu.items.first(where: { $0.submenu != nil && $0.title.hasPrefix("Convert to") }),
+              let targetItem = convertItem.submenu?.items.first(where: { $0.title == targetTitle }) else { return nil }
+        return convertSources(for: targetItem)
     }
 
     func auditWindowPoint(forItemID id: FileItem.ID) -> NSPoint? {

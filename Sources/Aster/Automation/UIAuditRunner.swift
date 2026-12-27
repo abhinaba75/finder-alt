@@ -4478,6 +4478,44 @@ final class UIAuditRunner {
             passed: ancestorMenuOK && ancestorActionOK && ancestorSelectionOK,
             proof: "Context menu items carry their target items so ancestor rows resolve without replacing the pane selection"
         )
+
+        // Mixed folder and file selection: convert actions use the filtered file sources.
+        let mixedFolder = fixtureRoot.appendingPathComponent("InteractionMixed", isDirectory: true)
+        let mixedSubfolder = mixedFolder.appendingPathComponent("mixed-folder", isDirectory: true)
+        let mixedA = mixedFolder.appendingPathComponent("mixed-a.png")
+        let mixedB = mixedFolder.appendingPathComponent("mixed-b.png")
+        try? self.fileManager.createDirectory(at: mixedSubfolder, withIntermediateDirectories: true)
+        let pngData = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=")
+        if let pngData {
+            try? pngData.write(to: mixedA, options: .atomic)
+            try? pngData.write(to: mixedB, options: .atomic)
+        }
+        right.model.viewMode = .list
+        _ = await navigate(right, to: mixedFolder)
+        await settle(0.3)
+        let mixedSubID = right.model.items.first(where: { $0.name == "mixed-folder" })?.id
+        let mixedAID = right.model.items.first(where: { $0.name == "mixed-a.png" })?.id
+        let mixedBID = right.model.items.first(where: { $0.name == "mixed-b.png" })?.id
+        var mixedConvertOK = false
+        var mixedObserved = "items=\(right.model.items.map(\.name))"
+        if let mixedSubID, let mixedAID, let mixedBID {
+            right.auditSetSelection([mixedSubID, mixedAID, mixedBID])
+            await settle(0.15)
+            let sources = right.auditContextConvertSources(forItemID: mixedAID, targetTitle: "Join as One PDF") ?? []
+            let expected = Set([mixedA.standardizedFileURL.path, mixedB.standardizedFileURL.path])
+            let actual = Set(sources.map { $0.standardizedFileURL.path })
+            mixedConvertOK = actual == expected
+            mixedObserved = "sources=\(sources.map(\.lastPathComponent))"
+        }
+        addRow(
+            "interaction-context-convert-mixed-selection",
+            view: "context menu",
+            action: "select a folder and two PNGs, then resolve the Convert to Join as One PDF action sources",
+            expected: "convert action receives only the two files, not the folder",
+            observed: mixedObserved,
+            passed: mixedConvertOK,
+            proof: "Context menu convert actions use the filtered plan sources"
+        )
         right.model.viewMode = .list
         _ = await navigate(right, to: self.targetDir)
         await settle(0.2)
