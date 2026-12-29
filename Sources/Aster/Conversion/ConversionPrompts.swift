@@ -126,21 +126,22 @@ final class ConversionPromptController {
 /// It reorders, removes items, shows a live order preview and remembers the
 /// last order for the same batch.
 @MainActor
-private final class MergeOrderPanelController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+final class MergeOrderPanelController: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     private let panel: NSPanel
     private let table = NSTableView()
     private let previewLabel = NSTextField(labelWithString: "")
     private let sources: [URL]
     private var model: MergeOrderModel
-    private let memory = MergeOrderMemory()
+    private let memory: MergeOrderMemory
     private var cancelled = false
+    private var isRunningModal = false
 
-    init(sources: [URL]) {
+    init(sources: [URL], memory: MergeOrderMemory = MergeOrderMemory()) {
         self.sources = sources
-        let memory = MergeOrderMemory()
+        self.memory = memory
         self.model = memory.model(for: sources)
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 430, height: 360),
+            contentRect: NSRect(x: 0, y: 0, width: 490, height: 360),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -150,19 +151,20 @@ private final class MergeOrderPanelController: NSObject, NSTableViewDataSource, 
         panel.isRestorable = false
         self.panel = panel
         super.init()
+        panel.delegate = self
         buildContent()
     }
 
     private func buildContent() {
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 430, height: 360))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 490, height: 360))
         let label = NSTextField(labelWithString: "Arrange files in the order they will join. Remove files you do not want in the join.")
-        label.frame = NSRect(x: 16, y: 328, width: 398, height: 20)
+        label.frame = NSRect(x: 16, y: 328, width: 458, height: 20)
         label.font = .systemFont(ofSize: 12)
         content.addSubview(label)
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
         column.title = "File"
-        column.width = 370
+        column.width = 430
         table.addTableColumn(column)
         table.headerView = nil
         table.rowHeight = 24
@@ -173,31 +175,31 @@ private final class MergeOrderPanelController: NSObject, NSTableViewDataSource, 
         table.delegate = self
         table.setAccessibilityLabel("Merge order")
 
-        let scroll = NSScrollView(frame: NSRect(x: 16, y: 92, width: 398, height: 220))
+        let scroll = NSScrollView(frame: NSRect(x: 16, y: 92, width: 458, height: 220))
         scroll.borderType = .bezelBorder
         scroll.hasVerticalScroller = true
         scroll.documentView = table
         content.addSubview(scroll)
 
-        previewLabel.frame = NSRect(x: 16, y: 64, width: 398, height: 20)
+        previewLabel.frame = NSRect(x: 16, y: 64, width: 458, height: 20)
         previewLabel.font = .systemFont(ofSize: 11)
         previewLabel.textColor = .secondaryLabelColor
         previewLabel.lineBreakMode = .byTruncatingMiddle
         previewLabel.setAccessibilityLabel("Order preview")
         content.addSubview(previewLabel)
 
-        let up = button(title: "Move Up", action: #selector(moveUp), frame: NSRect(x: 16, y: 20, width: 82, height: 28))
-        let down = button(title: "Move Down", action: #selector(moveDown), frame: NSRect(x: 104, y: 20, width: 90, height: 28))
-        let remove = button(title: "Remove", action: #selector(removeSelected), frame: NSRect(x: 200, y: 20, width: 78, height: 28))
-        _ = button(title: "Cancel", action: #selector(cancelOrder), frame: NSRect(x: 284, y: 20, width: 62, height: 28))
-        let use = button(title: "Use Order", action: #selector(useOrder), frame: NSRect(x: 350, y: 20, width: 64, height: 28))
+        let up = button(title: "Move Up", action: #selector(moveUp), frame: NSRect(x: 16, y: 20, width: 84, height: 28))
+        let down = button(title: "Move Down", action: #selector(moveDown), frame: NSRect(x: 106, y: 20, width: 100, height: 28))
+        let remove = button(title: "Remove", action: #selector(removeSelected), frame: NSRect(x: 212, y: 20, width: 80, height: 28))
+        let cancel = button(title: "Cancel", action: #selector(cancelOrder), frame: NSRect(x: 304, y: 20, width: 72, height: 28))
+        cancel.keyEquivalent = "\u{1b}"
+        let use = button(title: "Use Order", action: #selector(useOrder), frame: NSRect(x: 382, y: 20, width: 92, height: 28))
         use.keyEquivalent = "\r"
-        _ = up
-        _ = down
-        _ = remove
         content.addSubview(up)
         content.addSubview(down)
         content.addSubview(remove)
+        content.addSubview(cancel)
+        content.addSubview(use)
         panel.contentView = content
         reloadPreview()
         if !model.items.isEmpty {
@@ -234,14 +236,44 @@ private final class MergeOrderPanelController: NSObject, NSTableViewDataSource, 
 
     func run() -> ConversionPromptResponse? {
         panel.center()
+        isRunningModal = true
         let response = NSApp.runModal(for: panel)
+        isRunningModal = false
+        let accepted = response == .OK && !cancelled
         panel.orderOut(nil)
         panel.close()
-        if cancelled || response == .cancel {
-            return .canceled
-        }
+        guard accepted else { return .canceled }
         memory.remember(model, for: sources)
         return .order(model.orderedURLs)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        cancelled = true
+        if isRunningModal {
+            NSApp.stopModal(withCode: .cancel)
+        }
+    }
+
+    func auditPanelView() -> NSView? {
+        panel.contentView
+    }
+
+    func auditPanelState() -> (buttons: [String], useKeyEquivalent: String, cancelKeyEquivalent: String, titlesFit: Bool, framesInside: Bool) {
+        let content = panel.contentView
+        let buttons = (content?.subviews ?? []).compactMap { $0 as? NSButton }
+        let bounds = content?.bounds ?? .zero
+        let titlesFit = buttons.allSatisfy { button in
+            guard let cell = button.cell as? NSButtonCell else { return false }
+            return cell.titleRect(forBounds: button.bounds).width >= button.attributedTitle.size().width
+        }
+        let framesInside = buttons.allSatisfy { bounds.contains($0.frame) }
+        return (
+            buttons: buttons.map(\.title),
+            useKeyEquivalent: buttons.first(where: { $0.title == "Use Order" })?.keyEquivalent ?? "",
+            cancelKeyEquivalent: buttons.first(where: { $0.title == "Cancel" })?.keyEquivalent ?? "",
+            titlesFit: titlesFit,
+            framesInside: framesInside
+        )
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
