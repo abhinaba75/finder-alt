@@ -303,9 +303,9 @@ final class ConversionOptionsTests: XCTestCase {
         XCTAssertEqual(FinderServiceError.disabled.errorDescription, "Conversion is turned off in Aster Settings.")
 
         let mov = try directory.file("clip.mov")
-        let allEngines: (String) -> Bool = { _ in true }
+        let ffmpegReady: (String) -> Bool = { $0 == ConversionEngineID.ffmpeg }
         let noEngines: (String) -> Bool = { _ in false }
-        guard case .success(let videoPlan) = ConversionFinderService.validate(urls: [mov], engineAvailable: allEngines, isSwitchOn: allOn) else {
+        guard case .success(let videoPlan) = ConversionFinderService.validate(urls: [mov], engineAvailable: ffmpegReady, isSwitchOn: allOn) else {
             return XCTFail("Expected a plan for a video file when FFmpeg is available")
         }
         XCTAssertTrue(videoPlan.targets.contains(where: { $0.formatID == "mp4" }))
