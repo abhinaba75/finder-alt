@@ -1278,6 +1278,66 @@ final class UIAuditRunner {
             proof: "conversion-audit"
         )
 
+        // 23b. Merge Order panel: buttons in the hierarchy, Use Order, Cancel, close and abort.
+        let mergePanelDefaultsName = "aster.audit.mergeOrderPanel.\(UUID().uuidString)"
+        let mergePanelDefaults = UserDefaults(suiteName: mergePanelDefaultsName)!
+        mergePanelDefaults.removePersistentDomain(forName: mergePanelDefaultsName)
+        let mergePanelMemory = MergeOrderMemory(defaults: mergePanelDefaults)
+        let mergePanel = MergeOrderPanelController(sources: [pngA, pngB], memory: mergePanelMemory)
+        let mergePanelState = mergePanel.auditPanelState()
+        let mergePanelShot = mergePanel.auditPanelView().map {
+            capturePanel("merge-order-panel", view: $0, phase: "conversion-audit")
+        } ?? false
+        let expectedPanelButtons = ["Move Up", "Move Down", "Remove", "Cancel", "Use Order"]
+        let mergePanelButtonsOK = mergePanelState.buttons == expectedPanelButtons
+            && mergePanelState.useKeyEquivalent == "\r"
+            && mergePanelState.cancelKeyEquivalent == "\u{1b}"
+            && mergePanelState.titlesFit
+            && mergePanelState.framesInside
+        let usePanel = runMergeOrderPanelScenario(mergePanel) { window in
+            (window.contentView?.subviews ?? []).compactMap { $0 as? NSButton }
+                .first(where: { $0.title == "Use Order" })?.performClick(nil)
+        }
+        let usePanelOrder: [String]
+        if case .order(let urls)? = usePanel.response {
+            usePanelOrder = urls.map(\.lastPathComponent)
+        } else {
+            usePanelOrder = []
+        }
+        let usePanelOK = usePanelOrder == ["alpha.png", "beta.png"]
+            && !usePanel.modalStillActive && !usePanel.fallbackFired
+        let cancelPanel = MergeOrderPanelController(sources: [pngA, pngB], memory: mergePanelMemory)
+        let cancelPanelResult = runMergeOrderPanelScenario(cancelPanel) { window in
+            (window.contentView?.subviews ?? []).compactMap { $0 as? NSButton }
+                .first(where: { $0.title == "Cancel" })?.performClick(nil)
+        }
+        let cancelPanelOK = cancelPanelResult.response == .canceled
+            && !cancelPanelResult.modalStillActive && !cancelPanelResult.fallbackFired
+        let closePanel = MergeOrderPanelController(sources: [pngA, pngB], memory: mergePanelMemory)
+        let closePanelResult = runMergeOrderPanelScenario(closePanel) { window in
+            window.performClose(nil)
+        }
+        let closePanelOK = closePanelResult.response == .canceled
+            && !closePanelResult.modalStillActive && !closePanelResult.fallbackFired
+        let abortPanel = MergeOrderPanelController(sources: [pngA, pngB], memory: mergePanelMemory)
+        let abortPanelResult = runMergeOrderPanelScenario(abortPanel) { _ in
+            NSApp.abortModal()
+        }
+        let abortPanelOK = abortPanelResult.response == .canceled
+            && !abortPanelResult.modalStillActive && !abortPanelResult.fallbackFired
+        mergePanelDefaults.removePersistentDomain(forName: mergePanelDefaultsName)
+        let mergePanelFallback = usePanel.fallbackFired || cancelPanelResult.fallbackFired
+            || closePanelResult.fallbackFired || abortPanelResult.fallbackFired
+        addRow(
+            "prompt.mergeOrderPanel",
+            view: "filee",
+            action: "Open the Merge Order panel, inspect its buttons and key equivalents, then click Use Order, click Cancel, close the panel and abort the modal session",
+            expected: "Move Up, Move Down, Remove, Cancel and Use Order are in the panel with Return on Use Order and Escape on Cancel; Use Order returns the order; Cancel, close and abort return canceled and end the modal session",
+            observed: "buttons=\(mergePanelState.buttons) useKey=\(mergePanelState.useKeyEquivalent.debugDescription) cancelKey=\(mergePanelState.cancelKeyEquivalent.debugDescription) fit=\(mergePanelState.titlesFit) inside=\(mergePanelState.framesInside) shot=\(mergePanelShot) use=\(describePromptResponse(usePanel.response)) cancel=\(describePromptResponse(cancelPanelResult.response)) close=\(describePromptResponse(closePanelResult.response)) abort=\(describePromptResponse(abortPanelResult.response)) closeModalEnded=\(!closePanelResult.modalStillActive) fallback=\(mergePanelFallback)",
+            passed: mergePanelButtonsOK && usePanelOK && cancelPanelOK && closePanelOK && abortPanelOK && mergePanelShot,
+            proof: "conversion-audit"
+        )
+
         // 24. Joined outputs for images to TIFF and text to one Markdown document by name order.
         center.ruleStore.rule = ConversionOutputRule(
             locationKind: .runFolder,
@@ -3333,6 +3393,55 @@ final class UIAuditRunner {
         )
     }
 
+    private func runMergeOrderPanelScenario(
+        _ controller: MergeOrderPanelController,
+        checkAt: TimeInterval = 0.8,
+        action: @escaping @MainActor (NSWindow) -> Void
+    ) -> (response: ConversionPromptResponse?, modalStillActive: Bool, fallbackFired: Bool) {
+        final class Box: @unchecked Sendable {
+            var modalStillActive = false
+            var fallbackFired = false
+        }
+        let box = Box()
+        let actionTimer = Timer(timeInterval: 0.25, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                guard let window = NSApp.modalWindow else { return }
+                action(window)
+            }
+        }
+        let checkTimer = Timer(timeInterval: checkAt, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                if NSApp.modalWindow != nil {
+                    box.modalStillActive = true
+                    NSApp.abortModal()
+                }
+            }
+        }
+        let fallbackTimer = Timer(timeInterval: checkAt + 1.0, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                box.fallbackFired = true
+                NSApp.abortModal()
+            }
+        }
+        RunLoop.main.add(actionTimer, forMode: .common)
+        RunLoop.main.add(checkTimer, forMode: .common)
+        RunLoop.main.add(fallbackTimer, forMode: .common)
+        let response = controller.run()
+        actionTimer.invalidate()
+        checkTimer.invalidate()
+        fallbackTimer.invalidate()
+        return (response, box.modalStillActive, box.fallbackFired)
+    }
+
+    private func describePromptResponse(_ response: ConversionPromptResponse?) -> String {
+        switch response {
+        case .order(let urls)?: return "order(\(urls.map(\.lastPathComponent)))"
+        case .canceled?: return "canceled"
+        case nil: return "nil"
+        default: return "other"
+        }
+    }
+
     private func addIssue(kind: String, context: String, detail: String) {
         let key = "\(kind)|\(context)|\(detail)"
         guard !issueKeys.contains(key) else { return }
@@ -3678,6 +3787,42 @@ final class UIAuditRunner {
                 context: name,
                 detail: "All capture methods failed for window \(windowNumber) visible \(visible), bytes \(metrics.pixels), pixels \(metrics.width)x\(metrics.height)"
             )
+        }
+        return captured
+    }
+
+    @discardableResult
+    private func capturePanel(_ name: String, view: NSView, phase: String) -> Bool {
+        let url = outputDirectory.appendingPathComponent("\(name).png")
+        try? fileManager.removeItem(at: url)
+        let rendered = renderView(view, to: url)
+        var width = 0
+        var height = 0
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
+            height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
+        }
+        let bytes = ((try? fileManager.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.intValue ?? 0
+        let captured = rendered && bytes > 1000 && width > 0 && height > 0
+        report.screenshots.append(ScreenshotRecord(
+            name: name,
+            file: url.path,
+            requestedWidth: Int(view.bounds.width),
+            requestedHeight: Int(view.bounds.height),
+            actualWidth: Int(view.bounds.width),
+            actualHeight: Int(view.bounds.height),
+            pixelWidth: width,
+            pixelHeight: height,
+            mode: "panel",
+            phase: phase,
+            captured: captured,
+            captureMethod: rendered ? "view-cache" : "none",
+            windowNumber: 0,
+            windowVisible: false
+        ))
+        if !captured {
+            addIssue(kind: "screenshot", context: name, detail: "Panel capture failed, bytes \(bytes), pixels \(width)x\(height)")
         }
         return captured
     }
