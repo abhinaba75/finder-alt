@@ -677,12 +677,13 @@ struct FileeSettingsView: View {
             .listStyle(.inset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onDisappear { recordingShortcut = false }
     }
 }
 
 /// Watches key events while the shortcut recorder is armed. Escape cancels;
 /// any other key with a strong modifier becomes a candidate chord.
-private struct ShortcutRecorderMonitor: NSViewRepresentable {
+struct ShortcutRecorderMonitor: NSViewRepresentable {
     @Binding var recording: Bool
     let onRecord: (ConversionShortcut) -> Void
     let onCancel: () -> Void
@@ -692,7 +693,11 @@ private struct ShortcutRecorderMonitor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSView {
-        NSView(frame: .zero)
+        let view = HostView(frame: .zero)
+        view.onWindowChange = { [weak coordinator = context.coordinator] window in
+            coordinator?.attach(to: window)
+        }
+        return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
@@ -702,58 +707,145 @@ private struct ShortcutRecorderMonitor: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.stop()
+        coordinator.detach()
+    }
+
+    final class HostView: NSView {
+        var onWindowChange: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?(window)
+        }
     }
 
     @MainActor
     final class Coordinator {
         var parent: ShortcutRecorderMonitor
-        private var monitor: Any?
+        private let controller = ShortcutRecorderController()
 
         init(_ parent: ShortcutRecorderMonitor) {
             self.parent = parent
+            controller.onRecord = { [weak self] shortcut in
+                self?.parent.onRecord(shortcut)
+            }
+            controller.onCancel = { [weak self] in
+                self?.parent.onCancel()
+            }
+            controller.onWindowClose = { [weak self] in
+                self?.parent.recording = false
+            }
+        }
+
+        func attach(to window: NSWindow?) {
+            controller.attach(to: window)
         }
 
         func setRecording(_ on: Bool) {
-            if on, monitor == nil {
-                monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-                    MainActor.assumeIsolated {
-                        guard let self else { return event }
-                        return self.handle(event) ? nil : event
-                    }
-                }
-            } else if !on {
-                stop()
-            }
+            controller.setRecording(on)
         }
 
         func stop() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
+            controller.stop()
         }
 
-        private func handle(_ event: NSEvent) -> Bool {
-            // Ignore modifier-only presses.
-            if [54, 55, 56, 57, 58, 59, 60, 61, 62, 63].contains(Int(event.keyCode)) {
-                return true
+        func detach() {
+            controller.detach()
+        }
+    }
+}
+
+/// Owns the local key monitor for the shortcut recorder. The monitor only
+/// intercepts keys for the window that hosts the recorder, and it is removed
+/// when that window closes or the recorder stops.
+@MainActor
+final class ShortcutRecorderController {
+    var onRecord: ((ConversionShortcut) -> Void)?
+    var onCancel: (() -> Void)?
+    var onWindowClose: (() -> Void)?
+
+    private var monitor: Any?
+    private weak var hostWindow: NSWindow?
+    private var closeObserver: NSObjectProtocol?
+
+    var isMonitoring: Bool { monitor != nil }
+
+    deinit {
+        if let closeObserver {
+            NotificationCenter.default.removeObserver(closeObserver)
+        }
+    }
+
+    func attach(to window: NSWindow?) {
+        guard window !== hostWindow else { return }
+        detach()
+        hostWindow = window
+        guard let window else { return }
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.windowWillClose()
             }
-            if event.keyCode == 53 {
-                parent.onCancel()
-                return true
+        }
+    }
+
+    func detach() {
+        if let closeObserver {
+            NotificationCenter.default.removeObserver(closeObserver)
+            self.closeObserver = nil
+        }
+        hostWindow = nil
+    }
+
+    func setRecording(_ on: Bool) {
+        if on, monitor == nil {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self else { return event }
+                    return self.handle(event) ? nil : event
+                }
             }
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            var modifiers: ConversionModifierSet = []
-            if flags.contains(.option) { modifiers.insert(.option) }
-            if flags.contains(.control) { modifiers.insert(.control) }
-            if flags.contains(.shift) { modifiers.insert(.shift) }
-            if flags.contains(.command) { modifiers.insert(.command) }
-            let characters = event.charactersIgnoringModifiers ?? ""
-            let key = characters.isEmpty ? "" : String(characters.prefix(1)).lowercased()
-            let shortcut = ConversionShortcut(keyCode: Int(event.keyCode), modifiers: modifiers, keyEquivalent: key)
-            parent.onRecord(shortcut)
+        } else if !on {
+            stop()
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    private func windowWillClose() {
+        stop()
+        onWindowClose?()
+    }
+
+    func handle(_ event: NSEvent) -> Bool {
+        guard let hostWindow, event.windowNumber == hostWindow.windowNumber else { return false }
+        // Ignore modifier-only presses.
+        if [54, 55, 56, 57, 58, 59, 60, 61, 62, 63].contains(Int(event.keyCode)) {
             return true
         }
+        if event.keyCode == 53 {
+            onCancel?()
+            return true
+        }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        var modifiers: ConversionModifierSet = []
+        if flags.contains(.option) { modifiers.insert(.option) }
+        if flags.contains(.control) { modifiers.insert(.control) }
+        if flags.contains(.shift) { modifiers.insert(.shift) }
+        if flags.contains(.command) { modifiers.insert(.command) }
+        let characters = event.charactersIgnoringModifiers ?? ""
+        let key = characters.isEmpty ? "" : String(characters.prefix(1)).lowercased()
+        let shortcut = ConversionShortcut(keyCode: Int(event.keyCode), modifiers: modifiers, keyEquivalent: key)
+        onRecord?(shortcut)
+        return true
     }
 }
 

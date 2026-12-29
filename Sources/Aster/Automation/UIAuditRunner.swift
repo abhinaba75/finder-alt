@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import ImageIO
 import PDFKit
+import SwiftUI
 import AsterCore
 
 private struct AuditIssue: Codable {
@@ -222,6 +223,9 @@ final class UIAuditRunner {
         auditStage("conversion donut")
         await runConversionAudit()
         auditStage("conversion donut done")
+        auditStage("shortcut recorder")
+        await runShortcutRecorderAudit()
+        auditStage("shortcut recorder done")
 
         context.favorites.remove(id: favoriteDir.standardizedFileURL.path)
         workspace.auditSetSidebar(width: 320, collapsed: false)
@@ -3332,6 +3336,98 @@ final class UIAuditRunner {
         await settle(0.2)
     }
 
+    // MARK: - Shortcut recorder audit
+
+    /// The recorder monitor is app-wide while armed, so it must only consume
+    /// keys for its own window and must stop when that window closes.
+    private func runShortcutRecorderAudit() async {
+        let recorderWindow = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 160, height: 100),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        recorderWindow.isReleasedWhenClosed = false
+        let otherWindow = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4200, width: 160, height: 100),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        otherWindow.isReleasedWhenClosed = false
+
+        let recorder = ShortcutRecorderController()
+        var recorded: [ConversionShortcut] = []
+        var closedCount = 0
+        recorder.onRecord = { recorded.append($0) }
+        recorder.onCancel = {}
+        recorder.onWindowClose = { closedCount += 1 }
+        recorder.attach(to: recorderWindow)
+        recorder.setRecording(true)
+        let armed = recorder.isMonitoring
+
+        let otherEvent = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command, .option],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: otherWindow.windowNumber,
+            context: nil,
+            characters: "j",
+            charactersIgnoringModifiers: "j",
+            isARepeat: false,
+            keyCode: 38
+        )
+        let otherPassedThrough = otherEvent.map { !recorder.handle($0) } ?? false
+        let hostEvent = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command, .option],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: recorderWindow.windowNumber,
+            context: nil,
+            characters: "k",
+            charactersIgnoringModifiers: "k",
+            isARepeat: false,
+            keyCode: 40
+        )
+        let hostSwallowed = hostEvent.map { recorder.handle($0) } ?? false
+        let hostRecorded = recorded.last?.displayString == "⌥⌘K"
+        recorderWindow.close()
+        let stoppedOnClose = !recorder.isMonitoring && closedCount == 1
+
+        let model = ShortcutRecorderAuditModel()
+        let hosting = NSHostingController(rootView: ShortcutRecorderAuditView(model: model))
+        let settingsWindow = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4400, width: 200, height: 120),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.contentViewController = hosting
+        await settle(0.15)
+        model.recording = true
+        await settle(0.15)
+        let bindingArmed = model.recording
+        settingsWindow.close()
+        await settle(0.15)
+        let bindingReset = !model.recording
+        otherWindow.close()
+
+        let passed = armed && otherPassedThrough && hostSwallowed && hostRecorded
+            && stoppedOnClose && bindingArmed && bindingReset
+        addRow(
+            "settings.shortcutRecorder.close",
+            view: "filee",
+            action: "Arm the shortcut recorder, route a key to another window and to the host window, then close the host window",
+            expected: "Keys for other windows pass through, keys for the host window are recorded, and closing the window removes the monitor and clears the recording state",
+            observed: "armed=\(armed) otherPassed=\(otherPassedThrough) hostSwallowed=\(hostSwallowed) hostRecorded=\(hostRecorded) stoppedOnClose=\(stoppedOnClose) bindingArmed=\(bindingArmed) bindingReset=\(bindingReset)",
+            passed: passed,
+            proof: "conversion-audit"
+        )
+    }
+
     private func describeScreen(_ screen: NSScreen?) -> String {
         guard let screen else { return "unknown" }
         let f = screen.frame
@@ -5777,5 +5873,28 @@ final class UIAuditRunner {
         _ = await navigate(left, to: targetDir)
         await settle(0.2)
         auditStage("eject: done")
+    }
+}
+
+@MainActor
+private final class ShortcutRecorderAuditModel: ObservableObject {
+    @Published var recording = false
+}
+
+@MainActor
+private struct ShortcutRecorderAuditView: View {
+    @ObservedObject var model: ShortcutRecorderAuditModel
+
+    var body: some View {
+        Color.clear
+            .frame(width: 120, height: 80)
+            .background(
+                ShortcutRecorderMonitor(
+                    recording: $model.recording,
+                    onRecord: { _ in },
+                    onCancel: { model.recording = false }
+                )
+                .frame(width: 0, height: 0)
+            )
     }
 }
