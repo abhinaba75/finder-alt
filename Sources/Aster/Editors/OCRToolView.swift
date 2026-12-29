@@ -180,7 +180,7 @@ struct OCRToolView: View {
     private func loadPreview() {
         if model.sourceKind == .pdf {
             if let document = PDFDocument(url: url), let page = document.page(at: 0) {
-                previewImage = page.thumbnail(of: page.bounds(for: .mediaBox).size, for: .mediaBox)
+                previewImage = page.asterDisplayThumbnail()
             }
         } else {
             previewImage = NSImage(contentsOf: url)
@@ -276,27 +276,12 @@ enum OCRRunner {
         format: OCROutputFormat,
         tesseractBinary: String?
     ) -> Result<OCRRecognitionOutput, EditorProcessError> {
-        var pageImages: [NSImage] = []
-        if kind == .pdf {
-            guard let document = PDFDocument(url: url), document.pageCount > 0 else {
-                return .failure(EditorProcessError(message: "Could not open the PDF."))
-            }
-            let lower = min(max(pageStart, 0), document.pageCount - 1)
-            let upper = min(max(pageEnd, lower), document.pageCount - 1)
-            for index in lower...upper {
-                guard let page = document.page(at: index) else { continue }
-                let bounds = page.bounds(for: .mediaBox)
-                let thumb = page.thumbnail(of: bounds.size, for: .mediaBox)
-                pageImages.append(thumb)
-            }
-        } else {
-            guard let image = NSImage(contentsOf: url) else {
-                return .failure(EditorProcessError(message: "Could not open the image."))
-            }
-            pageImages.append(image)
-        }
-        guard !pageImages.isEmpty else {
-            return .failure(EditorProcessError(message: "No pages to recognize."))
+        let pageImages: [NSImage]
+        switch loadPageImages(url: url, kind: kind, pageStart: pageStart, pageEnd: pageEnd) {
+        case .success(let images):
+            pageImages = images
+        case .failure(let error):
+            return .failure(error)
         }
 
         if let tesseractBinary {
@@ -320,6 +305,35 @@ enum OCRRunner {
             pages.append(text)
         }
         return .success(OCRRecognitionOutput(text: pages.joined(separator: "\n\n"), pagePDFData: [], engine: .vision))
+    }
+
+    static func loadPageImages(
+        url: URL,
+        kind: OCRSourceKind,
+        pageStart: Int,
+        pageEnd: Int
+    ) -> Result<[NSImage], EditorProcessError> {
+        var pageImages: [NSImage] = []
+        if kind == .pdf {
+            guard let document = PDFDocument(url: url), document.pageCount > 0 else {
+                return .failure(EditorProcessError(message: "Could not open the PDF."))
+            }
+            let lower = min(max(pageStart, 0), document.pageCount - 1)
+            let upper = min(max(pageEnd, lower), document.pageCount - 1)
+            for index in lower...upper {
+                guard let page = document.page(at: index) else { continue }
+                pageImages.append(page.asterDisplayThumbnail())
+            }
+        } else {
+            guard let image = NSImage(contentsOf: url) else {
+                return .failure(EditorProcessError(message: "Could not open the image."))
+            }
+            pageImages.append(image)
+        }
+        guard !pageImages.isEmpty else {
+            return .failure(EditorProcessError(message: "No pages to recognize."))
+        }
+        return .success(pageImages)
     }
 
     private static func runTesseract(images: [NSImage], binary: String, format: OCROutputFormat) -> Result<OCRRecognitionOutput, EditorProcessError>? {
