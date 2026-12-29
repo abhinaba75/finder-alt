@@ -207,6 +207,7 @@ public enum ConversionFinderService {
 
     public static func validate(
         urls: [URL],
+        engineAvailable: (String) -> Bool = { _ in false },
         isSwitchOn: (String) -> Bool
     ) -> Result<ConversionMenuPlan, FinderServiceError> {
         guard isSwitchOn("enabled"), isSwitchOn("entry.finderService") else {
@@ -214,8 +215,11 @@ public enum ConversionFinderService {
         }
         let files = self.urls(fromFilenames: urls.map(\.path))
         guard !files.isEmpty else { return .failure(.noFiles) }
-        guard let plan = ConversionMenuBuilder.donutPlan(for: files, isSwitchOn: isSwitchOn),
-              plan.isEnabled else {
+        guard let plan = ConversionMenuBuilder.donutPlan(
+            for: files,
+            engineAvailable: engineAvailable,
+            isSwitchOn: isSwitchOn
+        ), plan.isEnabled else {
             return .failure(.noTargets)
         }
         return .success(plan)

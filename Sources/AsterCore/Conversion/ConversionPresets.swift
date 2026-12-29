@@ -88,7 +88,11 @@ public struct ConversionPreset: Codable, Equatable, Identifiable, Sendable {
     public var isValid: Bool { validationErrors.isEmpty }
 
     /// True when all sources fit this preset's source family and target.
-    public func matches(sources: [URL], isSwitchOn: (String) -> Bool = { _ in true }) -> Bool {
+    public func matches(
+        sources: [URL],
+        engineAvailable: (String) -> Bool = { _ in false },
+        isSwitchOn: (String) -> Bool = { _ in true }
+    ) -> Bool {
         guard isValid, isSwitchOn("enabled") else { return false }
         if !sourceFamily.isEmpty {
             guard isSwitchOn(sourceFamily) else { return false }
@@ -104,7 +108,10 @@ public struct ConversionPreset: Codable, Equatable, Identifiable, Sendable {
         if sources.count > 1, ConversionBatchJoin.canJoin(sources: sources, targetFormatID: targetFormatID, isSwitchOn: isSwitchOn) {
             return true
         }
-        return sources.allSatisfy { ConversionSupport.supportedTargets(forSourceAt: $0).contains { $0.id == targetFormatID } }
+        return sources.allSatisfy {
+            ConversionSupport.supportedTargets(forSourceAt: $0, engineAvailable: engineAvailable)
+                .contains { $0.id == targetFormatID }
+        }
     }
 
     public static var defaultPresets: [ConversionPreset] {
@@ -238,8 +245,12 @@ public final class ConversionPresetStore {
         save()
     }
 
-    public func matching(sources: [URL], isSwitchOn: (String) -> Bool) -> [ConversionPreset] {
-        storage.filter { $0.matches(sources: sources, isSwitchOn: isSwitchOn) }
+    public func matching(
+        sources: [URL],
+        engineAvailable: (String) -> Bool = { _ in false },
+        isSwitchOn: (String) -> Bool
+    ) -> [ConversionPreset] {
+        storage.filter { $0.matches(sources: sources, engineAvailable: engineAvailable, isSwitchOn: isSwitchOn) }
     }
 }
 

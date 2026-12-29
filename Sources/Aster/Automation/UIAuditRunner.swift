@@ -2454,7 +2454,7 @@ final class UIAuditRunner {
         let familyOCRImageFallback = ConversionSupport.route(sourceURL: familyOCRImageURL, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .visionOCR
         let familyOCRPDFFallback = ConversionSupport.route(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOfficeNone)?.kind == .visionOCR
         let familyOCRTessRoute = ConversionSupport.route(sourceURL: familyOCRImageURL, targetFormatID: "text", engineAvailable: familyOCRTess)?.kind == .tesseract
-        let familyOCRPDFTess = ConversionSupport.route(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOCRTess)?.kind == .tesseract
+        let familyOCRPDFVision = ConversionSupport.route(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOCRTess)?.kind == .visionOCR
         let familyOCRNoMissing = ConversionSupport.missingEngineMessage(sourceURL: familyOCRImageURL, targetFormatID: "text", engineAvailable: familyOfficeNone) == nil
             && ConversionSupport.missingEngineMessage(sourceURL: familyOCRPDFURL, targetFormatID: "text", engineAvailable: familyOfficeNone) == nil
         let familyOCRReasons = ConversionSupport.availability(forSourceAt: familyOCRImageURL, engineAvailable: familyOfficeNone).first { $0.targetFormatID == "text" }?.reason == nil
@@ -2465,14 +2465,14 @@ final class UIAuditRunner {
             && Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.documents.allFormatIDs)
             && Set(["srt", "vtt", "ass"]).isSubset(of: DonutProfile.everything.allFormatIDs)
         let familySubOK = familySubTargets == ["vtt", "ass"] && familySubRoute && familySubSwitch
-            && familyOCRImageFallback && familyOCRPDFFallback && familyOCRTessRoute && familyOCRPDFTess
+            && familyOCRImageFallback && familyOCRPDFFallback && familyOCRTessRoute && familyOCRPDFVision
             && familyOCRNoMissing && familyOCRReasons && familyOCRTextSwitch && familySubProfiles
         addRow(
             "family.subtitles.ocr.availability",
             view: "filee",
             action: "Ask ConversionSupport for SRT, VTT and ASS conversion and image/PDF OCR with fake Tesseract states, switches and profiles",
-            expected: "Subtitle sources convert to SRT, VTT and ASS without an engine; image and PDF text use Tesseract when present and Vision otherwise; no missing-engine reason; text switch off blocks OCR",
-            observed: "sub=\(familySubTargets) route=\(familySubRoute) subSwitch=\(familySubSwitch) vision=\(familyOCRImageFallback)/\(familyOCRPDFFallback) tess=\(familyOCRTessRoute)/\(familyOCRPDFTess) noMissing=\(familyOCRNoMissing) reasons=\(familyOCRReasons) textSwitch=\(familyOCRTextSwitch) profiles=\(familySubProfiles)",
+            expected: "Subtitle sources convert to SRT, VTT and ASS without an engine; image text uses Tesseract when present and Vision otherwise; PDF text always uses Vision even when Tesseract is present; no missing-engine reason; text switch off blocks OCR",
+            observed: "sub=\(familySubTargets) route=\(familySubRoute) subSwitch=\(familySubSwitch) vision=\(familyOCRImageFallback)/\(familyOCRPDFFallback) tess=\(familyOCRTessRoute)/\(familyOCRPDFVision) noMissing=\(familyOCRNoMissing) reasons=\(familyOCRReasons) textSwitch=\(familyOCRTextSwitch) profiles=\(familySubProfiles)",
             passed: familySubOK,
             proof: "conversion-audit"
         )

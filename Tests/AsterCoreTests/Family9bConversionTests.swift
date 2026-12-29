@@ -110,11 +110,26 @@ final class SubtitleOCRTests: XCTestCase {
         let pdf = file("paper.pdf")
         XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: pdf, engineAvailable: noEngines).map(\.id), ["png", "jpeg", "tiff", "bmp", "text"])
         XCTAssertEqual(ConversionSupport.route(sourceURL: pdf, targetFormatID: "text", engineAvailable: noEngines)?.kind, .visionOCR)
-        XCTAssertEqual(ConversionSupport.route(sourceURL: pdf, targetFormatID: "text", engineAvailable: allEngines)?.kind, .tesseract)
+        XCTAssertEqual(ConversionSupport.route(sourceURL: pdf, targetFormatID: "text", engineAvailable: allEngines)?.kind, .visionOCR)
+        XCTAssertNil(ConversionSupport.engineRequirement(sourceURL: pdf, targetFormatID: "text"))
         XCTAssertEqual(ConversionSupport.availability(forSourceAt: pdf, engineAvailable: noEngines).first { $0.targetFormatID == "text" }?.reason, nil)
         XCTAssertNil(ConversionSupport.missingEngineMessage(sourceURL: pdf, targetFormatID: "text", engineAvailable: noEngines))
         let pdfOff = ConversionSupport.availability(forSourceAt: pdf, engineAvailable: noEngines) { $0 != "family.pdf" }
         XCTAssertTrue(pdfOff.allSatisfy { $0.reason == "Family switch is off" })
+
+        // Tesseract cannot read HEIC, BMP or WebP, so those images use Vision
+        // even when Tesseract is installed.
+        for (name, targets) in [
+            ("photo.heic", ["png", "jpeg", "webp", "tiff", "bmp", "pdf", "text"]),
+            ("image.bmp", ["png", "jpeg", "heic", "webp", "tiff", "pdf", "text"]),
+            ("picture.webp", ["png", "jpeg", "heic", "tiff", "bmp", "pdf", "text"])
+        ] {
+            let url = file(name)
+            XCTAssertEqual(ConversionSupport.supportedTargets(forSourceAt: url, engineAvailable: allEngines).map(\.id), targets, name)
+            XCTAssertEqual(ConversionSupport.route(sourceURL: url, targetFormatID: "text", engineAvailable: allEngines)?.kind, .visionOCR, name)
+            XCTAssertNil(ConversionSupport.engineRequirement(sourceURL: url, targetFormatID: "text"), name)
+            XCTAssertEqual(ConversionSupport.availability(forSourceAt: url, engineAvailable: allEngines).first { $0.targetFormatID == "text" }?.reason, nil, name)
+        }
     }
 }
 
